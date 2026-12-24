@@ -2,7 +2,7 @@
 // painting. This measures CPU work, not trackpad latency or display frame rate.
 static void scrollBenchmark(void){
     CGFloat extent=pageText.frame.size.height-pageScroll.contentSize.height;
-    if(!page || extent<=0){fprintf(stderr,"TEST FAIL no scrollable preview\n");return;}
+    if(!pageReady || extent<=0){fprintf(stderr,"TEST FAIL no scrollable preview\n");return;}
     fprintf(stderr,"SCROLL %lu blocks, %.0f pt, responsive=%d layers=%d\n",(unsigned long)pageText.cards.count,extent,NativeText.isCompatibleWithResponsiveScrolling,pageText.wantsLayer);
     NSBitmapImageRep *preview=[pageText bitmapImageRepForCachingDisplayInRect:pageText.visibleRect];
     NSBitmapImageRep *editor=[sourceText bitmapImageRepForCachingDisplayInRect:sourceText.visibleRect];

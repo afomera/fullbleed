@@ -31,11 +31,14 @@ priv fn capture_position(mut d:Document) needs {Mac} {
     remember_position(mut d,e.tab,selection,offsets)
 }
 
-priv fn present_editor(mut d:Document) needs {Mac} {
-    let pos=d.position
-    Mac.load_editor(d.generation,d.source,d.path,CocoaRange {start:pos.start,length:pos.length})
+priv fn present_editor(mut s:State) needs {
+        Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
+        EditorHost, Pictures, std.sys.Fs
+} {
+    let pos=s.doc.position
+    Mac.load_editor(s.doc.generation,s.doc.source,s.doc.path,CocoaRange {start:pos.start,length:pos.length})
     // Drawing must establish the final TextKit geometry before scrolling.
-    paint_document(mut d,true)
+    paint_document(mut s,true)
     let e=Mac.views()
     Mac.updating(true)
     Mac.layout(Mac.content(e.window))

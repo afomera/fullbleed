@@ -15,5 +15,5 @@ bool fullbleed_enumerate(NSRegularExpression *pattern,NSString *body,NSMutableDa
 }
 void fullbleed_find_show(const Key *words,size_t len,Key stride,Key index,bool marks,bool preview){
     extern void fullbleed_find_highlight(id,id,const Key *,size_t,Key,Key,bool,bool,const Key *,size_t,const Key *,size_t);
-    fullbleed_find_highlight(page&&!pageScroll.hidden?pageText:nil,ink(@"gold"),words,len,stride,index,marks,preview,DISPLAY_SPANS);
+    fullbleed_find_highlight(pageReady&&!pageScroll.hidden?pageText:nil,ink(@"gold"),words,len,stride,index,marks,preview,DISPLAY_SPANS);
 }

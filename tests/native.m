@@ -88,7 +88,7 @@ static void languageKey(NSString *text,NSUInteger code){
 // Runs in an isolated offscreen process with a disposable file and preferences.
 static void smoke(int step){
     if(!testing)return;
-    if(queue.count || !page || (captureAck && ![NSFileManager.defaultManager fileExistsAtPath:captureAck])){
+    if(queue.count || !pageReady || needsLayout || (captureAck && ![NSFileManager.defaultManager fileExistsAtPath:captureAck])){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,75*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(step);});
         return;
     }
@@ -250,7 +250,7 @@ static void smoke(int step){
         case 35:SHOT("editor");break;
         case 36:testSettings(@"numbers");break;
         case 37:{
-            CHECK(gutterWidth()==20*zoom && [preferences[@"code_numbers"] boolValue],"hide source numbers independently");
+            CHECK(sourceText.textContainerInset.width==20*zoom && [preferences[@"code_numbers"] boolValue],"hide source numbers independently");
             testSettings(@"code_numbers");break;
         }
         case 38:{
@@ -719,8 +719,6 @@ static void smoke(int step){
                 if([action[@"kind"] isEqual:@"equation"])equations++;
             }];
             fprintf(stderr,"FIGURES %d diagrams, %d equations\n",charts,equations);
-            for(NSDictionary *run in json(page)[@"runs"])if([run[@"kind"] isEqual:@"diagram"] && ![run[@"rendered"] length])
-                fprintf(stderr,"NO SVG %s\n",[run[@"text"] UTF8String]);
             CHECK(charts==23 && equations>=3,"gallery");
             SHOT("gallery");break;
         }

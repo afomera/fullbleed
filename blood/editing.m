@@ -3,7 +3,7 @@ extern void fullbleed_editor_event(NSString *,NSRange,id,NSRange,NSTextView *,NS
 void editorEvent(NSString *op,NSRange r,id value,NSRange after){
     if(updating || !generation)return;
     fullbleed_editor_event(op,r,value,after,sourceText,pageText,history,lastSource,generation,
-        !sourceScroll.hidden,visual(),page!=nil,visualDraft,DraftCount,DISPLAY_SPANS);
+        !sourceScroll.hidden,visual(),pageReady,visualDraft,DraftCount,DISPLAY_SPANS);
 }
 static const NSRange caret={0,0};
 void fullbleed_register_edit(NSRange r,NSString *old,NSRange selection){
@@ -13,9 +13,8 @@ void fullbleed_updating(bool value){updating=value;}
 void fullbleed_commit_source(NSString *text){
     lastSource=text;
     revision=NSUUID.UUID.UUIDString;
-    page=nil;
+    pageReady=false;
 }
-void fullbleed_redraw(void){drawPage();}
 void fullbleed_open_link(NSString *url){external([NSURL URLWithString:url]);}
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
 @end
@@ -38,7 +37,7 @@ static EditorDelegate *editorDelegate;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reflow) object:nil];
     [self performSelector:@selector(reflow) withObject:nil afterDelay:.09];
 }
-- (void)reflow {drawPage();}
+- (void)reflow {fullbleed_redraw(false);}
 @end
 
 #include "picker.m"

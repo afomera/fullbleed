@@ -216,7 +216,7 @@ pub fn image_finished(key:Cocoa,image_id:u64) {
         Pictures.remove(ctx.pending,key)
         if image_id==0 {Pictures.add(ctx.failed,key)}
         else {cache_image(ctx.cache,key,Cocoa {raw:image_id})}
-        EditorKit.draw()
+        EditorKit.draw(false)
     }
 }
 

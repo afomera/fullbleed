@@ -244,12 +244,12 @@ priv fn store_preferences(prefs:Preferences) needs {Mac,Foundation} {
     let value=Foundation.json_value(std.json.encode(prefs))
     save_preference("Editor",value)
     Mac.preferences(value)
-    Mac.redraw()
+    Mac.redraw(false)
 }
 
 priv fn store_width(key:str,points:u64) needs {Mac,Foundation} {
     save_preference(key,Foundation.number(Foundation.number_class(),points))
-    Mac.redraw()
+    Mac.redraw(false)
 }
 
 priv fn flush_editor(op:str,path:str,index:u64) needs {Mac,Foundation} {

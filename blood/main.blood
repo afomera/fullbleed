@@ -3,7 +3,8 @@ namespace fullbleed
 priv extern service Mac {
     fn quick_pointer(x:f64,y:f64,grid:bool,commit:bool) = "fullbleed_quick_pointer"
     fn folder_command(op:[u8],path:[u8]) = "fullbleed_folder_command"
-    fn editor_page(tab:u64,payload:[u8]) -> bool = "fullbleed_editor_page"
+    fn needs_layout() -> bool = "fullbleed_needs_layout"
+    fn did_render() = "fullbleed_did_render"
     fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
     fn editor_event(op:Cocoa,move range:CocoaRange,payload:u64,move after:CocoaRange) = "editorEvent"
     fn load_editor(tab:u64,body:[u8],path:[u8],move selection:CocoaRange) = "fullbleed_load_editor"
@@ -53,7 +54,7 @@ priv extern service Mac {
     fn begin_menu(menu:Cocoa) = "fullbleed_begin_menu"
     fn context_choice() -> u64 = "fullbleed_context_choice"
     fn preferences(prefs:Cocoa) = "fullbleed_preferences"
-    fn redraw() = "fullbleed_redraw"
+    fn redraw(reveal:bool) = "fullbleed_redraw"
     fn configure(payload:Cocoa) = "fullbleed_configure"
     fn focus_editor() = "fullbleed_focus_editor"
     fn testing() -> bool = "fullbleed_testing"
@@ -71,7 +72,6 @@ priv extern service Mac {
     fn place(x:f64,y:f64,bottom:f64,right:f64,ratio:f64) = "fullbleed_place"
     fn finish() = "fullbleed_finish"
 }
-
 
 @derive(std.Json)
 priv struct EditorConfiguration {
@@ -95,21 +95,33 @@ priv fn enter_editor(mut s:State) needs {Mac,Foundation} {
     configure(mut s)
 }
 
-priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
-    let page=document_page(d)
-    let visual=Mac.editor_page(d.generation,std.json.encode(page))
-    if visual && !refresh {reveal_preview()}
-    d.headings=move page.headings
+priv fn paint_document(mut s:State,refresh:bool) needs {
+        Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
+        EditorHost, Pictures, std.sys.Fs
+} {
+    s.page=document_page(s.doc)
+    s.doc.headings=std.mem.take(mut s.page.headings)
+    layout_document(s,!refresh)
 }
 
-priv fn display(mut s:State) needs {Mac,Foundation} {
+priv fn layout_document(s:State,reveal:bool) needs {
+        Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
+        EditorHost, Pictures, std.sys.Fs
+} {
+    render_sheet(s.page,s.themes[s.theme],s.mode=="split",s.prefs.code_numbers,reveal)
+}
+
+priv fn display(mut s:State) needs {
+        Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
+        EditorHost, Pictures, std.sys.Fs
+} {
     dismiss_find(mut s.find)
     if !s.starting {
         let before=s.mode.clone()
         document_layout(mut s)
         if s.mode!=before {configure(mut s)}
     }
-    present_editor(mut s.doc)
+    present_editor(mut s)
 }
 
 priv fn save(mut s:State,copy:bool) -> bool needs {Mac,Foundation,std.sys.Fs} {
@@ -141,7 +153,10 @@ priv fn approved(mut s:State,tab:bool) -> bool needs {Mac,Foundation,std.sys.Fs}
 
 // The native editor has committed pending edits before this function runs. Tab IDs double
 // as document generations so a late message cannot edit a different tab.
-priv fn file_action(mut s:State,op:str,path:str) needs {Mac,Foundation,std.sys.Fs} {
+priv fn file_action(mut s:State,op:str,path:str) needs {
+        Mac, Foundation, std.sys.Fs, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets,
+        Gallery, EditorHost, Pictures
+} {
     if op=="save" || op=="saveAs" {let _=save(mut s,op=="saveAs");return}
     if op=="quit" || (op=="close" && !tabbed(s)) {
         let start=s.active
@@ -293,7 +308,10 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation,Sear
     configure(mut s)
 }
 
-priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,SearchControls,PickerHost,TextControls,std.sys.Fs,std.sys.Random} {
+priv fn handle(mut s:State,move e:Event) needs {
+        Mac, Foundation, EditorKit, SearchControls, PickerHost, TextControls, std.sys.Fs, std.sys.Random,
+        Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery, EditorHost, Pictures
+} {
     if e.op=="popover" {s.popup=move e.popup;return}
     if e.op=="pickerOpen" {s.languages.open=true;s.languages.raise=true;return}
     if e.op=="pickerClose" {s.languages.open=false;return}
@@ -357,7 +375,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,SearchC
         configure(mut s)
     } else if e.op=="disclosure" && e.generation==s.doc.generation {
         toggle_details(mut s.doc,e.line)
-        paint_document(mut s.doc,true)
+        paint_document(mut s,true)
     } else if e.op=="anchor" && e.generation==s.doc.generation {
         for h in s.doc.headings {
             if std.text.eq_fold(h.title.replace(" ","-"),e.text) {Mac.editor_jump(h.line);break}
@@ -367,7 +385,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,SearchC
         update_document(mut s.doc,move e)
         if changed {
             enter_editor(mut s)
-            paint_document(mut s.doc,false)
+            paint_document(mut s,false)
             if s.find.replaced {refresh_find(mut s.find,s.doc.source,s.mode=="read")}
         }
     } else if e.op=="cancel" {s.waiting=false}
@@ -409,7 +427,11 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,Foundation,Lifecycle,Bitmap,LanguageAssets,Typesetter,Canvas,Gallery,EditorHost,Pictures,EditorKit,DefaultEditor,Finder,SearchControls,PickerHost,TextControls,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+priv fn run() -> u8 needs {
+        Mac, Foundation, Lifecycle, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
+        Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
+        TextControls, ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random
+} {
     let pool=Lifecycle.pool()
     defer {Lifecycle.drain(pool)}
     let files=prepare_application()
@@ -460,6 +482,7 @@ priv fn run() -> u8 needs {Mac,Foundation,Lifecycle,Bitmap,LanguageAssets,Typese
             redraw=true
             if s.quit {return 0}
         }
+        if s.ready && Mac.needs_layout() {layout_document(s,false)}
         poll_agent(mut s)
         if s.themes.len()<2 {return 2}
         if redraw {
@@ -504,5 +527,10 @@ pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,Foundation,Lifecycle,Bitmap,LanguageAssets,Typesetter,Canvas,Gallery,EditorHost,Pictures,EditorKit,DefaultEditor,Finder,SearchControls,PickerHost,TextControls,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
+    provide {
+        Mac, Foundation, Lifecycle, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
+        Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
+        TextControls, ui.WindowHost, std.sys.SystemFs, std.sys.Random.Live, std.os.Libc,
+        std.sys.Clock.Live
+    } {run()}
 }

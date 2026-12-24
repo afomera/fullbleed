@@ -2,7 +2,6 @@ namespace fullbleed
 
 // Native text runs use UTF-16 coordinates for TextKit. Each run consumes
 // exactly n units from the source, even when markup is hidden in Visual.
-@derive(std.Json)
 priv struct Run {
     n:u64
     kind:str
@@ -21,7 +20,6 @@ priv struct Run {
     folded:bool=false
 }
 
-@derive(std.Json)
 priv struct Page {
     generation:u64
     runs:Vec<Run> = []

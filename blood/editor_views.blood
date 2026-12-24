@@ -18,6 +18,10 @@ priv struct EditorSurfaces {
     zoom:f64
     visual:bool
     start:bool
+    ready:bool
+    reveal:bool
+    header:u64
+    diagram:u64
 }
 
 priv extern service Editor {
@@ -126,9 +130,11 @@ priv fn clip_bounds(scroll:Cocoa) -> CocoaRect needs {Canvas,Editor} {
 }
 
 @export("fullbleed_configure_views")
-pub fn configure_views(prefs:Cocoa,detached:Cocoa,entering:bool,visual:bool,gutter:f64) {
-    provide {Mac,Canvas,Editor,Typesetter,Foundation} {
+pub fn configure_views(prefs:Cocoa,detached:Cocoa,entering:bool,visual:bool) {
+    provide {Mac,Canvas,Editor,Typesetter,Foundation,EditorKit} {
         let e=Mac.views()
+        let gutter=gutter_width(e)
+        if !e.ready {editor_insets(e.source,e.preview,gutter,e.zoom,0)}
         let hidden=Editor.hidden(e.editor)
         let primary=if hidden {e.reader} else {e.editor}
         let align=entering && flag_value(prefs,"sync") && clip_bounds(primary).y==0.0

@@ -64,7 +64,10 @@ priv fn request_error(req:std.json.Value,access:u64) -> str {
     ""
 }
 
-priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
+priv fn agent_action(mut s:State,index:u64,access:u64) needs {
+        Mac, Foundation, EditorKit, std.sys.Fs, std.sys.Random, Typesetter, Canvas, LineIndex, Editor,
+        LanguageAssets, Gallery, EditorHost, Pictures
+} {
     if s.channel.client<0 || s.channel.serial!=index || !s.channel.waiting {return}
     if s.channel.epoch!=Mac.agent_epoch() {
         agent_reply(mut s.channel,problem("Access changed."))
@@ -77,7 +80,10 @@ priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,Foundation,Edi
     agent_reply(mut s.channel,move result)
 }
 
-priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
+priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {
+        Mac, Foundation, EditorKit, std.sys.Fs, std.sys.Random, Typesetter, Canvas, LineIndex, Editor,
+        LanguageAssets, Gallery, EditorHost, Pictures
+} {
     let op=field_text(req,"op")
     if op.starts_with("theme") {return agent_theme(s,req)}
     if op=="new" {file_action(mut s,"newTab","")}

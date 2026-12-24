@@ -40,7 +40,7 @@ priv extern service EditorKit {
     @objc("setStarts:") fn index(view:Cocoa,starts:Cocoa)
     @objc("copy") fn snapshot(obj:Cocoa) -> Cocoa
     fn quick() = "updateQuick"
-    fn draw() = "fullbleed_redraw"
+    fn draw(reveal:bool) = "fullbleed_redraw"
     fn link(url:Cocoa) = "fullbleed_open_link"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
 }
@@ -141,8 +141,7 @@ priv fn apply_visual(v:EditorViews,change:Change,moving:bool,reveal:bool,mut dra
         return
     }
     select_text(v,caret,reveal,spans,fences)
-    EditorKit.draw()
-    EditorKit.reveal(v.page,EditorKit.selected(v.page))
+    EditorKit.draw(true)
 }
 
 priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
@@ -175,7 +174,7 @@ priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences
     let arg=EditorKit.lookup(action,ns("arg")) ?? ns("")
     let start=if EditorKit.lookup(action,ns("start")) is .Some(n) {EditorKit.number(n)} else {0u64}
     match kind {
-        "image" => {let _=document_picture(arg,Cocoa {},true);EditorKit.draw()}
+        "image" => {let _=document_picture(arg,Cocoa {},true);EditorKit.draw(false)}
         "details" => post_editor(v,"disclosure",Cocoa {},start,0)
         "task" => {
             if v.fresh && start<EditorKit.length(EditorKit.string(v.source)) {
@@ -211,11 +210,11 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
             "input" => type_visual(v,r,arg,mut draft,spans,fences)
             "hit" => {if payload!=0 {editor_hit(v,arg,mut draft,spans,fences)}}
             "exit" => {
-                let source=cocoa_text(EditorKit.string(v.source))
+                let markdown=cocoa_text(EditorKit.string(v.source))
                 let range=EditorKit.lookup(arg,ns("source")) ?? return
                 let body=EditorKit.range(range)
                 let fence=EditorKit.lookup(arg,ns("fence")) ?? return
-                if exit_fence(source,body.start+body.length,EditorKit.number(fence)) is .Some(change) {
+                if exit_fence(markdown,body.start+body.length,EditorKit.number(fence)) is .Some(change) {
                     draft[diagram_slot]=no_fence
                     apply_visual(v,change,change.text.is_empty(),true,mut draft,spans,fences)
                 }
@@ -227,7 +226,7 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
                     select_text(v,raw,false,spans,fences)
                     if draft[header_slot]!=no_fence || draft[diagram_slot]!=no_fence {
                         let line=EditorKit.line(EditorKit.string(source),raw)
-                        if visual_selection(mut draft,fences,line.start,raw.start) {EditorKit.draw()}
+                        if visual_selection(mut draft,fences,line.start,raw.start) {EditorKit.draw(false)}
                     }
                 } else if previous!=0 && EditorKit.equal(Cocoa {raw:previous},EditorKit.string(source)) {
                     editor_notice(v,false,false)

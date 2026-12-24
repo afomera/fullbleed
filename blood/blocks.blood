@@ -2,7 +2,6 @@ namespace fullbleed
 
 // Layout instructions use half-open run indices. Only TextKit knows how
 // many glyphs an attachment, a folded range or a draft fence will occupy.
-@derive(std.Json)
 priv struct Paragraph {
     first:u64
     end:u64
@@ -15,7 +14,6 @@ priv struct Paragraph {
     centered:bool=false
 }
 
-@derive(std.Json)
 priv struct TableCell {
     first:u64
     end:u64
@@ -68,7 +66,6 @@ priv fn run_action(r:Run,run:u64,start:u64) -> Option<RunAction> {
     .None
 }
 
-@derive(std.Json)
 priv struct BlockLayout {
     paragraphs:Vec<Paragraph> = []
     cards:Vec<BlockCard> = []
@@ -219,15 +216,6 @@ priv fn tint_figure(svg:str,t:Theme) -> str {
     out.push(svg[start..svg.len()])
     move out
 }
-
-@export("fullbleed_figure")
-pub fn themed_figure(input:[u8],colors:[u8]) -> u64 {
-    let svg=std.text.from_utf8_slice(input) ?? return 0
-    let t=std.json.decode_bytes<Theme>(colors) ?? return 0
-    let figure=tint_figure(svg,t)
-    provide {Mac} {Mac.copy_json(figure)}
-}
-
 
 priv fn fit_figure(width:f64,height:f64,available:f64,zoom:f64,diagram:bool,math:bool) -> f64 {
     if width<=0.0 || height<=0.0 {return 0.0}

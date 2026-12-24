@@ -36,7 +36,7 @@ priv extern service Typesetter {
     @objc("substringWithRange:") fn substring(text:Cocoa,move r:CocoaRange) -> Cocoa
     @objc("addAttributes:range:") fn attributes(text:Cocoa,attrs:Cocoa,move r:CocoaRange)
     @objc("setAttributes:range:") fn reset(text:Cocoa,attrs:Cocoa,move r:CocoaRange)
-    fn insets(shown:Cocoa) = "fullbleed_insets"
+    @objc_class("NSMutableAttributedString") fn attributed() -> Cocoa
     fn preview_range(move source:CocoaRange) -> CocoaRange = "fullbleed_preview_range"
     @objc("setTypingAttributes:") fn typing(text:Cocoa,attrs:Cocoa)
     @objc("textStorage") fn storage(view:Cocoa) -> Cocoa
@@ -96,21 +96,18 @@ priv fn inset_text(view:Cocoa,w:f64,h:f64) needs {Typesetter} {
 }
 
 // Match the visible cap tops across panes when a large heading leads the page.
-@export("fullbleed_editor_insets")
-pub fn editor_insets(source:Cocoa,preview:Cocoa,gutter:f64,z:f64,first_id:u64) {
+priv fn editor_insets(source:Cocoa,preview:Cocoa,gutter:f64,z:f64,first_id:u64) needs {Canvas,Typesetter} {
     let top=26.0*z
     let adjusted=top
-    provide {Canvas,Typesetter} {
-        let first=Cocoa {raw:first_id}
-        if first_id!=0 && Typesetter.font_size(first)>16.0*z {
-            let base=text_font(14.0*z,0.0,true,false)
-            let source_gap=Canvas.baseline(Canvas.layout(source),base)-Typesetter.cap_height(base)
-            let preview_gap=Canvas.baseline(Canvas.layout(preview),first)-Typesetter.cap_height(first)
-            adjusted+=(source_gap-preview_gap).round()
-        }
-        inset_text(source,gutter,top)
-        inset_text(preview,24.0*z,adjusted)
+    let first=Cocoa {raw:first_id}
+    if first_id!=0 && Typesetter.font_size(first)>16.0*z {
+        let base=text_font(14.0*z,0.0,true,false)
+        let source_gap=Canvas.baseline(Canvas.layout(source),base)-Typesetter.cap_height(base)
+        let preview_gap=Canvas.baseline(Canvas.layout(preview),first)-Typesetter.cap_height(first)
+        adjusted+=(source_gap-preview_gap).round()
     }
+    inset_text(source,gutter,top)
+    inset_text(preview,24.0*z,adjusted)
 }
 
 priv fn paragraph(source:bool,z:f64) -> Cocoa needs {Typesetter,Foundation} {
@@ -161,7 +158,9 @@ priv struct Sheet {
     zoom:f64
 }
 
-priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,notes:std.json.Value) -> bool needs {Typesetter,Canvas,Foundation,LanguageAssets,Gallery,EditorHost,Pictures,Mac,std.sys.Fs} {
+priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,notes:std.json.Value) -> bool needs {
+        Typesetter, Canvas, Foundation, LanguageAssets, Gallery, EditorHost, Pictures, Mac, std.sys.Fs
+} {
     let z=s.zoom
     let mark=if r.marked {Canvas.alpha(tone("gold"),0.28)} else {Cocoa {}}
     if raw.length>0 && !(r.folded && (r.kind=="image" || r.kind=="diagram")) {
@@ -245,7 +244,9 @@ priv fn draft_body(cards:Vec<BlockCard>,header:u64,diagram:u64) -> u64 {
     std.u64.MAX
 }
 
-priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bool>,header:u64,draft:u64,numbers:bool) needs {Typesetter,Canvas,Foundation,LineIndex,Gallery} {
+priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bool>,header:u64,draft:u64,numbers:bool) needs {
+        Typesetter, Canvas, Foundation, LineIndex, Gallery
+} {
     let z=s.zoom
     for a in p.layout.actions {
         if a.run==draft || (a.kind=="language" && spans[4*a.run]==header) {continue}
@@ -303,54 +304,66 @@ priv fn clamped_range(range:CocoaRange,length:u64) -> CocoaRange {
     CocoaRange {start,length:std.num.min(length-start,range.length)}
 }
 
-@export("fullbleed_typeset")
-pub fn render_sheet(input:[u8],colors:[u8],shown:Cocoa,cards:Cocoa,header:u64,diagram:u64,z:f64,numbers:bool,split:bool,visual:bool) {
-    let p=std.json.decode_bytes<Page>(input) ?? return
-    let theme=std.json.decode_bytes<Theme>(colors) ?? return
-    provide {Typesetter,Canvas,Foundation,LineIndex,Mac,Editor,LanguageAssets,Gallery,EditorHost,Pictures,std.sys.SystemFs} {
-        let e=Mac.views()
-        let source=Typesetter.storage(e.source)
-        if p.generation!=e.tab || p.length!=Canvas.length(source) {return}
-        let selection=Canvas.selection(e.source)
-        let keep_top=split && clip_bounds(e.reader).y==0.0
-        let width=Editor.size(e.reader).w-2.0*Typesetter.inset(e.preview).w
-        let draft=draft_body(p.layout.cards,header,diagram)
-        if draft<p.runs.len() {
-            p.runs[draft].kind="code"
-            p.runs[draft].size=14
-        }
-        let s=Sheet {source,shown,style:paragraph(false,z),width,zoom:z}
-        let base=text_attrs(text_font(14.0*z,0.0,true,false),tone("ink"),Cocoa {},paragraph(true,z),Cocoa {},false,false,0)
-        Typesetter.begin(source)
-        Typesetter.reset(source,base,CocoaRange {length:p.length})
-        let spans:Vec<u64> = []
-        let attachments:Vec<bool> = []
-        let pos:u64=0
-        let start:u64=0
-        for r in p.runs {
-            let raw=CocoaRange {start:pos,length:r.n}
-            let opening=r.kind=="language" && pos==header
+priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) needs {
+        Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
+        EditorHost, Pictures, std.sys.Fs
+} {
+    let e=Mac.views()
+    let source=Typesetter.storage(e.source)
+    if p.generation!=e.tab || p.length!=Canvas.length(source) {return}
+    if EditorKit.marked(e.source) || EditorKit.marked(e.preview) {return}
+    let z=e.zoom
+    let header=e.header
+    let visual=e.visual
+    let shown=temporary(Typesetter.attributed())
+    let cards=temporary(EditorHost.arrays())
+    Mac.updating(true)
+    let selection=Canvas.selection(e.source)
+    let keep_top=split && clip_bounds(e.reader).y==0.0
+    let width=Editor.size(e.reader).w-2.0*Typesetter.inset(e.preview).w
+    let draft=draft_body(p.layout.cards,header,e.diagram)
+    let s=Sheet {source,shown,style:paragraph(false,z),width,zoom:z}
+    let base=text_attrs(text_font(14.0*z,0.0,true,false),tone("ink"),Cocoa {},paragraph(true,z),Cocoa {},false,false,0)
+    Typesetter.begin(source)
+    Typesetter.reset(source,base,CocoaRange {length:p.length})
+    let spans:Vec<u64> = []
+    let attachments:Vec<bool> = []
+    let pos:u64=0
+    let start:u64=0
+    for r in p.runs {
+        let raw=CocoaRange {start:pos,length:r.n}
+        let opening=r.kind=="language" && pos==header
+        if attachments.len()==draft {
+            // A Mermaid edit shows its source only for this layout.
+            let code=r.clone()
+            code.kind="code"
+            code.size=14
+            attachments.push(typeset_run(s,code,raw,start,opening,theme,p.notes))
+        } else {
             attachments.push(typeset_run(s,r,raw,start,opening,theme,p.notes))
-            let end=Canvas.length(shown)
-            spans.push(pos)
-            spans.push(r.n)
-            spans.push(start)
-            spans.push(end-start)
-            start=end
-            pos+=r.n
         }
-        install_layout(s,p,cards,spans,attachments,header,draft,numbers)
-        Typesetter.end(source)
-        Typesetter.cards(e.preview,cards)
-        Typesetter.insets(shown)
-        Typesetter.replace(Typesetter.storage(e.preview),shown)
-        Typesetter.select(e.source,clamped_range(selection,p.length))
-        if visual {Typesetter.select(e.preview,clamped_range(Typesetter.preview_range(selection),start))}
-        Typesetter.typing(e.source,base)
-        Typesetter.typing(e.preview,text_attrs(text_font(16.0*z,0.0,false,false),tone("ink"),Cocoa {},s.style,Cocoa {},false,false,0))
-        if keep_top && clip_bounds(e.reader).y!=0.0 {Editor.scroll(Editor.content(e.reader),CocoaPoint {})}
-        Typesetter.redraw(e.source,true)
+        let end=Canvas.length(shown)
+        spans.push(pos)
+        spans.push(r.n)
+        spans.push(start)
+        spans.push(end-start)
+        start=end
+        pos+=r.n
     }
+    install_layout(s,p,cards,spans,attachments,header,draft,numbers)
+    Typesetter.end(source)
+    Typesetter.cards(e.preview,cards)
+    let first=if split && start>0 {Canvas.attribute(shown,Typesetter.keys().font,0,0) ?? Cocoa {}} else {Cocoa {}}
+    editor_insets(e.source,e.preview,gutter_width(e),z,first.raw)
+    Typesetter.replace(Typesetter.storage(e.preview),shown)
+    Typesetter.select(e.source,clamped_range(selection,p.length))
+    if visual {Typesetter.select(e.preview,clamped_range(Typesetter.preview_range(selection),start))}
+    Typesetter.typing(e.source,base)
+    Typesetter.typing(e.preview,text_attrs(text_font(16.0*z,0.0,false,false),tone("ink"),Cocoa {},s.style,Cocoa {},false,false,0))
+    if keep_top && clip_bounds(e.reader).y!=0.0 {Editor.scroll(Editor.content(e.reader),CocoaPoint {})}
+    Typesetter.redraw(e.source,true)
+    Mac.did_render()
+    if visual && (reveal || e.reveal) {reveal_preview()}
 }
 
 test "rendering resolves UTF-16 attachment ranges and diagram drafts" {

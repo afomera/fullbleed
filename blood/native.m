@@ -9,7 +9,9 @@
 static NativeText *sourceText,*pageText;
 static NSScrollView *sourceScroll,*pageScroll;
 static NSDictionary *palette;
-static NSData *page;
+// TextKit notifications invalidate the current layout. Blood owns the page
+// and batches reflow requests until the input queue drains.
+static bool pageReady,needsLayout,revealAfterLayout;
 static NSString *revision, *pathForImages, *lastSource;
 static NSNumber *generation;
 static BOOL updating,syncing;
@@ -27,10 +29,13 @@ static void resetDraft(void){
 static NSColor *ink(NSString *key){return rgb(palette[key]?:@"#888888");}
 NSColor *fullbleed_ink(NSString *name){return ink(name);}
 static BOOL visual(void){return [mode isEqual:@"visual"];}
-static void drawPage(void);
+void fullbleed_redraw(bool reveal){
+    needsLayout=YES;
+    revealAfterLayout|=reveal;
+}
+bool fullbleed_needs_layout(void){return needsLayout && pageReady;}
 extern void updatePickerAnchor(void);
 static NSString *copied;
-extern double gutterWidth(void);
 extern void focusEditor(void);
 static NSPanel *imagePanel;
 void fullbleed_keep_panel(NSPanel *panel){imagePanel=panel;}
@@ -78,7 +83,7 @@ extern bool fullbleed_pointer(id,id,bool,bool);
 }
 - (void)mouseDown:(NSEvent *)event {
     dismissQuick();
-    if(self.source || !fullbleed_pointer(self,event,false,!visual() && page))[super mouseDown:event];
+    if(self.source || !fullbleed_pointer(self,event,false,!visual() && pageReady))[super mouseDown:event];
 }
 @end
 
@@ -116,29 +121,30 @@ typedef struct {
     __unsafe_unretained id source,preview,editor,reader,window,history,undoManagers,syntaxCache,imagePanel,preferences;
     Key tab;
     double zoom;
-    bool visual,start;
+    bool visual,start,ready,reveal;
+    Key header,diagram;
 } EditorSurfaces;
 EditorSurfaces fullbleed_views(void){
     return (EditorSurfaces){sourceText,pageText,sourceScroll,pageScroll,window,history,undoManagers,syntaxCache,imagePanel,preferences,
-        generation.unsignedLongLongValue,zoom,visual(),[mode isEqual:@"start"]};
+        generation.unsignedLongLongValue,zoom,visual(),[mode isEqual:@"start"],pageReady,revealAfterLayout,
+        visualDraft[HeaderOffset],visualDraft[DiagramOffset]};
 }
 void fullbleed_editor_place(NSString *side){
     setPane(side);
     placePanes();
     updating=NO;
-    drawPage();
+    fullbleed_redraw(false);
 }
 static void configureEditor(NSDictionary *cmd){
     dismissQuick();
     fullbleed_picker_close();
     BOOL entering=![mode isEqual:@"split"] && [cmd[@"mode"] isEqual:@"split"];
     updating=YES;
-    figurePalette=nil;palette=cmd[@"theme"];mode=cmd[@"mode"];zoom=[preferences[@"zoom"] doubleValue]/100;
+    palette=cmd[@"theme"];mode=cmd[@"mode"];zoom=[preferences[@"zoom"] doubleValue]/100;
     ratio=[preferences[@"ratio"] doubleValue];stacked=[preferences[@"vertical"] boolValue];reverse=[preferences[@"reverse"] boolValue];
-    if(!page)setEditorInsets(nil);
     if(!visual())resetDraft();
-    extern void fullbleed_configure_views(NSDictionary *,NSString *,bool,bool,double);
-    fullbleed_configure_views(preferences,cmd[@"detached"],entering,visual(),gutterWidth());
+    extern void fullbleed_configure_views(NSDictionary *,NSString *,bool,bool);
+    fullbleed_configure_views(preferences,cmd[@"detached"],entering,visual());
     focusEditor();
 }
 void fullbleed_begin_tab(NSNumber *tab,NSString *path,NSUndoManager *manager){
@@ -147,19 +153,18 @@ void fullbleed_begin_tab(NSNumber *tab,NSString *path,NSUndoManager *manager){
     generation=tab;
     pathForImages=path;
     history=manager;
-    page=nil;
+    pageReady=needsLayout=revealAfterLayout=false;
     updating=YES;
 }
-bool fullbleed_editor_page(Key tab,STR(payload)){
-    if(![generation isEqual:@(tab)])return false;
-    page=[NSData dataWithBytes:payload length:payloadLen];
-    drawPage();
+void fullbleed_did_render(void){
+    pageReady=true;
+    needsLayout=revealAfterLayout=updating=false;
+    updatePickerAnchor();
     if(visual() && visualDraft[CompletionPending]){visualDraft[CompletionPending]=0;updateQuick();}
-    return visual();
 }
 void fullbleed_clear_generation(void){generation=nil;}
 void fullbleed_editor_saved(Key tab,STR(path)){
-    if([generation isEqual:@(tab)]){pathForImages=READ(path);drawPage();}
+    if([generation isEqual:@(tab)]){pathForImages=READ(path);fullbleed_redraw(false);}
 }
 void fullbleed_write_html(NSURL *url){
     NSError *err=nil;

@@ -158,6 +158,8 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    // One width-independent display list shared by every layout of the active tab.
+    page:Page=Page {generation:0}
     channel:AgentChannel=AgentChannel {}
     resizing:str=""
     preview_drop:str=""
