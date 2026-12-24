@@ -53,14 +53,6 @@ pub fn language_catalog(input:[u8]) -> u64 {
     let rows=language_rows(source)
     provide {Mac} {Mac.copy_json(std.json.encode(rows))}
 }
-@export("fullbleed_language_filter")
-pub fn language_filter(input:[u8],q:[u8]) -> u64 {
-    let rows=std.json.decode_bytes<Vec<Vec<str>>>(input) ?? return 0
-    let indices=language_matches(rows,std.text.from_utf8_slice(q) ?? "")
-    let filtered:Vec<Vec<str>> = []
-    for i in indices {filtered.push(rows[i].clone())}
-    provide {Mac} {Mac.copy_json(std.json.encode(filtered))}
-}
 @export("fullbleed_language_titles")
 pub fn language_titles() -> u64 {
     let names=std.json.object()
@@ -79,8 +71,7 @@ test "an exact grammar alias wins over a partial language name" {
     assert results.len()==2 && results[0]==1 && results[1]==0
 }
 
-@export("fullbleed_language_move")
-pub fn language_move(count:u64,selected:u64,down:bool) -> u64 {
+priv fn language_move(count:u64,selected:u64,down:bool) -> u64 {
     if selected>=count {return 0}
     if down {return std.num.min(count-1,selected+1)}
     if selected==0 {0} else {selected-1}

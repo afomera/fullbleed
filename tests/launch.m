@@ -65,9 +65,8 @@ static BOOL launchDemo(int step) {
         case 21:enqueue(@{@"op":@"theme",@"text":light?@"Light":@"Dark"});break;
         case 22:insertAt([s rangeOfString:@"blood"],@"");break;
         case 23:chooseLanguage([s rangeOfString:@"```"].location);break;
-        case 24:picker.search.stringValue=@"blood";
-            [picker controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:picker.search]];break;
-        case 25:[picker accept:nil];break;
+        case 24:languageKey(@"blood",0);break;
+        case 25:languageKey(@"\r",36);break;
         case 26:testSettings(@"open");testSettings(@"Appearance");break;
         case 27:settingsInput(@"scrollDown",@"",0,0);break;
         case 28:{
@@ -99,7 +98,7 @@ static BOOL filmLanguages(int step){
     NSString *key=keys[index],*s=sourceText.string;
     BOOL selecting=n && n<=key.length+1;
     if(step%2){
-        if(selecting && (!picker.anchor || !picker.filtered.count)){fprintf(stderr,"TEST FAIL empty filter\n");return YES;}
+        if(selecting && (!picker.anchor || ![languageSnapshot[@"choice"] length])){fprintf(stderr,"TEST FAIL empty filter\n");return YES;}
         if(!selecting && n && ![s containsString:[@"```" stringByAppendingString:key]]){
             fprintf(stderr,"TEST FAIL missing language %s\n",key.UTF8String);return YES;
         }
@@ -112,9 +111,8 @@ static BOOL filmLanguages(int step){
     }else if(n==1){
         chooseLanguage([s rangeOfString:@"```"].location);
     }else if(selecting){
-        picker.search.stringValue=[key substringToIndex:n-1];
-        [picker controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:picker.search]];
-    }else [picker accept:nil];
+        languageKey([key substringWithRange:NSMakeRange(n-2,1)],0);
+    }else languageKey(@"\r",36);
     return NO;
 }
 

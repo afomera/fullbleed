@@ -7,6 +7,7 @@ typedef uint64_t Key;
 #define STR(x) const char *x, size_t x##Len
 #define READ(x) ([[NSString alloc] initWithBytes:x length:x##Len encoding:NSUTF8StringEncoding] ?: @"")
 extern void *blood_mac_nswindow(Key);
+static Key uploadImage(Key,NSImage *,int);
 extern Key blood_ui_image(Key,Key,const uint8_t *,Key,Key,Key);
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
@@ -208,14 +209,17 @@ void fullbleed_prepare(void) {
 }
 // Reuse the installed app icon. Only a launch without a document needs it.
 Key fullbleed_logo(Key host) {
-    const int n=224;
+    return uploadImage(host,NSApp.applicationIconImage,224);
+}
+static Key uploadImage(Key host,NSImage *image,int n) {
+    if(!image)return 0;
     NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:n pixelsHigh:n
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
         bytesPerRow:4*n bitsPerPixel:32];
     if(!rep)return 0;
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    [NSApp.applicationIconImage drawInRect:NSMakeRect(0,0,n,n)];
+    [image drawInRect:NSMakeRect(0,0,n,n)];
     [NSGraphicsContext restoreGraphicsState];
     return blood_ui_image(host,0,rep.bitmapData,n*n*4,n,n);
 }

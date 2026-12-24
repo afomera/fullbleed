@@ -1,0 +1,28 @@
+namespace fullbleed
+
+test "language panel filters aliases, tracks arrows, accepts a result and cancels" {
+    let menu=LanguageMenu {open:true,rows:[["JSON","json","json"],["JavaScript","javascript","js"]],
+        matches:[0,1],icons:[ui.ImageId.none(),ui.ImageId.none()]}
+    let s=State {themes:[theme_fixture("Light",false)],languages:move menu}
+    let scene=ui.Scene.open<Action>(1024,328.0,354.0)
+    let shell=ui.Window.headless(.Light)
+    let _=scene.step_with(s,mut shell,ui.OutlineText {},render_languages)
+    let id=ui.key("chooser").child("search").child("field")
+    scene.input_with(mut s,.Focus {id},render_languages,language_respond)
+    scene.input_with(mut s,.Key {key:.Down},render_languages,language_respond)
+    assert s.languages.selected==1
+    scene.input_with(mut s,.Key {key:.Char {ch:'j'}},render_languages,language_respond)
+    scene.input_with(mut s,.Key {key:.Char {ch:'s'}},render_languages,language_respond)
+    assert s.languages.selected==0 && s.languages.matches[0]==1
+    scene.input_with(mut s,.Key {key:.Enter},render_languages,language_respond)
+    assert s.languages.finish && s.languages.choice=="javascript"
+    s.languages.finish=false
+    s.languages.choice=""
+    scene.input_with(mut s,.Key {key:.Escape},render_languages,language_respond)
+    assert s.languages.finish && s.languages.choice.is_empty()
+    s.languages.finish=false
+    let _=scene.step_with(s,mut shell,ui.OutlineText {},render_languages)
+    scene.input_with(mut s,.Down {x:22.0,y:89.0},render_languages,language_respond)
+    scene.input_with(mut s,.Up {x:22.0,y:89.0},render_languages,language_respond)
+    assert s.languages.finish && s.languages.choice=="json"
+}

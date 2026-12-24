@@ -58,6 +58,13 @@ static void testSettings(NSString *op){
         settingsInput(@"setting",op,![preferences[op] boolValue],0);
     } else settingsInput(@"select",op,0,0);
 }
+static void languageKey(NSString *text,NSUInteger code){
+    for(NSUInteger i=0;i<text.length;i++){
+        NSString *key=[text substringWithRange:NSMakeRange(i,1)];
+        NSEvent *typed=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:languagePanel.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code];
+        [NSApp postEvent:typed atStart:NO];
+    }
+}
 #include "launch.m"
 
 // Runs in an isolated offscreen process with a disposable file and preferences.
@@ -176,15 +183,14 @@ static void smoke(int step){
             CHECK([s isEqual:original] && [mode isEqual:@"split"],"restore split tab");
             CHECK(fabs(sourceScroll.contentView.bounds.origin.y-110)<3,"restore tab offset");
             chooseLanguage([s rangeOfString:@"```blood"].location);
-            CHECK(picker.anchor==pageText && picker.search.currentEditor,"language panel focus");
-            for(NSString *key in @[@"r",@"u",@"b",@"y"]){
-                NSEvent *typed=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:languagePanel.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
-                [NSApp sendEvent:typed];
-            }
-            CHECK([picker.search.stringValue isEqual:@"ruby"] && [picker.filtered.firstObject[0] isEqual:@"Ruby"],"actual search typing");
-            [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:languagePanel.windowNumber context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36]];
-            break;
+            step=259;break;
         }
+        case 260:
+            CHECK(picker.anchor==pageText && [languageSnapshot[@"focused"] boolValue],"language panel focus");
+            languageKey(@"ruby",0);break;
+        case 261:
+            CHECK([languageSnapshot[@"query"] isEqual:@"ruby"] && [languageSnapshot[@"choice"] isEqual:@"Ruby"],"actual search typing");
+            languageKey(@"\r",36);step=21;break;
         case 22:{
             CHECK([s containsString:@"```ruby"],"language choice");
             NSUInteger pos=[s rangeOfString:@"- [ ] Check"].location;
@@ -301,13 +307,18 @@ static void smoke(int step){
             NSPoint p=NSMakePoint(NSMidX(badge),NSMidY(badge));
             CHECK([[pageText actionAt:p][@"kind"] isEqual:@"picker"],"badge hotspot");
             chooseLanguage([card[@"fence"] unsignedIntegerValue]);
+            step=270;break;
+        }
+        case 271:{
+            NSDictionary *card=pageText.cards.lastObject;
+            NSRect badge=[pageText badgeRect:card box:[pageText cardBounds:card]];
             CHECK(picker.anchor==pageText && languagePanel.parentWindow==floating,"picker follows detached preview");
             NSRect a=[floating convertRectToScreen:[pageText convertRect:badge toView:nil]];
             CHECK(fabs(NSMinX(languagePanel.frame)-NSMinX(a))<1 && !NSIntersectsRect(a,languagePanel.frame),"picker anchors to button");
             NSRect lower=floatingFrame(NSMakeRect(210,30,75,26),NSMakeRect(0,0,900,600));
             CHECK(NSMinY(lower)>56 && NSMaxY(lower)<=600,"flip near bottom");
             fprintf(stderr,"PICKER %ld\n",(long)languagePanel.windowNumber);
-            SHOT("native-picker");break;
+            SHOT("native-picker");step=59;break;
         }
         case 60:closePicker();ACT(@"dock");break;
         case 61:ACT(@"newTab");break;

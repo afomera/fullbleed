@@ -1,0 +1,157 @@
+namespace fullbleed
+
+priv struct LanguageMenu {
+    open:bool=false
+    raise:bool=false
+    rows:Vec<Vec<str>> = []
+    icons:Vec<ui.ImageId> = []
+    query:str=""
+    matches:Vec<u64> = []
+    selected:u64=0
+    reveal:bool=false
+    finish:bool=false
+    choice:str=""
+}
+
+priv fn render_languages(s:State,mut v:ui.View<Action>) {
+    let t=s.themes[s.theme]
+    let menu=s.languages
+    let panel=v.style(ui.Style {bg:.Some(color(t.panel)),border:.Some(color(t.line)),border_w:1.0,
+        radius:13.0,clip_children:true})
+    v.stack("chooser",ui.Box {style:panel,h:.Fill}) {mut v =>
+        let w=v.width()
+        let h=v.height()
+        v.stack("search",at(11.0,11.0,w-22.0,28.0)) {mut v =>
+            let st=v.style(ui.Style {bg:.Some(color(t.paper)),radius:7.0,border:.Some(color(t.line)),border_w:1.0,
+                pad:ui.Insets {left:29.0,right:29.0,top:6.0,bottom:6.0},hover_border:.Some(color(t.muted)),
+                focus_for:v.scope_id().child("field"),color:.Some(color(if menu.query.is_empty() {t.muted} else {t.ink})),
+                font:ui.Font.sized(13.0,ui.FACE_REGULAR)})
+            v.field("field","Find a language…",menu.query,ui.FieldSpec {w:.Fill,h:fixed(28.0),style:st},
+                |move val| Action {op:"query",text:move val})
+            v.on_key(.Down,ui.Mods {},Action {op:"down"})
+            v.on_key(.Up,ui.Mods {},Action {op:"up"})
+            v.on_key(.Enter,ui.Mods {},Action {op:"accept"})
+            v.on_key(.Escape,ui.Mods {},Action {op:"cancel"})
+            v.stack("symbol",ui.Box {h:.Fill}) {mut v =>
+                v.decorative()
+                icon(mut v,"glass","magnifyingglass",8.0,7.0,14.0,t.muted)
+            }
+            if !menu.query.is_empty() {
+                v.stack("clear",at(w-50.0,0.0,28.0,28.0)) {mut v =>
+                    let clear=v.style(ui.Style {bg:.Some(ui.Color.clear()),hover_bg:.Some(color(t.hover)),radius:6.0})
+                    v.rect("target",ui.Box {style:clear,h:.Fill})
+                    v.on_click(Action {op:"clear"})
+                    v.describe(0,"Clear search")
+                    icon(mut v,"cross","xmark.circle.fill",7.0,7.0,14.0,t.muted)
+                }
+            }
+        }
+        v.stack("results",at(6.0,46.0,w-12.0,h-52.0)) {mut v =>
+            if menu.matches.is_empty() {
+                label(mut v,"empty","No matching languages",8.0,0.0,w-28.0,29.0,13.0,t.muted,ui.FACE_REGULAR)
+            }
+            v.scroll("list",ui.Box.fill()) {mut v =>
+                let n=menu.matches.len()
+                v.col("items",ui.Box {h:fixed(n.to_f32()*29.0)}) {mut v =>
+                    for i in 0..n {
+                        let index=menu.matches[i]
+                        let selected=i==menu.selected
+                        v.stack("row-$index",ui.Box {h:fixed(29.0)}) {mut v =>
+                            let st=v.style(ui.Style {font:ui.Font.sized(13.0,ui.FACE_REGULAR),
+                                pad:ui.Insets {left:34.0,right:8.0,top:7.0,bottom:7.0},radius:6.0,
+                                color:.Some(color(t.ink)),bg:.Some(if selected {color(t.selected)} else {ui.Color.clear()}),
+                                hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.line))})
+                            v.button_box("pick",menu.rows[index][0],.Fill,.Fill,st,Action {op:"pick",index:i})
+                            v.describe(if selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
+                            if !menu.icons[index].is_none() {
+                                v.stack("badge",at(8.0,6.0,17.0,17.0)) {mut v =>
+                                    v.decorative()
+                                    v.image("icon",ui.Size {w:17.0,h:17.0},menu.icons[index])
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn language_respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if a.op=="query" || a.op=="clear" {
+        if a.op=="clear" {cmds.focus(ui.key("chooser").child("search").child("field"))}
+        s.languages.query=move a.text
+        s.languages.matches=language_matches(s.languages.rows,s.languages.query)
+        s.languages.selected=0
+        s.languages.reveal=true
+    } else if a.op=="down" || a.op=="up" {
+        s.languages.selected=language_move(s.languages.matches.len(),s.languages.selected,a.op=="down")
+        s.languages.reveal=true
+    } else if a.op=="cancel" {s.languages.finish=true}
+    else if a.op=="accept" || a.op=="pick" {
+        let i=if a.op=="pick" {a.index} else {s.languages.selected}
+        if i<s.languages.matches.len() {
+            let index=s.languages.matches[i]
+            s.languages.choice=s.languages.rows[index][1].clone()
+            s.languages.finish=true
+        }
+    }
+    move cmds
+}
+
+priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent]) needs {Mac,ui.WindowHost} {
+    if !s.languages.open {
+        Mac.picker_host(0)
+        panel.close()
+        s.languages=LanguageMenu {}
+        return
+    }
+    if s.languages.raise {
+        if !panel.is_open() {
+            panel=ui.Window.open(328.0,354.0,"Language",if s.themes[s.theme].dark {.Dark} else {.Light},
+                .FloatingPanel {start_hidden:true,focus:.Activating})
+            if !panel.is_open() {Mac.picker_host(0);s.languages=LanguageMenu {};return}
+        }
+        scene=ui.Scene.new<Action>(328.0,354.0)
+        let rows=std.json.decode<Vec<Vec<str>>>(read(Mac.picker_catalog())) ?? []
+        let matches=language_matches(rows,"")
+        let icons=Vec.filled(rows.len(),ui.ImageId.none())
+        s.languages=LanguageMenu {open:true,raise:true,rows:move rows,icons:move icons,matches:move matches}
+    }
+    let list=ui.key("chooser").child("results").child("list")
+    let h=scene.vp().h-52.0
+    let n=s.languages.matches.len()
+    if s.languages.reveal {
+        let y=scene.scroll_of(list)
+        let top=s.languages.selected.to_f32()*29.0
+        let delta=if top<y {top-y} else {std.num.max(0.0f32,top+29.0-y-h)}
+        let _=scene.eph.scroll_by(list,delta,std.num.max(0.0f32,n.to_f32()*29.0-h),scene.now_ns)
+        s.languages.reveal=false
+    }
+    // Decode badges on demand. Cache them for the lifetime of this window.
+    let first=(scene.scroll_of(list)/29.0).to_u64()
+    for i in first..std.num.min(n,first+2+(h/29.0).to_u64()) {
+        let index=s.languages.matches[i]
+        if s.languages.icons[index].is_none() {
+            let raw=Mac.picker_icon(panel.host_handle(),s.languages.rows[index][2]).to_u32()
+            s.languages.icons[index]=ui.ImageId {raw}
+            scene.invalidate()
+        }
+    }
+    let kind=scene.step_host_with(s,mut panel,render_languages)
+    let _=panel.present(mut scene,kind,scene.wants_frame())
+    if s.languages.raise {
+        s.languages.raise=false
+        Mac.picker_host(panel.host_handle())
+        let id=ui.key("chooser").child("search").child("field")
+        scene.input_with(mut s,.Focus {id},render_languages,language_respond)
+    }
+    language_probe(s,scene)
+    if !panel.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},render_languages,language_respond) {
+        s.languages.finish=true
+    }
+    if s.languages.finish {
+        Mac.picker_apply(s.languages.choice)
+        s.languages.open=false
+    }
+}

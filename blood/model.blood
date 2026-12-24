@@ -184,6 +184,7 @@ priv struct State {
     last_path:str=""
     starting:bool=false
     start_keys:Vec<str> = []
+    languages:LanguageMenu=LanguageMenu {}
     logo:ui.ImageId=ui.ImageId.none()
     doc:Document=Document {}
     others:Vec<Document> = []

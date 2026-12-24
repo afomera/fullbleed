@@ -21,6 +21,10 @@ priv extern service Mac {
     fn theme_pair(day:[u8],night:[u8]) = "fullbleed_theme_pair"
     fn prepare() = "fullbleed_prepare"
     fn start(host:u64,nodes:[u8]) = "fullbleed_start"
+    fn picker_catalog() -> u64 = "fullbleed_picker_catalog"
+    fn picker_icon(host:u64,alias:[u8]) -> u64 = "fullbleed_picker_icon"
+    fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
+    fn picker_host(host:u64) = "fullbleed_picker_host"
     fn logo(host:u64) -> u64 = "fullbleed_logo"
     fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) = "fullbleed_settings_host"
@@ -284,6 +288,8 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
 
 priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
     if e.op=="popover" {s.popup=move e.popup;return}
+    if e.op=="pickerOpen" {s.languages.open=true;s.languages.raise=true;return}
+    if e.op=="pickerClose" {s.languages.open=false;return}
     if e.op.starts_with("settings") || e.op=="shortcutUpdate" {settings_event(mut s,move e);return}
     if e.op=="setup" {
         for t in e.themes {
@@ -407,9 +413,11 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
     let s=State {}
     let pane=ui.Window.headless(.Dark)
     let detached_scene=ui.Scene.new<Action>(620.0,680.0)
+    let picker=ui.Window.headless(.Dark)
+    let chooser=ui.Scene.new<Action>(328.0,354.0)
     let panel=ui.Window.headless(.Dark)
     let form=ui.Scene.new<Action>(784.0,560.0)
-    defer {if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
+    defer {if picker.is_open() {Mac.picker_host(0);picker.close()};if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
     let shown=false
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
@@ -476,7 +484,10 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
         if s.settings_open || panel.is_open() {
             settings_frame(mut s,mut panel,mut form,mut events.slice_mut(0,48),redraw)
         }
-        let wait:u64=if scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.settings_open || pane.is_open() {12} else {75}
+        if s.languages.open || picker.is_open() {
+            language_frame(mut s,mut picker,mut chooser,mut events.slice_mut(0,48))
+        }
+        let wait:u64=if (s.languages.open && chooser.wants_frame_now()) || scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.languages.open || s.settings_open || pane.is_open() {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {return 0}
     }
 }

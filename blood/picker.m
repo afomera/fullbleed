@@ -1,100 +1,42 @@
-@interface LanguagePanel:NSPanel
-@end
-@implementation LanguagePanel
-- (BOOL)canBecomeKeyWindow{return YES;}
-@end
-@interface LanguagePicker:NSViewController<NSTableViewDataSource,NSTableViewDelegate,NSSearchFieldDelegate,NSWindowDelegate>
-@property NSSearchField *search;
-@property NSTableView *list;
-@property NSArray *all,*filtered;
-@property NSData *catalog;
-@property NSUInteger position,queryLength;
-@property NSString *version;
-@property NativeText *anchor;
-@property NSNumber *block;
-@property BOOL placing;
-@end
-static LanguagePicker *picker;
-static LanguagePanel *languagePanel;
+// The Blood window owns the field, list, input and selection. Keep only the
+// TextKit anchor and document version here, so scrolling can re-pin the panel.
+static struct {
+    NSUInteger position,queryLength;
+    NSString *version;
+    NativeText *anchor;
+    NSNumber *block;
+    BOOL placing;
+} picker;
+static NSWindow *languagePanel;
+static id pickerObserver;
 static void closePicker(void){
     if(!picker.anchor)return;
     picker.anchor=nil;
     [languagePanel.parentWindow removeChildWindow:languagePanel];
     [languagePanel orderOut:nil];
+    enqueue(@{@"op":@"pickerClose"});
 }
-@implementation LanguagePicker
-- (void)loadView{
-    self.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,328,354)];
-    self.search=[[NSSearchField alloc] initWithFrame:NSMakeRect(12,316,304,26)];
-    self.search.placeholderString=@"Find a language…";self.search.delegate=self;
-    // Filtering uses text change notifications. NSSearchField's normal
-    // action can fire on a typing pause and must never accept a language.
-    self.search.sendsWholeSearchString=YES;
-    self.search.autoresizingMask=NSViewMinYMargin;
-    self.view.wantsLayer=YES;self.view.layer.cornerRadius=13;
-    self.view.layer.masksToBounds=YES;self.view.layer.borderWidth=1;
-    [self.view addSubview:self.search];
-    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(6,6,316,300)];
-    scroll.autoresizingMask=NSViewHeightSizable;scroll.hasVerticalScroller=YES;scroll.drawsBackground=NO;
-    self.list=[[NSTableView alloc] initWithFrame:scroll.bounds];
-    self.list.headerView=nil;self.list.rowHeight=27;self.list.backgroundColor=NSColor.clearColor;
-    NSTableColumn *col=[[NSTableColumn alloc] initWithIdentifier:@"language"];col.width=290;
-    [self.list addTableColumn:col];
-    self.list.delegate=self;self.list.dataSource=self;self.list.target=self;self.list.action=@selector(accept:);
-    scroll.documentView=self.list;[self.view addSubview:scroll];
-    self.all=languageCatalog();self.filtered=self.all;
-    self.catalog=[NSJSONSerialization dataWithJSONObject:self.all options:0 error:nil];
+Key fullbleed_picker_catalog(void){
+    buffer=[NSJSONSerialization dataWithJSONObject:languageCatalog() options:0 error:nil];
+    return buffer.length;
 }
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView{return self.filtered.count;}
-- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row{
-    NSArray *item=self.filtered[row];
-    NSView *cell=[[NSView alloc] initWithFrame:NSMakeRect(0,0,290,27)];
-    NSImageView *image=[[NSImageView alloc] initWithFrame:NSMakeRect(6,5,17,17)];
-    image.image=badge(item[2]);[cell addSubview:image];
-    NSTextField *title=[NSTextField labelWithString:item[0]];
-    title.frame=NSMakeRect(32,3,250,20);[cell addSubview:title];
-    return cell;
-}
-- (void)controlTextDidChange:(NSNotification *)note{
-    extern Key fullbleed_language_filter(const void *,size_t,STR(query));
-    NSString *q=self.search.stringValue;
-    self.filtered=q.length?bloodJSON(fullbleed_language_filter(self.catalog.bytes,self.catalog.length,FB_TEXT(q))):self.all;
-    [self.list reloadData];
-    if(self.filtered.count)[self selectRow:0];
-}
-- (void)selectRow:(NSInteger)row{
-    [self.list selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-    [self.list scrollRowToVisible:row];
-}
-- (void)windowDidResignKey:(NSNotification *)note{if(self.anchor)closePicker();}
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)cmd{
-    if(cmd==@selector(cancelOperation:)){closePicker();return YES;}
-    if(cmd==@selector(insertNewline:)){[self accept:nil];return YES;}
-    if(cmd!=@selector(moveUp:) && cmd!=@selector(moveDown:))return NO;
-    extern Key fullbleed_language_move(Key,Key,bool);
-    if(self.filtered.count)[self selectRow:fullbleed_language_move(self.filtered.count,self.list.selectedRow,cmd==@selector(moveDown:))];
-    return YES;
-}
-- (void)accept:(id)sender{
-    NSInteger row=self.list.selectedRow;
-    if(row<0 || row>=self.filtered.count)return;
-    NSArray *item=self.filtered[row];
-    NSString *key=item[1];
-    NativeText *editor=self.anchor;
+Key fullbleed_picker_icon(Key host,STR(alias)){return uploadImage(host,badge(READ(alias)),36);}
+void fullbleed_picker_apply(STR(language)){
+    NativeText *editor=picker.anchor;
+    if(!editor)return;
     closePicker();
     [editor.window makeKeyWindow];[editor.window makeFirstResponder:editor];
-    if(![revision isEqual:self.version])return;
+    if(!languageLen || ![revision isEqual:picker.version])return;
     extern Key fullbleed_language_edit(STR(body),STR(language),Key,Key,Key,Key);
     NSRange r=sourceText.selectedRange;
-    applyChange(bloodJSON(fullbleed_language_edit(FB_TEXT(sourceText.string),FB_TEXT(key),self.position,self.queryLength,r.location,r.length)));
+    applyChange(bloodJSON(fullbleed_language_edit(FB_TEXT(sourceText.string),language,languageLen,picker.position,picker.queryLength,r.location,r.length)));
 }
-@end
 static NSRect floatingFrame(NSRect anchor,NSRect screen){
     return overlayFrame(anchor,screen,@"language",0);
 }
 static void updatePickerAnchor(void){
     NativeText *host=picker.anchor;
-    if(!host || picker.placing)return;
+    if(!host || !languagePanel.parentWindow || picker.placing)return;
     NSWindow *owner=host.window;
     if(!owner || host.isHiddenOrHasHiddenAncestor || owner!=languagePanel.parentWindow || ![picker.version isEqual:revision]){
         closePicker();return;
@@ -120,14 +62,6 @@ static void updatePickerAnchor(void){
     picker.placing=NO;
 }
 static void chooseLanguage(NSUInteger pos){
-    if(!picker){
-        picker=[LanguagePicker new];
-        languagePanel=[[LanguagePanel alloc] initWithContentRect:NSMakeRect(0,0,328,354) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-        languagePanel.delegate=picker;
-        languagePanel.opaque=NO;languagePanel.backgroundColor=NSColor.clearColor;
-        languagePanel.hasShadow=YES;languagePanel.releasedWhenClosed=NO;
-        languagePanel.contentViewController=picker;
-    }
     if(picker.anchor)closePicker();
     picker.version=revision;picker.position=pos;picker.queryLength=0;
     picker.block=nil;
@@ -142,15 +76,25 @@ static void chooseLanguage(NSUInteger pos){
             break;
         }
     }
-    languagePanel.appearance=host.window.appearance;
-    picker.view.layer.backgroundColor=ink(@"panel").CGColor;
-    picker.view.layer.borderColor=ink(@"line").CGColor;
-    [host.window addChildWindow:languagePanel ordered:NSWindowAbove];
     picker.anchor=host;
+    enqueue(@{@"op":@"pickerOpen"});
+}
+void fullbleed_picker_host(Key host){
+    if(pickerObserver)[NSNotificationCenter.defaultCenter removeObserver:pickerObserver];
+    pickerObserver=nil;
+    if(!host){closePicker();languagePanel=nil;return;}
+    if(!picker.anchor)return;
+    languagePanel=(__bridge NSWindow *)blood_mac_nswindow(host);
+    languagePanel.level=picker.anchor.window.level;
+    languagePanel.appearance=picker.anchor.window.appearance;
+    languagePanel.hasShadow=YES;
+    languagePanel.contentView.wantsLayer=YES;
+    languagePanel.contentView.layer.cornerRadius=13;
+    languagePanel.contentView.layer.masksToBounds=YES;
+    [picker.anchor.window addChildWindow:languagePanel ordered:NSWindowAbove];
     updatePickerAnchor();
     if(!picker.anchor)return;
-    picker.search.stringValue=@"";[picker controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:picker.search]];
+    pickerObserver=[NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:languagePanel queue:nil usingBlock:^(NSNotification *n){closePicker();}];
     [languagePanel makeKeyAndOrderFront:nil];
-    [languagePanel makeFirstResponder:picker.search];
 }
 static void setQuickFence(NSRange range){picker.queryLength=range.length;}

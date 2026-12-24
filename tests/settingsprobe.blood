@@ -27,3 +27,14 @@ priv fn find_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
         status:f.state.status.clone(),hits:if f.length>0 {f.length/f.stride} else {0},
         enabled:f.state.editable,focused:scene.focused()==id}))
 }
+
+@derive(std.Json)
+priv struct LanguageSnapshot {
+    op:str="languageSnapshot",query:str,choice:str,focused:bool
+}
+priv fn language_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
+    let m=s.languages
+    let choice=if m.matches.is_empty() {""} else {m.rows[m.matches[m.selected]][0].clone()}
+    let id=ui.key("chooser").child("search").child("field")
+    Mac.send(std.json.encode(LanguageSnapshot {query:m.query.clone(),choice:move choice,focused:scene.focused()==id}))
+}

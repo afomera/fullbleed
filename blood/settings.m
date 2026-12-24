@@ -29,7 +29,7 @@ static BOOL searchSettings(void){
 }
 #ifdef FULLBLEED_UI_TESTS
 static Key settingsTestHost;
-static NSDictionary *settingsSnapshot,*findSnapshot;
+static NSDictionary *settingsSnapshot,*findSnapshot,*languageSnapshot;
 #endif
 void fullbleed_settings_host(Key host){
     if(!host){shortcutStop();settingsWindow=nil;return;}
@@ -49,6 +49,7 @@ extern Key fullbleed_settings_mcp(STR(path),Key access);
 static BOOL settingsCommand(NSString *op,NSDictionary *cmd){
 #ifdef FULLBLEED_UI_TESTS
     if([op isEqual:@"settingsSnapshot"]){settingsSnapshot=cmd;return YES;}
+    if([op isEqual:@"languageSnapshot"]){languageSnapshot=cmd;return YES;}
     if([op isEqual:@"findSnapshot"]){findSnapshot=cmd;return YES;}
 #endif
     NSUInteger index=[cmd[@"index"] unsignedIntegerValue];
