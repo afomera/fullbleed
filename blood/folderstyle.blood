@@ -240,6 +240,8 @@ pub fn folder_action(command:[u8],file:[u8]) {
         let popup=Popover {kind:"folder",path:cocoa_text(path),root:LocationControls.contains(roots,path),
             style:move style,x:(left+5.0).to_f32(),y:(top-156.0).to_f32()}
         dismiss_quick()
-        Mac.enqueue(cocoa_json(std.json.encode(Event {op:"popover",popup:move popup})))
+        let event=host_command("popover")
+        Foundation.put(event,cocoa_json(std.json.encode(popup)),ns("popup"))
+        Mac.enqueue(event)
     }
 }

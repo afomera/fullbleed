@@ -43,7 +43,7 @@ priv fn set_agent_access(mut s:State,level:u64) -> bool needs {Mac,Foundation,Li
     if level>2 {return false}
     s.listener.epoch+=1
     let path=if Mac.testing() {
-        env_text(Foundation.env(Foundation.process(Foundation.process_class())),"FULLBLEED_SOCKET")
+        dict_text(Foundation.env(Foundation.process(Foundation.process_class())),"FULLBLEED_SOCKET")
     } else {std.path.join(cocoa_text(Lifecycle.home()),"Library/Caches/app.fullbleed/agent.sock")}
     if !agent_access(mut s.listener.sockets.slice_mut(0,2),path,level!=0) {return false}
     s.access=level

@@ -3,7 +3,11 @@ namespace fullbleed
 // This startup pass owns preference migration and test isolation. Every Cocoa
 // handle here is borrowed from the current application pool.
 priv fn defaults_number(store:Cocoa,key:str) -> u64 needs {Foundation} {
-    let .Some(value)=Foundation.get(store,ns(key)) else {return 0}
+    dict_number(store,key,0)
+}
+
+priv fn dict_number(dict:Cocoa,key:str,fallback:u64) -> u64 needs {Foundation} {
+    let .Some(value)=Foundation.get(dict,ns(key)) else {return fallback}
     let n=Foundation.integer(value)
     if n>0 {n.to_u64()} else {0}
 }
@@ -27,8 +31,8 @@ priv fn put_number(dict:Cocoa,key:str,n:u64) needs {Foundation} {
     Foundation.put(dict,Foundation.number(Foundation.number_class(),n),ns(key))
 }
 
-priv fn env_text(env:Cocoa,key:str) -> str needs {Foundation} {
-    cocoa_text(Foundation.get(env,ns(key)) ?? Cocoa {})
+priv fn dict_text(dict:Cocoa,key:str) -> str needs {Foundation} {
+    cocoa_text(Foundation.get(dict,ns(key)) ?? Cocoa {})
 }
 
 priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,can_migrate:bool) -> (Cocoa,Cocoa,u64) needs {Foundation,Lifecycle} {
@@ -42,7 +46,7 @@ priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,
     let theme=ns("Dark")
     let access=0u64
     if testing {
-        let socket=env_text(env,"FULLBLEED_SOCKET")
+        let socket=dict_text(env,"FULLBLEED_SOCKET")
         let root=if socket.is_empty() {Foundation.parent(Foundation.parent(Foundation.parent(resources)))}
             else {Foundation.file(Foundation.url_class(),Foundation.parent_path(ns(socket)))}
         folder=Foundation.child(root,ns("TestThemes"))
@@ -54,12 +58,12 @@ priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,
         if Foundation.get(env,ns("FULLBLEED_MANUAL_IMAGES")) is .Some(_) {
             put_flag(prefs,"remote_images",false)
         }
-        let start=env_text(env,"FULLBLEED_START_TEST")
+        let start=dict_text(env,"FULLBLEED_START_TEST")
         if start=="skip" {
             put_flag(prefs,"start_screen",false)
             Foundation.put(prefs,ns("read"),ns("initial"))
         } else if start=="recent" {
-            recent=Foundation.parts(ns(env_text(env,"FULLBLEED_RECENTS")),ns("\n"))
+            recent=Foundation.parts(ns(dict_text(env,"FULLBLEED_RECENTS")),ns("\n"))
             put_flag(prefs,"tabs",true)
         }
     } else {

@@ -180,8 +180,10 @@ priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut
 }
 
 test "native overlay events decode into screen-relative controls" {
-    let e=std.json.decode<Event>("{\"op\":\"popover\",\"popup\":{\"kind\":\"folder\",\"x\":273,\"y\":100,\"root\":false,\"style\":{\"symbol\":\"archivebox\",\"tint\":\"#d8ab21\"}}}") ?? {assert false;return}
-    assert e.popup.x==273.0 && e.popup.style.symbol=="archivebox"
-    let q=std.json.decode<Event>("{\"op\":\"popover\",\"popup\":{\"kind\":\"slash\",\"x\":74,\"y\":20,\"detached\":false,\"query\":\"table\"}}") ?? {assert false;return}
-    assert popover_frame(q.popup,840.0,540.0).h==41.0
+    provide {Foundation} {
+        let e=read_event(cocoa_json("{\"op\":\"popover\",\"popup\":{\"kind\":\"folder\",\"x\":273,\"y\":100,\"root\":false,\"style\":{\"symbol\":\"archivebox\",\"tint\":\"#d8ab21\"}}}")) ?? {assert false;return}
+        assert e.popup.x==273.0 && e.popup.style.symbol=="archivebox"
+        let q=read_event(cocoa_json("{\"op\":\"popover\",\"popup\":{\"kind\":\"slash\",\"x\":74,\"y\":20,\"detached\":false,\"query\":\"table\"}}")) ?? {assert false;return}
+        assert popover_frame(q.popup,840.0,540.0).h==41.0
+    }
 }

@@ -103,6 +103,42 @@ priv fn start_application(mut s:State,host:u64,files:Cocoa) -> bool needs {std.o
     dark
 }
 
+// Read the internal queue while it still owns the native dictionary. Edits
+// can contain the whole document, so only structured snapshots use JSON.
+priv fn read_event(cmd:Cocoa) -> Option<Event> needs {Foundation} {
+    let op=Foundation.get(cmd,ns("op")) ?? return .None
+    let e=Event {op:cocoa_text(op),text:dict_text(cmd,"text"),path:dict_text(cmd,"path"),
+        generation:dict_number(cmd,"generation",0),dark:dict_number(cmd,"dark",0)!=0,
+        line:dict_number(cmd,"line",1),column:dict_number(cmd,"column",1)}
+    if e.op=="cursor" || e.op=="change" {return .Some(move e)}
+    if Foundation.get(cmd,ns("popup")) is .Some(p) {
+        e.popup=std.json.decode<Popover>(cocoa_text(json_string(p))) ?? return .None
+    }
+    if Foundation.get(cmd,ns("prefs")) is .Some(p) {
+        e.prefs=std.json.decode<Preferences>(cocoa_text(json_string(p))) ?? return .None
+    }
+    if Foundation.get(cmd,ns("themes")) is .Some(t) {
+        e.themes=std.json.decode<Vec<Theme>>(cocoa_text(json_string(t))) ?? return .None
+    }
+    if Foundation.get(cmd,ns("entries")) is .Some(rows) {
+        e.entries=std.json.decode<Vec<FileEntry>>(cocoa_text(json_string(rows))) ?? return .None
+    }
+    if Foundation.get(cmd,ns("styles")) is .Some(styles) {
+        e.styles=std.json.decode<std.json.Value>(cocoa_text(json_string(styles))) ?? return .None
+    }
+    e.keys=event_strings(cmd,"keys")
+    e.roots=event_strings(cmd,"roots")
+    e.recent=event_strings(cmd,"recent")
+    .Some(move e)
+}
+
+priv fn event_strings(cmd:Cocoa,key:str) -> Vec<str> needs {Foundation} {
+    let items=Foundation.get(cmd,ns(key)) ?? return []
+    let result:Vec<str> = []
+    for i in 0..Foundation.count(items) {result.push(cocoa_text(Foundation.at(items,i)))}
+    move result
+}
+
 priv fn next_event(mut dark:bool) -> Option<Event> needs {Lifecycle,Mac,Foundation} {
     let current=Mac.dark()
     if current!=dark {
@@ -113,9 +149,8 @@ priv fn next_event(mut dark:bool) -> Option<Event> needs {Lifecycle,Mac,Foundati
     }
     let queue=Foundation.get(Mac.session(),ns("events")) ?? return .None
     if Foundation.count(queue)==0 {return .None}
-    let payload=json_string(Foundation.at(queue,0))
+    let event=read_event(Foundation.at(queue,0)) ?? Event {op:"invalid"}
     Lifecycle.remove(queue,0)
-    let event=std.json.decode<Event>(cocoa_text(payload)) ?? Event {op:"invalid"}
     .Some {value:move event}
 }
 
@@ -156,5 +191,17 @@ pub fn request_theme(bytes:[u8]) {
         Foundation.put(event,Mac.local_themes(),ns("themes"))
         put_flag(event,"dark",Mac.dark())
         Mac.enqueue(event)
+    }
+}
+
+test "queued edits preserve zero coordinates, Unicode and generation" {
+    provide {Foundation} {
+        let cmd=host_command("change")
+        let text="こんにちは 🩸\n\"draft\""
+        Foundation.put(cmd,ns(text),ns("text"))
+        put_number(cmd,"generation",42)
+        put_number(cmd,"line",0)
+        let e=read_event(cmd) ?? {assert false;return}
+        assert e.line==0 && e.column==1 && e.generation==42 && e.text==text
     }
 }

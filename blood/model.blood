@@ -45,7 +45,6 @@ priv fn valid(move t:Theme) -> bool {
     true
 }
 
-@derive(std.Json)
 priv struct Heading { level:u64, line:u64, title:str }
 
 @derive(std.Json)
@@ -72,7 +71,6 @@ priv struct Preferences {
 @derive(std.Json)
 priv struct FileEntry { path:str, depth:u64, kind:str="", folder:bool=false, expanded:bool=false, symbol:str="doc.text", tint:str="", reveal:bool=false }
 
-@derive(std.Json)
 priv struct Event {
     roots:Vec<str> =[]
     styles:std.json.Value=std.json.Value.Null
@@ -85,7 +83,6 @@ priv struct Event {
     path:str=""
     line:u64=1
     column:u64=1
-    headings:Vec<Heading> = []
     themes:Vec<Theme> = []
     dark:bool=false
     generation:u64=0
@@ -144,7 +141,8 @@ priv fn update_document(mut d:Document,move e:Event) {
         d.words=word_count(e.text)
         d.dirty=d.saved!=e.text
         d.source=move e.text
-        d.headings=move e.headings
+        // paint_document replaces the outline from the newly parsed page.
+        d.headings=[]
     }
 }
 
@@ -265,8 +263,10 @@ test "switching documents isolates stale changes and undo returns to clean" {
     let d=Document {}
     load_document(mut d,"/tmp/你好.md","one\r\ntwo")
     assert d.name=="你好.md" && d.crlf && d.words==2
-    update_document(mut d,Event {op:"change",generation:1,text:"# One\ntwo more",headings:[Heading {level:1,line:1,title:"One"}]})
-    assert d.dirty && d.words==3 && current_heading(d)==1
+    update_document(mut d,Event {op:"change",generation:1,text:"# One\ntwo more"})
+    assert d.dirty && d.words==3 && d.headings.is_empty()
+    d.headings=[Heading {level:1,line:1,title:"One"}]
+    assert current_heading(d)==1
     update_document(mut d,Event {op:"change",generation:1,text:"one\ntwo"})
     assert !d.dirty
     load_document(mut d,"","")
