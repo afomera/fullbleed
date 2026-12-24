@@ -1,0 +1,85 @@
+BLOOD ?= blood
+APP ?= FullBleed.app
+GRAMMAR := blood/.blood/syntax/rules.h
+SYNTAX_TEST := .build/libfullbleed_syntax.dylib
+RES := $(APP)/Contents/Resources
+.PHONY: build run test smoke finder-test
+build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .build/ThirdParty.txt
+	mkdir -p $(APP)/Contents/MacOS $(RES)
+	cp Info.plist $(APP)/Contents/
+	cp .build/fullbleed $(APP)/Contents/MacOS/FullBleed.new
+	mv $(APP)/Contents/MacOS/FullBleed.new $(APP)/Contents/MacOS/FullBleed
+	python3 extras/pack.py
+	cp Welcome.md .build/Licenses.zip .build/Languages.deflate .build/icon-output/Assets.car themes/*.json $(RES)/
+	install -m 755 bin/fullbleed $(RES)/fullbleed
+	codesign --force --sign - $(APP)
+	codesign --verify --strict $(APP)
+
+.build/fullbleed: blood/*.blood blood/package.lock blood/*.m $(GRAMMAR)
+	mkdir -p .build
+	cd blood && $(BLOOD) build --release -o ../$@
+
+# Build the automation callbacks only for the disposable UI test copies.
+.build/fullbleed-test: blood/*.blood blood/package.lock blood/*.m tests/*.m Makefile $(GRAMMAR)
+	mkdir -p .build/ui-test/.blood
+	cp -R blood/.blood/syntax .build/ui-test/.blood/
+	cp blood/*.blood blood/package.lock .build/ui-test/
+	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > .build/ui-test/host.m
+	cd .build/ui-test && $(BLOOD) build --release -o ../fullbleed-test
+
+.build/icon-output/Assets.car: fullbleed-icon.png icons/icon.json icon.py
+	python3 icon.py
+
+.build/deps: extras/Cargo.toml extras/Cargo.lock
+	mkdir -p .build
+	cargo fetch --locked --manifest-path extras/Cargo.toml
+	touch $@
+
+$(GRAMMAR): syntax/*.blood syntax/*.c syntax/*.py blood/grammar.blood blood/highlight.blood extras/examples/grammars.rs .build/deps
+	python3 syntax/compile.py
+	mkdir -p blood/.blood/syntax
+	cp .build/syntax/*.h .build/syntax/regex.c .build/syntax/libfb_onig.a blood/.blood/syntax/
+
+# Only the Python comparison suite needs a loadable version of fb_syntax.
+$(SYNTAX_TEST): $(GRAMMAR)
+	cd .build/syntax && $(BLOOD) build --release --emit cdylib -o ../libfullbleed_syntax.dylib
+
+.PHONY: syntax-test
+syntax-test: $(SYNTAX_TEST)
+	cargo build --locked --release --example reference --manifest-path extras/Cargo.toml --target-dir .build/extras
+	python3 tests/syntax.py
+	mkdir -p .build/lexical
+	cp blood/highlight.blood syntax/lexical/*.blood .build/lexical/
+	cd .build/lexical && $(BLOOD) test --release
+
+.build/ThirdParty.txt: .build/deps extras/notices.py extras/examples/credits.rs
+	python3 extras/notices.py $@
+
+run: build
+	open $(APP)
+
+test: syntax-test
+	cd blood && $(BLOOD) check && $(BLOOD) test && $(BLOOD) lint
+
+smoke: build
+	python3 tests/smoke.py
+	FULLBLEED_SYNTAX_TEST=1 python3 tests/smoke.py
+	FULLBLEED_READING_TEST=1 python3 tests/smoke.py
+	FULLBLEED_SIDEBAR_TEST=1 python3 tests/smoke.py
+	FULLBLEED_RESIZE_TEST=1 python3 tests/smoke.py
+	FULLBLEED_RENDER_TEST=1 python3 tests/smoke.py
+	python3 tests/images.py
+	python3 tests/agents.py
+
+finder-test: build
+	/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(CURDIR)/$(APP)"
+	swift -module-cache-path .build/modules tests/finder.swift
+
+.PHONY: download screenshots
+download: build
+	mkdir -p site/downloads
+	ditto -c -k --keepParent $(APP) site/downloads/FullBleed-0.1-arm64.zip
+	python3 app_size.py "$(APP)"
+
+screenshots: build
+	python3 tests/screenshots.py $(SHOT_ARGS)

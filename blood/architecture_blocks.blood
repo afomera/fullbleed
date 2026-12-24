@@ -1,0 +1,129 @@
+namespace fullbleed
+
+priv fn arch_connect(mut g:ArchMap,line:str,block:bool) -> bool {
+    let op=""
+    for arrow in ["<-->","-->","<--","---","--","-.->","==>"] {
+        if line.contains(arrow) {op=arrow.clone();break}
+    }
+    if op.is_empty() {return false}
+    let parts=line.split(op)
+    let previous=""
+    for i in 0..parts.len() {
+        let token=parts[i].trim()
+        let label=""
+        if token.starts_with("|") {
+            let end=token.find_from("|",1) ?? token.len()
+            if end==token.len() {return false}
+            label=token[1..end].trim()
+            token=token[end+1..token.len()].trim()
+        }
+        if !block && i>0 && token.len()>1 && token.byte(1)==58 {token=token[2..token.len()].trim()}
+        let id=arch_id(token)
+        if id.is_empty() {return false}
+        if block && arch_find(g,id)==g.nodes.len() {
+            g.nodes.push(ArchCard {id:id.clone(),label:arch_label(token)})
+        }
+        if i>0 {
+            let reverse=op=="<--"
+            let src=if reverse {id.clone()} else {previous.clone()}
+            let dst=if reverse {previous.clone()} else {id.clone()}
+            g.links.push(ArchLink {src:move src,dst:move dst,label:move label,arrow:op.contains(">") || reverse,both:op=="<-->"})
+        }
+        previous=move id
+    }
+    true
+}
+
+priv fn arch_services(mut g:ArchMap,lines:Vec<str>) -> bool {
+    let group_ids:Vec<str> =[]
+    let group_names:Vec<str> =[]
+    for i in 1..lines.len() {
+        let line=lines[i].trim()
+        if line.is_empty() || line.starts_with("%%") {continue}
+        let kind=line.split(" ")[0].clone()
+        if kind=="service" || kind=="group" || kind=="junction" {
+            let spec=line[kind.len()..line.len()].trim().split(" in ")
+            let id=arch_id(spec[0])
+            if id.is_empty() {return false}
+            let label=if spec[0].contains("[") {arch_label(spec[0])} else {id.clone()}
+            if kind=="group" {
+                group_ids.push(id.clone());group_names.push(move label)
+            } else {
+                let card=ArchCard {id:move id,label:move label}
+                let start=spec[0].find_from("(",0) ?? spec[0].len()
+                let end=spec[0].find_from(")",0) ?? spec[0].len()
+                if start<end && end<spec[0].len() {card.detail.push(spec[0][start+1..end].clone())}
+                if spec.len()>1 {
+                    let group=spec[1].trim()
+                    for k in 0..group_ids.len() {if group_ids[k]==group {group=group_names[k].clone();break}}
+                    card.detail.push(move group)
+                }
+                g.nodes.push(move card)
+            }
+        } else {
+            if line.contains(":T ") || line.contains(":B ") {g.horizontal=false}
+            if !arch_connect(mut g,line,false) {return false}
+        }
+    }
+    true
+}
+
+priv fn arch_blocks(mut g:ArchMap,lines:Vec<str>) -> bool {
+    let current:u64=0
+    let depth:u64=0
+    for i in 1..lines.len() {
+        let text=lines[i].trim()
+        if text.is_empty() || text.starts_with("%%") {continue}
+        let key=text.split(" ")[0].clone()
+        if key=="columns" {
+            if depth==0 {
+                g.columns=std.num.parse_u64(text[7..text.len()].trim()) ?? 0
+                if g.columns>64 {return false}
+            }
+            continue
+        }
+        if key=="style" || key=="linkStyle" || key.starts_with("class") {continue}
+        if text=="end" {if depth>0 {depth-=1};continue}
+        if text.contains("--") || text.contains("-.->") || text.contains("==>") {
+            if !arch_connect(mut g,text,true) {return false}
+            continue
+        }
+        if key.starts_with("block:") || key=="block" {
+            if depth==0 {
+                current=g.nodes.len()
+                let token=if text.starts_with("block:") {text[6..text.len()].clone()} else {"group$i"}
+                g.nodes.push(ArchCard {id:arch_id(token),label:arch_label(token)})
+            }
+            depth+=1
+            continue
+        }
+        let start:u64=0
+        let level:u64=0
+        let quoted=false
+        let line="$text "
+        for j in 0..line.len() {
+            let b=line.byte(j)
+            if b==34 {quoted=!quoted}
+            if quoted {continue}
+            if b==40 || b==91 || b==123 {level+=1}
+            if (b==41 || b==93 || b==125) && level>0 {level-=1}
+            if b<=32 && level==0 {
+                let raw=line[start..j].trim()
+                start=j+1
+                if raw.is_empty() {continue}
+                let pair=raw.split(":")
+                let span=if pair.len()==2 {std.num.parse_u64(pair[1]) ?? 1} else {1u64}
+                let token=if span>1 {pair[0].clone()} else {raw.clone()}
+                let name=arch_id(token)
+                let label=if name=="space" {""} else {arch_label(token)}
+                if depth>0 {g.nodes[current].detail.push(move label)}
+                else {
+                    if g.nodes.len()>=64 || span>64 {return false}
+                    g.nodes.push(ArchCard {id:move name,label:move label,span:std.num.max(1u64,span)})
+                }
+            }
+        }
+    }
+    if g.columns==0 && g.links.is_empty() {g.columns=std.num.max(g.nodes.len(),1u64)}
+    true
+}

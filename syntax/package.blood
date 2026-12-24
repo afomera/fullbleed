@@ -1,0 +1,14 @@
+Package {
+    name: "blood_extras"
+    version: "0.2.0"
+    entry: "blood_extras.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["fb_rx_*", "fb_syntax"]
+        macos: Link {
+            c_sources: ["regex.c"]
+            lib_dirs: ["."]
+            libs: ["fb_onig", "z"]
+        }
+    }}
+    toolchain: "0.0.21"
+}

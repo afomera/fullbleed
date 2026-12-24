@@ -1,0 +1,212 @@
+namespace blood_extras
+
+priv extern service Rx {
+    fn catalog() -> u64 = "fb_rx_catalog"
+    fn copy(s:[u8]) -> u64 = "fb_rx_copy"
+    fn start(tag:[u8]) -> u64 = "fb_rx_start"
+    fn word(offset:u64) -> u64 = "fb_rx_word"
+    fn next() = "fb_rx_next"
+    fn search(id:u64,source:[u8],origin:u64,end:u64,pos:u64,depth:u64) -> u64 = "fb_rx_search"
+    fn select() = "fb_rx_select"
+    fn group(index:u64) -> u64 = "fb_rx_group"
+    fn save(depth:u64,origin:u64) = "fb_rx_save"
+}
+
+// Table layout is emitted by compile.py. A context has its normal prototype,
+// capture flag, clear count, meta and content scopes, then ordered rule IDs.
+// A rule has regex, backref flag, role, operation, injected prototype,
+// capture pairs and destination contexts. Zero is the absent reference.
+priv struct Frame {
+    ctx:u64
+    rules:u64
+    before:Vec<u64> = []
+    prototypes:Vec<u64> = []
+    border:u64=0
+    role:u64=0
+}
+priv struct MatchResult {
+    rule:u64=0
+    start:u64=0
+    end:u64=0
+    injected:bool=false
+    repeats:bool=false
+}
+
+priv fn effective(scopes:Vec<u64>) -> u64 {
+    let i=scopes.len()
+    while i>0 {
+        i-=1
+        if scopes[i]!=0 {return scopes[i]}
+    }
+    0
+}
+
+priv fn enter(mut scopes:Vec<u64>,ctx:u64) -> Frame needs {Rx} {
+    let old=scopes.clone()
+    let clear=Rx.word(ctx+2)
+    for i in 0..std.num.min(clear,scopes.len()) {let _=scopes.pop() ?? 0}
+    let meta=Rx.word(ctx+3)
+    let body=Rx.word(ctx+4)
+    for i in 0..meta {scopes.push(Rx.word(ctx+5+i))}
+    let border=effective(scopes)
+    for i in 0..body {scopes.push(Rx.word(ctx+5+meta+i))}
+    Frame {ctx,rules:ctx+5+meta+body,before:move old,border,role:effective(scopes)}
+}
+
+// Earlier matches win, then rule order. A zero-width pop that would undo
+// the push at this position loses ties so a consuming rule can make progress.
+priv fn consider(mut best:MatchResult,s:str,origin:u64,end:u64,pos:u64,rules:u64,
+                 depth:u64,injected:bool,guard:bool) needs {Rx} {
+    if best.start==pos && !best.repeats {return}
+    for i in 0..Rx.word(rules) {
+        let rule=Rx.word(rules+1+i)
+        let capture=if Rx.word(rule+1)!=0 {depth} else {0}
+        let match_id=Rx.search(Rx.word(rule),s,origin,end,pos,capture)
+        if match_id==0 {continue}
+        let a=match_id/1000000-1
+        let b=match_id%1000000
+        if a>best.start || (a==best.start && !best.repeats) {continue}
+        let op=Rx.word(rule+3)
+        if a==b && op==0 {continue}
+        Rx.select()
+        best=MatchResult {rule,start:a,end:b,injected,repeats:guard && b==pos && op==1}
+        if a==pos && !best.repeats {return}
+    }
+}
+
+priv fn rules_of(id:u64) -> u64 needs {Rx} {
+    let ctx=Rx.word(id)
+    ctx+5+Rx.word(ctx+3)+Rx.word(ctx+4)
+}
+
+priv fn tint(mut colors:Vec<u64>,a:u64,b:u64,role:u64) {
+    if role==0 || a>=b || b>colors.len() {return}
+    for i in a..b {colors[i]=role}
+}
+
+priv fn spans(s:str,colors:Vec<u64>) -> str {
+    let names=["","violet","blue","gold","muted","green"]
+    let out="["
+    let units:u64=0
+    let i:u64=0
+    while i<s.len() {
+        let role=colors[i]
+        let base=units
+        while i<s.len() && (colors[i]==role || (s.byte(i)>=128 && s.byte(i)<192)) {
+            let c=s.byte(i)
+            if c<128 || c>=192 {units+=if c>=240 {2} else {1}}
+            i+=1
+        }
+        if role>0 && units>base {
+            if out.len()>1 {out.push(",")}
+            out.push("[$base,${units-base},\"${names[role]}\"]")
+        }
+    }
+    out.push("]")
+    move out
+}
+
+priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
+    let scopes:Vec<u64> = []
+    let stack:Vec<Frame> = []
+    stack.push(enter(mut scopes,Rx.word(id)))
+    let colors:Vec<u64> =Vec.filled(s.len(),0)
+    let origin:u64=0
+    let barriers:Vec<u64> = []
+    while origin<s.len() {
+        let end=std.num.min(s.len(),(s.find_from("\n",origin) ?? s.len())+1)
+        Rx.next()
+        let pos:u64=0
+        let pushed:u64=0
+        let stalled:u64=0
+        while pos<=end-origin && !stack.is_empty() {
+            let depth=stack.len()
+            let top=depth-1
+            while !barriers.is_empty() && barriers[barriers.len()-1]>=depth {let _=barriers.pop() ?? 0}
+            let first=if barriers.is_empty() {0} else {barriers[barriers.len()-1]}
+            let best=MatchResult {start:end-origin+1}
+            for i in first..depth {
+                for proto in stack[i].prototypes {
+                    consider(mut best,s,origin,end,pos,rules_of(proto),i+1,true,pushed==depth)
+                }
+            }
+            let proto=Rx.word(stack[top].ctx)
+            if proto!=0 {consider(mut best,s,origin,end,pos,rules_of(proto),0,false,pushed==depth)}
+            consider(mut best,s,origin,end,pos,stack[top].rules,depth,false,pushed==depth)
+            if best.rule==0 {
+                tint(mut colors,origin+pos,end,stack[top].role)
+                break
+            }
+            if best.repeats || stalled>128 {
+                if pos>=end-origin {break}
+                let old=pos
+                pos+=1
+                while origin+pos<end && s.byte(origin+pos)>=128 && s.byte(origin+pos)<192 {pos+=1}
+                tint(mut colors,origin+old,origin+pos,stack[top].role)
+                stalled=0;pushed=0;continue
+            }
+            let rule=best.rule
+            let op=Rx.word(rule+3)
+            let a=origin+best.start
+            let b=origin+best.end
+            tint(mut colors,origin+pos,a,stack[top].role)
+            if best.injected {barriers.push(depth)}
+            if best.end==pos {
+                stalled+=1
+                if op==2 {pushed=depth+1}
+            } else {stalled=0;pushed=0}
+            pos=best.end
+            let role=if op==1 {stack[top].border} else {stack[top].role}
+            let inherited:Vec<u64> = []
+            if op==1 || op==3 {
+                let old=stack.pop() ?? Frame {ctx:0,rules:0}
+                scopes=old.before.clone()
+                if op==3 {inherited=old.prototypes.clone()}
+            }
+            let count=Rx.word(rule+5)
+            let targets=rule+6+2*count
+            let n=Rx.word(targets)
+            if stack.len()+n>100 {return spans(s,colors)}
+            for i in 0..n {
+                let ctx=Rx.word(Rx.word(targets+1+i))
+                let frame=enter(mut scopes,ctx)
+                if i==0 {frame.prototypes=inherited.clone()}
+                let injected=Rx.word(rule+4)
+                if i+1==n && injected!=0 {frame.prototypes.push(injected)}
+                if Rx.word(ctx+1)!=0 || !frame.prototypes.is_empty() {Rx.save(stack.len()+1,origin)}
+                if op==2 && Rx.word(ctx+2)>0 {role=frame.border}
+                for j in 0..Rx.word(ctx+3) {
+                    let meta=Rx.word(ctx+5+j)
+                    if meta!=0 {role=meta}
+                }
+                stack.push(move frame)
+            }
+            if Rx.word(rule+2)!=0 {role=Rx.word(rule+2)}
+            tint(mut colors,a,b,role)
+            for i in 0..count {
+                let group=Rx.group(Rx.word(rule+6+2*i))
+                if group!=0 {
+                    let left=origin+group/1000000-1
+                    let right=origin+group%1000000
+                    if left>=a && right<=b {tint(mut colors,left,right,Rx.word(rule+7+2*i))}
+                }
+            }
+        }
+        origin=end
+    }
+    spans(s,colors)
+}
+
+@export("fb_syntax")
+pub fn syntax(tag:[u8],input:[u8]) -> u64 {
+    provide {Rx} {
+        let lang=std.text.ascii_lower_str(std.text.from_utf8_slice(tag) ?? "")
+        if lang==":languages" {return Rx.catalog()}
+        if input.len()>250000 {return 0}
+        let source=std.text.from_utf8_slice(input) ?? ""
+        let id=Rx.start(lang)
+        let result=if id!=0 && lang!="diff" && lang!="patch" && lang!="git-diff" {parse_grammar(id,source)}
+            else {highlight(lang,source) ?? return 0}
+        Rx.copy(result)
+    }
+}

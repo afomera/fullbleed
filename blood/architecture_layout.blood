@@ -1,0 +1,140 @@
+namespace fullbleed
+
+priv fn arch_layout(mut g:ArchMap) -> Option<str> {
+    if g.nodes.is_empty() || g.nodes.len()>64 || g.links.len()>128 {return .None}
+    let edges:Vec<Edge> =[]
+    let gap:u64=66
+    let width:u64=116
+    let height:u64=44
+    let incoming:Vec<bool> =Vec.filled(g.nodes.len(),false)
+    for card in g.nodes {
+        width=std.num.max(width,units(card.label)*9+32)
+        height=std.num.max(height,card.detail.len()*19+44)
+        for text in card.detail {width=std.num.max(width,units(text)*7+32)}
+    }
+    for link in g.links {
+        let a=arch_find(g,link.src)
+        let b=arch_find(g,link.dst)
+        if a==g.nodes.len() || b==g.nodes.len() {return .None}
+        edges.push(Edge {src:a,dst:b,label:link.label.clone(),arrow:link.arrow})
+        gap=std.num.max(gap,units(link.label)*8+36)
+        incoming[b]=true
+    }
+    let top=plan_offset(g.title)
+    let dx=width+gap
+    let dy=height+58
+    let w:u64=0
+    let h:u64=0
+    if g.columns>0 {
+        let col:u64=0
+        let row:u64=0
+        for i in 0..g.nodes.len() {
+            let span=std.num.min(g.columns,g.nodes[i].span)
+            if col+span>g.columns {col=0;row+=1}
+            g.nodes[i].x=12+col*dx
+            g.nodes[i].y=top+row*dy
+            g.nodes[i].span=width+(span-1)*dx
+            col+=span
+        }
+        w=24+g.columns*dx-gap
+        h=top+row*dy+height+10
+    } else {
+        let seen:Vec<bool> =Vec.filled(g.nodes.len(),false)
+        let queue:Vec<u64> =[]
+        let counts:Vec<u64> =Vec.filled(g.nodes.len(),0)
+        let longest:u64=0
+        let last:u64=0
+        for i in 0..g.nodes.len() {if !incoming[i] {queue.push(i);seen[i]=true}}
+        for head in 0..g.nodes.len() {
+            if head==queue.len() {
+                for j in 0..g.nodes.len() {if !seen[j] {queue.push(j);seen[j]=true;break}}
+            }
+            let index=queue[head]
+            let r=g.nodes[index].rank
+            if r>=counts.len() {return .None}
+            last=std.num.max(last,r)
+            counts[r]+=1
+            longest=std.num.max(longest,counts[r])
+            for edge in edges {
+                if edge.src==index && !seen[edge.dst] {
+                    g.nodes[edge.dst].rank=r+1
+                    queue.push(edge.dst);seen[edge.dst]=true
+                }
+            }
+        }
+        let used:Vec<u64> =Vec.filled(g.nodes.len(),0)
+        for i in 0..g.nodes.len() {
+            let rank=g.nodes[i].rank
+            let row=longest-counts[rank]+2*used[rank]
+            used[rank]+=1
+            g.nodes[i].x=12+if g.horizontal {rank*dx} else {row*dx/2}
+            g.nodes[i].y=top+if g.horizontal {row*dy/2} else {rank*dy}
+            g.nodes[i].span=width
+        }
+        w=24+(if g.horizontal {last+1} else {longest})*dx-gap
+        h=top+(if g.horizontal {longest} else {last+1})*dy-48
+    }
+    if w>6000 || h>6000 {return .None}
+    let svg=plan_title(svg_start(w,h),g.title,w)
+    for i in 0..edges.len() {
+        let e=edges[i]
+        let a=g.nodes[e.src]
+        let b=g.nodes[e.dst]
+        let horizontal=if a.x==b.x {false} else if a.y==b.y {true} else {g.horizontal}
+        let xs=if !horizontal {a.x+a.span/2} else if a.x<b.x {a.x+a.span} else {a.x}
+        let xt=if !horizontal {b.x+b.span/2} else if a.x<b.x {b.x} else {b.x+b.span}
+        let ys=if horizontal {a.y+height/2} else if a.y<b.y {a.y+height} else {a.y}
+        let yt=if horizontal {b.y+height/2} else if a.y<b.y {b.y} else {b.y+height}
+        let mx=(xs+xt)/2
+        let my=(ys+yt)/2
+        let dir=if horizontal {if a.x<b.x {"R"} else {"L"}} else if a.y<b.y {"D"} else {"U"}
+        let curve=if horizontal {"C$mx $ys $mx $yt $xt $yt"} else {"C$xs $my $xt $my $xt $yt"}
+        svg.push(connector("M$xs $ys $curve",e,xt,yt,dir))
+        if g.links[i].both {
+            let reverse=if dir=="D" {"U"} else if dir=="U" {"D"} else if dir=="L" {"R"} else {"L"}
+            svg.push(connector("M$xs $ys",e,xs,ys,reverse))
+        }
+        if !e.label.is_empty() {svg.push(diagram_label(mx,my-6,e.label,13))}
+    }
+    for i in 0..g.nodes.len() {
+        let c=g.nodes[i]
+        if c.label.is_empty() {continue}
+        let x=c.x+c.span/2
+        svg.push(plan_rect(c.x,c.y,c.span,height,plan_tone(c.rank%5)))
+        svg.push(diagram_label(x,c.y+if c.detail.is_empty() {height/2+5} else {23},c.label,15))
+        for j in 0..c.detail.len() {svg.push(diagram_label(x,c.y+43+j*19,c.detail[j],12))}
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn architecture_svg(input:str) -> Option<str> {
+    if input.len()>40000 {return .None}
+    let raw=input.trim()
+    let header=std.text.ascii_lower_str(raw.split("\n")[0].trim())
+    let c4=header.starts_with("c4")
+    let lines=if c4 {raw.replace("{","\n{\n").replace("}","\n}\n").split("\n")} else {raw.split("\n")}
+    if lines.len()<2 || lines.len()>256 {return .None}
+    let g=ArchMap {}
+    let ok=if c4 {arch_c4(mut g,lines)}
+        else if header=="mindmap" {arch_mind(mut g,lines)}
+        else if header=="block" || header=="block-beta" {arch_blocks(mut g,lines)}
+        else if header=="architecture-beta" || header=="architecture" {arch_services(mut g,lines)}
+        else if header=="requirementdiagram" {arch_requirement(mut g,lines)}
+        else {false}
+    if !ok {return .None}
+    arch_layout(mut g)
+}
+
+test "architecture services, C4, requirements, blocks and mindmaps" {
+    let c4=architecture_svg("C4Context\nPerson(a, \"Sam, editor\")\nSystem(b,\"Wiki\")\nRel(a,b,\"Uses\")\nBoundary(zone,\"Office\") { SystemDb(db,\"DB\") }") ?? ""
+    assert c4.contains("Sam, editor") && c4.contains("Uses") && c4.contains("Office")
+    let map=architecture_svg("mindmap\n  root((Topics))\n    A & B\n      Leaf\n    Two") ?? ""
+    assert map.contains("Topics") && map.contains("A &amp; B") && map.contains("Leaf")
+    let arch=architecture_svg("architecture-beta\n group cloud(cloud)[Cloud]\n service web(icon)[Web] in cloud\n service db(database)[DB] in cloud\n web:R --> L:db") ?? ""
+    assert arch.contains("Cloud") && arch.contains("database") && arch.contains("Web")
+    let block=architecture_svg("block-beta\n columns 3\n a b c\n block:grp[\"My Group\"]\n d e\n end\n f\n grp --> f") ?? ""
+    assert block.contains("My Group") && block.contains(">e</text>")
+    let req=architecture_svg("requirementDiagram\n requirement req1 {\n id: 1\n text: Sign in\n }\n element app\n req1 <- satisfies - app") ?? ""
+    assert req.contains("satisfies") && req.contains("Sign in")
+}

@@ -1,0 +1,182 @@
+namespace fullbleed
+
+// Read a non-recursive argument such as an environment name or color.
+priv fn math_arg(s:str,mut i:u64) -> Option<str> {
+    math_skip(s,mut i)
+    if i>=s.len() || s.byte(i)!=123 {return .None}
+    let end=s.find_from("}",i+1) ?? s.len()
+    if end>=s.len() {return .None}
+    let value=s[i+1..end].clone()
+    i=end+1
+    if value.contains("{") || value.contains("\\") {return .None}
+    .Some(move value)
+}
+
+priv fn math_delimiter(s:str,mut i:u64) -> Option<str> {
+    math_skip(s,mut i)
+    if i>=s.len() {return .None}
+    let start=i
+    i+=1
+    if s.byte(start)==92 {
+        if i>=s.len() {return .None}
+        let a=i
+        while i<s.len() && math_alpha(s.byte(i)) {i+=1}
+        if i==a {i+=1}
+        if s.byte(a)>=128 {return .None}
+        let name=s[a..i].clone()
+        if name=="{" || name=="}" {return .Some(move name)}
+        if name=="|" {return .Some("‖")}
+        if !" langle rangle vert Vert lvert rvert lVert rVert lbrace rbrace lfloor rfloor lceil rceil ".contains(" $name ") {return .None}
+        return .Some(math_symbol(name))
+    }
+    if s.byte(start)>=128 {return .None}
+    let mark=s[start..i].clone()
+    if !"()[]|.<>/".contains(mark) {return .None}
+    .Some(move mark)
+}
+
+// Draw the delimiter at the height of its contents. Coordinates are local
+// to the upper left corner, so asymmetric inline boxes remain aligned.
+priv fn math_fence(mark:str,x:u64,w:u64,h:u64) -> str {
+    if mark=="." {return ""}
+    let a=w/2
+    let b=w-2
+    let m=h/2
+    let d=if mark=="(" {"M$b 0 Q0 $m $b $h"}
+        else if mark==")" {"M2 0 Q$w $m 2 $h"}
+        else if mark=="[" {"M$b 0 H2 V$h H$b"}
+        else if mark=="]" {"M2 0 H$b V$h H2"}
+        else if mark=="⌊" {"M2 0 V$h H$b"}
+        else if mark=="⌋" {"M$b 0 V$h H2"}
+        else if mark=="⌈" {"M$b 0 H2 V$h"}
+        else if mark=="⌉" {"M2 0 H$b V$h"}
+        else if mark=="{" {"M$b 0 Q$a 0 $a 4 V${m-3} Q$a $m 1 $m Q$a $m $a ${m+3} V${h-4} Q$a $h $b $h"}
+        else if mark=="}" {"M2 0 Q$a 0 $a 4 V${m-3} Q$a $m ${w-1} $m Q$a $m $a ${m+3} V${h-4} Q$a $h 2 $h"}
+        else if mark=="⟨" || mark=="<" {"M$b 0 L2 $m L$b $h"}
+        else if mark=="⟩" || mark==">" {"M2 0 L$b $m L2 $h"}
+        else if mark=="‖" {"M${a-2} 0 V$h M${a+2} 0 V$h"}
+        else if mark=="/" {"M$b 0 L2 $h"}
+        else {"M$a 0 V$h"}
+    "<path transform='translate($x 0)' d='$d' stroke='#111111' stroke-width='1.4' fill='none'/>"
+}
+
+priv fn math_wrap(box:MathBox,left:str,right:str,size:u64) -> MathBox {
+    let w=std.num.max(9u64,size/2+2)
+    let offset=if left=="." {0} else {w}
+    let edge=offset+box.width
+    let width=edge+if right=="." {0} else {w}
+    let above=std.num.max(box.above,size*4/5)+1
+    let below=std.num.max(box.below,size/4)+1
+    let h=above+below
+    let body="<g transform='translate(0 -$above)'>"
+    body.push(math_fence(left,0,w,h))
+    body.push(math_fence(right,edge,w,h))
+    body.push("</g>")
+    body.push(math_place(box,offset,false,0))
+    MathBox {width:width,above:above+1,below:below+1,body:move body}
+}
+
+// Each cell uses the regular parser. A nested matrix consumes its own
+// separators before returning, as do escaped ampersands and text groups.
+priv fn math_grid(s:str,mut i:u64,size:u64,depth:u64) -> Option<MathBox> {
+    let .Some(env)=math_arg(s,mut i) else {return .None}
+    if env.is_empty() || env.contains(" ") {return .None}
+    let align=" align align* aligned split ".contains(" $env ")
+    let multiline=" gather gather* gathered multline multline* equation equation* ".contains(" $env ")
+    if !align && !multiline && !" matrix smallmatrix pmatrix bmatrix Bmatrix vmatrix Vmatrix cases dcases array ".contains(" $env ") {return .None}
+    let spec=""
+    if env=="array" {
+        let .Some(fmt)=math_arg(s,mut i) else {return .None}
+        for c in fmt.chars() {if c!=108 && c!=114 && c!=99 {return .None}}
+        spec=move fmt
+    }
+    let sz=if env=="smallmatrix" {math_smaller(size)} else {size}
+    let cells:Vec<MathBox> =[]
+    let widths:Vec<u64> =[]
+    let ends:Vec<u64> =[]
+    let asc:Vec<u64> =[]
+    let desc:Vec<u64> =[]
+    let col:u64=0
+    let height:u64=0
+    let ending="\\end{$env}"
+    let gap=sz/3
+    while true {
+        math_skip(s,mut i)
+        if i>=s.len() || col>=32 || cells.len()>=256 {return .None}
+        if col==0 && s[i..s.len()].starts_with(ending) {i+=ending.len();break}
+        if col==0 {asc.push(sz*4/5);desc.push(sz/4)}
+        let row=ends.len()
+        let .Some(cell)=math_row(s,mut i,sz,align || multiline || env=="dcases",depth,"cell") else {return .None}
+        if col==widths.len() {widths.push(0)}
+        widths[col]=std.num.max(widths[col],cell.width)
+        asc[row]=std.num.max(asc[row],cell.above)
+        desc[row]=std.num.max(desc[row],cell.below)
+        cells.push(move cell)
+        if i>=s.len() {return .None}
+        if s.byte(i)==38 {i+=1;col+=1;continue}
+        ends.push(cells.len())
+        height+=asc[row]+desc[row]+gap
+        col=0
+        if s[i..s.len()].starts_with(ending) {i+=ending.len();break}
+        if !s[i..s.len()].starts_with("\\\\") {return .None}
+        i+=2
+    }
+    if cells.len()==0 || height>1024 || (env=="array" && spec.len()!=widths.len()) {return .None}
+    height-=gap
+    let above=height/2+sz/4
+    let body="<g transform='translate(0 -$above)'>"
+    let n:u64=0
+    let y:u64=0
+    let width:u64=0
+    for r in 0..ends.len() {
+        y+=asc[r]
+        let x:u64=0
+        col=0
+        while n<ends[r] {
+            let spare=widths[col]-cells[n].width
+            let pos=if spec.len()>0 {spec.byte(col)} else {0}
+            let offset=if align {if col%2==0 {spare} else {0}}
+                else if env=="cases" || env=="dcases" || pos==108 || (env.starts_with("multline") && r==0) {0}
+                else if pos==114 || (env.starts_with("multline") && r+1==ends.len()) {spare}
+                else {spare/2}
+            body.push(math_place(cells[n],x+offset,false,y))
+            x+=widths[col]
+            col+=1
+            n+=1
+            if n<ends[r] {x+=if align && col%2==1 {2} else {sz}}
+        }
+        width=std.num.max(width,x)
+        y+=desc[r]+gap
+    }
+    body.push("</g>")
+    if width==0 || width>4096 || body.len()>131072 {return .None}
+    let grid=MathBox {width:width,above:above,below:height-above,body:move body}
+    if env=="cases" || env=="dcases" {return .Some(math_wrap(grid,"{",".",size))}
+    if env=="pmatrix" {return .Some(math_wrap(grid,"(",")",size))}
+    if env=="bmatrix" {return .Some(math_wrap(grid,"[","]",size))}
+    if env=="Bmatrix" {return .Some(math_wrap(grid,"{","}",size))}
+    if env=="vmatrix" {return .Some(math_wrap(grid,"|","|",size))}
+    if env=="Vmatrix" {return .Some(math_wrap(grid,"‖","‖",size))}
+    .Some(move grid)
+}
+
+
+test "matrices align columns and permit nesting" {
+    for env in ["matrix","pmatrix","bmatrix","Bmatrix","vmatrix","Vmatrix","smallmatrix","cases","aligned","align*","gather","multline"] {
+        let .Some(grid)=math_svg("\\begin{$env}a&b\\\\c&d\\end{$env}",true) else {assert false;return}
+        assert grid.contains(">a</text>") && grid.contains(">d</text>")
+    }
+    let .Some(nested)=math_svg("\\begin{cases}\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}&x>0\\\\0&\\text{otherwise}\\end{cases}",true) else {assert false;return}
+    assert nested.contains(">otherwise</text>") && nested.split("<path ").len()==4
+    assert math_svg("\\begin{array}{lr}a&1\\\\b&22\\end{array}",true) is .Some(_)
+    assert math_svg("\\begin{gather}x\\\\y=z\\end{gather}",true) is .Some(_)
+    assert math_svg("\\begin{align}x &= \\frac{1}{2}\\\\ &= 0.5\\end{align}",true) is .Some(_)
+}
+
+test "math pairs delimiters and rejects unbalanced environments" {
+    let .Some(eq)=math_svg("\\left\\langle \\sqrt[3]{8}+\\binom{n}{k} \\right\\rangle",true) else {assert false;return}
+    assert eq.contains(">3</text>") && eq.split("<path ").len()==6 && !eq.contains("<rect ")
+    for bad in ["\\left(abc","\\begin{array}{rr}x\\end{array}","\\begin{cases}x&y\\end{matrix}","\\begin{foo}x\\end{foo}","\\sqrt[]{2}"] {
+        assert math_svg(bad,true) is .None
+    }
+}

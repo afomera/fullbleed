@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FullBleed — Native Markdown for Mac</title>
+<meta name="description" content="Write Markdown on your Mac in Source, Split, Preview or Visual. Keep your files local, from the first note to the final draft.">
+<meta name="theme-color" content="#0e0d0e">
+<link rel="icon" href="assets/app.png">
+<link rel="preload" href="fonts/AtlasSans-Variable.ttf" as="font" type="font/ttf" crossorigin>
+<script>
+  try {
+    if (localStorage.getItem('fullbleed-theme') === 'light') document.documentElement.dataset.theme = 'light'
+  } catch {}
+</script>
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="#top"><img src="assets/app.png" width="32" height="32" alt="">FullBleed</a>
+  <nav aria-label="Main navigation">
+    <a href="#editor">Editor</a><a href="#features">Features</a><a href="#faq">FAQ</a>
+    <button class="theme" type="button" aria-label="Use light mode" title="Use light mode">
+      <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" fill="none" aria-hidden="true">
+        <g class="sun"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></g>
+        <path class="moon" d="M21.6 14.5A10 10 0 0 1 9.5 2.4a10 10 0 1 0 12.1 12.1Z"/>
+      </svg>
+    </button>
+    <a class="nav-download" href="#download">Download <span aria-hidden="true">↓</span></a>
+  </nav>
+</header>
+<main id="top">
+  <section class="hero wrap">
+    <div class="intro">
+      <h1>FullBleed<span>.</span></h1>
+      <p>A native <mark>Markdown editor</mark> for Mac.<br>Write in plain text, edit visually, or see your changes side by side.</p>
+      <div class="actions">
+        <a class="download" href="downloads/FullBleed-0.1-arm64.zip" download>
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M17.4 12.6c0-2.2 1.7-3.7 2.6-4.2-1.4-2-3.4-2.3-4.2-2.3-1.8-.2-3.5 1.1-4.3 1.1S9.3 6.1 7.9 6.2C6 6.2 4.1 7.4 3.1 9.1c-2.1 3.6-.5 9 1.5 11.8 1 1.4 2.1 2.9 3.6 2.8 1.4 0 2-1 3.8-1s2.3 1 3.9 1 2.5-1.4 3.5-2.8c1.1-1.6 1.5-3.1 1.6-3.2-.1 0-3.6-1.4-3.6-5.1M14.8 4.2c.9-1.1 1.6-2.6 1.4-4.1-1.3 0-2.9.9-3.8 2-.9 1-1.6 2.5-1.4 4 1.4.1 2.9-.8 3.8-1.9"/></svg>
+          Download for Mac
+        </a>
+        <small>v0.1 preview · <span data-size="app">4.9 MB</span> installed<br>Apple silicon · macOS 15+</small>
+      </div>
+    </div>
+    <button class="art" type="button" aria-label="Riffle the pages or drag and release the red dot. Press Space to launch it.">
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 620 470" fill="none">
+ <defs>
+  <linearGradient id="face" x1="0" y1=".2" x2="1" y2=".25">
+    <stop stop-color="#730719"/><stop offset=".23" stop-color="#ff334c"/><stop offset=".56" stop-color="#fa223e"/><stop offset=".82" stop-color="#bc0c24"/><stop offset="1" stop-color="#ff5261"/>
+  </linearGradient>
+  <linearGradient id="edge" x1=".08" y1=".2" x2="1" y2=".85">
+    <stop stop-color="#460715"/><stop offset=".22" stop-color="#fc2946"/><stop offset=".58" stop-color="#ff4655"/><stop offset="1" stop-color="#7f0718"/>
+  </linearGradient>
+  <pattern id="screen" width="4.2" height="4.2" patternUnits="userSpaceOnUse" patternTransform="rotate(26)">
+   <circle cx="2.1" cy="2.1" r="1.1" fill="#120b0c"/>
+  </pattern>
+  <pattern id="line" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+   <path d="M0 0H6" stroke="#ff3048" stroke-width="1.8"/>
+  </pattern>
+  <radialGradient id="fade"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+  <mask id="halo"><ellipse cx="330" cy="231" rx="308" ry="233" fill="url(#fade)"/></mask>
+  <path id="paper" d="M89 273C202 275 213 91 383 36L567 151C409 196 395 385 238 392Z"/>
+  <path id="reg" d="M-8 0H8M0 -8V8" stroke="#ff3049" stroke-width="1.1"/>
+ </defs>
+ <g mask="url(#halo)" opacity=".6"><path d="M0 0H620V470H0Z" fill="url(#line)"/></g>
+ <g class="leaves" fill="#0f0c0d" stroke="url(#edge)" stroke-width="1.2">
+   <use xlink:href="#paper" transform="translate(-16.00 50.00) rotate(-17.00 319 273)" opacity="0.28"/>
+   <use xlink:href="#paper" transform="translate(-15.27 47.73) rotate(-16.23 319 273)" opacity="0.31"/>
+   <use xlink:href="#paper" transform="translate(-14.55 45.45) rotate(-15.45 319 273)" opacity="0.35"/>
+   <use xlink:href="#paper" transform="translate(-13.82 43.18) rotate(-14.68 319 273)" opacity="0.38"/>
+   <use xlink:href="#paper" transform="translate(-13.09 40.91) rotate(-13.91 319 273)" opacity="0.41"/>
+   <use xlink:href="#paper" transform="translate(-12.36 38.64) rotate(-13.14 319 273)" opacity="0.44"/>
+   <use xlink:href="#paper" transform="translate(-11.64 36.36) rotate(-12.36 319 273)" opacity="0.48"/>
+   <use xlink:href="#paper" transform="translate(-10.91 34.09) rotate(-11.59 319 273)" opacity="0.51"/>
+   <use xlink:href="#paper" transform="translate(-10.18 31.82) rotate(-10.82 319 273)" opacity="0.54"/>
+   <use xlink:href="#paper" transform="translate(-9.45 29.55) rotate(-10.05 319 273)" opacity="0.57"/>
+   <use xlink:href="#paper" transform="translate(-8.73 27.27) rotate(-9.27 319 273)" opacity="0.61"/>
+   <use xlink:href="#paper" transform="translate(-8.00 25.00) rotate(-8.50 319 273)" opacity="0.64"/>
+   <use xlink:href="#paper" transform="translate(-7.27 22.73) rotate(-7.73 319 273)" opacity="0.67"/>
+   <use xlink:href="#paper" transform="translate(-6.55 20.45) rotate(-6.95 319 273)" opacity="0.71"/>
+   <use xlink:href="#paper" transform="translate(-5.82 18.18) rotate(-6.18 319 273)" opacity="0.74"/>
+   <use xlink:href="#paper" transform="translate(-5.09 15.91) rotate(-5.41 319 273)" opacity="0.77"/>
+   <use xlink:href="#paper" transform="translate(-4.36 13.64) rotate(-4.64 319 273)" opacity="0.80"/>
+   <use xlink:href="#paper" transform="translate(-3.64 11.36) rotate(-3.86 319 273)" opacity="0.84"/>
+   <use xlink:href="#paper" transform="translate(-2.91 9.09) rotate(-3.09 319 273)" opacity="0.87"/>
+   <use xlink:href="#paper" transform="translate(-2.18 6.82) rotate(-2.32 319 273)" opacity="0.90"/>
+   <use xlink:href="#paper" transform="translate(-1.45 4.55) rotate(-1.55 319 273)" opacity="0.93"/>
+   <use xlink:href="#paper" transform="translate(-0.73 2.27) rotate(-0.77 319 273)" opacity="0.97"/>
+ </g>
+ <g class="cover">
+ <use xlink:href="#paper" fill="url(#face)" stroke="#ff485c" stroke-width="1.3"/>
+ <use xlink:href="#paper" fill="url(#screen)" opacity=".68"/>
+ <g class="nib" transform="matrix(.82 .565 -.55 .86 367 176)">
+    <path class="drop" d="M0 -98C-12 -70 -70 -6 -70 40a70 70 0 0 0 140 0C70 -6 12 -70 0 -98Z" fill="#120c0f"/>
+    <path class="thread" d="M0 -102L-3 36H3Z" fill="#ff304a"/>
+    <circle class="ball" cx="0" cy="33" r="9" fill="#ff304a" stroke="transparent" stroke-width="30"/>
+ </g>
+ </g>
+ <g opacity=".7"><use xlink:href="#reg" x="103" y="78"/><use xlink:href="#reg" x="571" y="380"/></g>
+</svg>
+    </button>
+  </section>
+
+  <section class="showcase wrap" id="editor" aria-label="Explore the editor">
+    <div class="switcher">
+      <div class="modes" role="group" aria-label="Editor view">
+        <button data-mode="source" aria-pressed="false">Source</button>
+        <button data-mode="split" aria-pressed="true">Split</button>
+        <button data-mode="preview" aria-pressed="false">Preview</button>
+        <button data-mode="visual" aria-pressed="false">Visual</button>
+      </div>
+      <span class="hint"><span id="shortcut">⌘2</span> <span id="caption">Source and preview together</span></span>
+    </div>
+    <a class="screen" href="assets/split.webp" target="_blank" rel="noopener" aria-label="Open full-size editor screenshot">
+      <img src="assets/split.webp" alt="Field notes open in Split view in FullBleed" width="2520" height="1660" fetchpriority="high" id="shot">
+    </a>
+  </section>
+
+  <section id="features" class="wrap section">
+    <h2>In the <em>editor.</em></h2>
+    <div class="features">
+      <article><h3>Write your way</h3><p>Type Markdown or format text directly in Visual. Double-click a sentence in Preview to jump to its source. Use <kbd>/</kbd> to add a table, callout, or diagram.</p></article>
+      <article><h3>Read the changes</h3><p>Highlight code in over 200 languages. Compare additions and deletions in a Git diff, sketch a Mermaid flowchart, or typeset an equation.</p></article>
+      <article><h3>Keep your folders</h3><p>Pin a folder on the left and give it a color and icon. Open the outline on the right to jump between headings. Drag either edge to make room.</p></article>
+      <article><h3>Find the right words</h3><p>Press <kbd>⌘F</kbd> to search the Markdown. Match case, use a regular expression, or replace a repeated phrase in one pass.</p></article>
+      <article><h3>Make it yours</h3><p>Choose light or dark, load a custom theme, and rebind your shortcuts. Put the preview on a second display or tuck it below your draft.</p></article>
+      <article><h3>Work with agents</h3><p>Give a local tool access to the current draft through the CLI or MCP. Choose read-only or editing access in Settings. Access starts off.</p></article>
+    </div>
+  </section>
+
+  <section id="faq" class="wrap section questions">
+    <h2>Good to <em>know.</em></h2>
+    <div>
+      <details><summary>Where do my notes live?</summary><p>FullBleed opens and saves ordinary Markdown files in the folders you choose. You can work offline. Removing a location from the sidebar leaves the folder and files intact.</p></details>
+      <details><summary>Which Markdown features work?</summary><p>FullBleed supports a subset of GitHub Flavored Markdown, including tables, tasks, strikethrough, and alerts. You can also use ==highlights==, Mermaid diagrams, LaTeX math, collapsible sections, and local or remote images. Preview hides HTML comments.</p></details>
+      <details><summary>What makes it native?</summary><p>FullBleed uses <a href="https://blood-lang.org/">Blood</a> for its interface and Markdown parser, and macOS TextKit for editing and rendering. No embedded browser is required.</p></details>
+      <details><summary>Can I try it on my Mac?</summary><p>The current preview is for Apple silicon Macs running macOS 15 or later. This development build is ad hoc signed and hasn’t been notarized by Apple. macOS may block it from opening.</p></details>
+    </div>
+  </section>
+  <section id="download" class="wrap section last">
+    <h2>Start a <em>draft.</em></h2>
+    <div><a class="download" href="downloads/FullBleed-0.1-arm64.zip" download>Download FullBleed <span aria-hidden="true">↓</span></a>
+    <small>v0.1 preview · <span data-size="app">4.9 MB</span> installed<br>Apple silicon · macOS 15+ · Not notarized</small></div>
+  </section>
+</main>
+<footer class="wrap"><span>FullBleed by <a href="https://afomera.dev/">Andrea Fomera ↗</a></span><span>Set in <a href="https://afomera.dev/fonts">Atlas ↗</a></span></footer>
+</body>
+</html>

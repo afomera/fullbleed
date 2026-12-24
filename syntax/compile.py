@@ -1,0 +1,181 @@
+"""Compile the linked two-face grammar data into an indexed table for Blood."""
+import json
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import zlib
+
+root = Path(__file__).resolve().parents[1]
+out = root / '.build/syntax'
+out.mkdir(exist_ok=True, parents=True)
+cargo = ['--locked','--offline','--manifest-path',str(root/'extras/Cargo.toml')]
+packages = json.loads(subprocess.check_output(['cargo','metadata','--format-version','1',*cargo]))['packages']
+dep = next(p for p in packages if p['name']=='two-face')
+data = Path(dep['manifest_path']).parent / 'generated/syntaxes-onig-newlines.bin'
+syntaxes = json.loads(subprocess.check_output(['cargo','run','--release',*cargo,'--target-dir',str(root/'.build/extras'),'--example','grammars','--',str(data)]))
+onig = Path(subprocess.check_output(['brew','--prefix','oniguruma'],text=True).strip())
+for source in ['lib/libonig.a','include/oniguruma.h','COPYING']:
+    name = {'lib/libonig.a':'libfb_onig.a','COPYING':'LICENSE-Oniguruma.txt'}.get(source,Path(source).name)
+    if (out/name).exists():
+        (out/name).chmod(0o644)
+    shutil.copyfile(onig/source,out/name)
+for source in ['package.blood','regex.c','main.blood']:
+    shutil.copy2(root/'syntax'/source,out)
+for source in ['grammar.blood','highlight.blood']:
+    shutil.copy2(root/'blood'/source,out)
+
+# IDs in the serialized linked references are in sorted context-name order.
+contexts = [None]
+starts = []
+bases = []
+for syntax in syntaxes:
+    bases.append(len(contexts))
+    for name,context in sorted(syntax['contexts'].items()):
+        if name=='__start':
+            starts.append(len(contexts))
+        contexts.append(context)
+assert len(starts)==len(syntaxes)
+
+def target(ref):
+    if not ref:
+        return 0
+    obj = ref.get('Direct',ref)
+    i = obj['syntax_index']
+    assert obj['context_index'] < len(syntaxes[i]['contexts'])
+    return bases[i]+obj['context_index']
+
+roles = dict(keyword=1,storage=1,entity=2,support=2,variable=2,constant=3,comment=4,string=5)
+def colors(scopes):
+    # Keep zeroes too. clear_scopes counts even the uncolored scopes.
+    return [roles.get(k.split('.')[0],0) for k in scopes]
+
+def color(scopes):
+    return next(filter(bool,reversed(colors(scopes))),0)
+
+words = [0] * len(contexts)
+records = {}
+def record(values):
+    key = tuple(values)
+    if key not in records:
+        records[key] = len(words)
+        words.extend(values)
+    return records[key]
+
+regexes = {}
+patterns = {}
+for i,ctx in enumerate(contexts[1:],1):
+    patterns[i] = []
+    for pattern in ctx['patterns']:
+        if 'Include' in pattern:
+            ref = pattern['Include']
+            if 'Direct' in ref:
+                patterns[i].append(-target(ref))
+            continue
+        m = pattern['Match']
+        op = m['operation']
+        targets = []
+        if isinstance(op,dict):
+            op,refs = next(iter(op.items()))
+            targets = list(map(target,refs))
+        groups = [(n,color(s)) for n,s in m['captures'] or [] if color(s)]
+        rx = regexes.setdefault(m['regex'],len(regexes))
+        rule = [rx,int(m['has_captures']),color(m['scope']),['None','Pop','Push','Set'].index(op),
+                target(m['with_prototype']),len(groups)]
+        for group in groups:
+            rule.extend(group)
+        patterns[i].append(record([*rule,len(targets),*targets]))
+
+def expand(i,seen):
+    if i in seen:
+        return
+    seen.add(i)
+    for entry in patterns[i]:
+        if entry < 0:
+            yield from expand(-entry,seen)
+        else:
+            yield entry
+
+for i,ctx in enumerate(contexts[1:],1):
+    clear = ctx['clear_scopes']
+    clear = 255 if clear=='All' else (clear or {}).get('TopN',0)
+    meta,body = colors(ctx['meta_scope']),colors(ctx['meta_content_scope'])
+    rules = list(dict.fromkeys(expand(i,set())))
+    words[i] = record([target(ctx['prototype']),int(ctx['uses_backrefs']),clear,
+                       len(meta),len(body),*meta,*body,len(rules),*rules])
+
+# Preserve the older extension precedence, in particular .js vs Babel.
+names = {s['name'].lower():i for i,s in enumerate(syntaxes)}
+tokens = names.copy()
+for i,s in enumerate(syntaxes):
+    for alias in s['file_extensions']:
+        if s['name']=='JavaScript (Babel)' and alias=='js':
+            continue
+        tokens[alias.lower()] = i
+extras = {
+    'plain text':'text plaintext txt', 'javascript (babel)':'babel jsx', 'bash':'shell console',
+    'typescriptreact':'tsx', 'json':'jsonc jsonl ndjson json5 geojson', 'yaml':'yml',
+    'sql':'sqlite mysql pgsql postgresql postgres', 'c#':'csharp', 'f#':'fsharp',
+    'objective-c':'objc obj-c','objective-c++':'objcpp','go':'golang',
+    'python':'python3', 'php':'php8 php-template','rust':'rust','typescript':'typescript',
+    'powershell':'pwsh','vue component':'vue','graphql':'gql','markdown':'mdown mkd mdx',
+    'dockerfile':'docker','gdscript (godot engine)':'gdscript','lisp':'common-lisp',
+    'fortran (modern)':'fortran','protocol buffer':'protobuf','asm':'assembly',
+    'regular expression':'regex','makefile':'make','diff':'git-diff',
+}
+for name,aliases in extras.items():
+    for alias in aliases.split():
+        tokens.setdefault(alias,tokens[name])
+
+# Supplement the imported rules with the standalone scanner's additional tags.
+profiles = re.findall(r'Language \{title:"([^"]+)".*?aliases:"([^"]+)"',(out/'highlight.blood').read_text())
+special = {'Blood','Mermaid','HLSL','Metal','V','Scheme'}
+for title,aliases in profiles:
+    if title in special:
+        continue
+    known = tokens.get(title.lower(),tokens.get(aliases.split()[0]))
+    if known is not None:
+        for token in aliases.split():
+            tokens.setdefault(token,known)
+catalog = []
+for i,s in enumerate(syntaxes):
+    if s['hidden']:
+        continue
+    title = s['name']
+    slug = re.sub('[^a-z0-9+#]+','-',title.lower()).strip('-')
+    tokens.setdefault(slug,i)
+    labels = list(dict.fromkeys([k.lower() for k in s['file_extensions'] if tokens[k.lower()]==i] +
+                                [k for k,v in tokens.items() if i==v and not re.search(r'\s',k)]))
+    assert labels,(title,slug)
+    catalog.append([title,labels])
+for title,aliases in profiles:
+    if title in special:
+        labels = [a for a in aliases.split() if a not in tokens]
+        assert labels,title
+        catalog.append([title,labels])
+catalog.sort(key=lambda x:x[0].lower())
+(out/'catalog.json').write_text(json.dumps(catalog,indent=2))
+# One compressed constant, no runtime access to Cargo or external grammar files.
+raw = bytearray(struct.pack('<%dI'%len(words),*words))
+offsets = []
+for pattern in regexes:
+    offsets.append(len(raw))
+    raw.extend(pattern.encode())
+    raw.append(0)
+offsets.append(len(raw))
+blob = zlib.compress(raw,9)
+with (out/'rules.h').open('w') as f:
+    print('#define RAW_SIZE',len(raw),file=f)
+    print('#define RX_COUNT',len(regexes),file=f)
+    print('static const uint32_t offsets[] = {',','.join(map(str,offsets)),'};',file=f)
+    print('static const unsigned char packed[] = {',file=f)
+    for i in range(0,len(blob),32):
+        print(','.join(map(str,blob[i:i+32]))+',',file=f)
+    print('};',file=f)
+    print('static const char catalog[] =',json.dumps(json.dumps(catalog,separators=(',',':'))),';',file=f)
+    print('static const struct {const char *tag; uint32_t start;} tags[] = {',file=f)
+    for tag,i in sorted(tokens.items()):
+        print('{',json.dumps(tag),',',starts[i],'},',file=f)
+    print('};',file=f)
+print(len(catalog),'visible languages,',len(contexts)-1,'contexts,',len(regexes),'patterns,',len(blob),'compressed bytes')

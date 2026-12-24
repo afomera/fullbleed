@@ -1,0 +1,238 @@
+namespace fullbleed
+
+// Time coordinates are minutes. Convert the Gregorian date to an ordinal so
+// tasks spanning a month, leap day or year retain their actual proportions.
+priv fn plan_date(value:str) -> Option<u64> {
+    let parts=value.split(" ")
+    let fields=parts[0].split("-")
+    let end:u64=0
+    let clock=""
+    if fields.len()==3 {
+        let year=std.num.parse_u64(fields[0]) ?? 0
+        let month=std.num.parse_u64(fields[1]) ?? 0
+        let day=std.num.parse_u64(fields[2]) ?? 0
+        if year==0 || year>9999 || month==0 || month>12 || day==0 {return .None}
+        let leap=year%4==0 && (year%100!=0 || year%400==0)
+        let lengths=[31u64,if leap {29} else {28},31,30,31,30,31,31,30,31,30,31]
+        if day>lengths[month-1] {return .None}
+        let n=year-1
+        let days=365*n+n/4-n/100+n/400+day-1
+        for i in 0..month-1 {days+=lengths[i]}
+        end=days*1440
+        if parts.len()==1 {return .Some(end)}
+        clock=parts[parts.len()-1].clone()
+    } else {clock=value.clone()}
+    let time=clock.split(":")
+    if time.len()!=2 && time.len()!=3 {return .None}
+    let hours=std.num.parse_u64(time[0]) ?? 24
+    let minutes=std.num.parse_u64(time[1]) ?? 60
+    if hours>=24 || minutes>=60 {return .None}
+    .Some(end+hours*60+minutes)
+}
+
+priv fn plan_when(value:str,format:str) -> Option<u64> {
+    if format=="X" || format=="x" {
+        let n=std.num.parse_u64(value) ?? 1000000000000001
+        if n>1000000000000000 {return .None}
+        return .Some(719162*1440+n/if format=="X" {60} else {60000})
+    }
+    if format.starts_with("YYYY-MM-DD") || format.starts_with("HH:") {return plan_date(value)}
+    let pattern=format.split(" ")[0].replace("/","-").replace(".","-").split("-")
+    let items=value.split(" ")
+    let fields=items[0].replace("/","-").replace(".","-").split("-")
+    if fields.len()!=3 || pattern.len()!=3 {return plan_date(value)}
+    let year=""
+    let month=""
+    let day=""
+    for i in 0..3 {
+        if pattern[i]=="YYYY" {year=fields[i].clone()}
+        if pattern[i]=="MM" || pattern[i]=="M" {month=fields[i].clone()}
+        if pattern[i]=="DD" || pattern[i]=="D" {day=fields[i].clone()}
+    }
+    let clock=if items.len()>1 {" ${items[items.len()-1]}"} else {""}
+    plan_date("$year-$month-$day$clock")
+}
+
+priv struct PlanCalendar {
+    format:str="YYYY-MM-DD"
+    weekends:bool=false
+    friday:bool=false
+    exclude:Vec<u64> =[]
+    include:Vec<u64> =[]
+}
+
+// Calendar days excluded by a chart do not consume a task's duration.
+priv fn plan_finish(start:u64,duration:u64,calendar:PlanCalendar) -> Option<u64> {
+    if !calendar.weekends && calendar.exclude.is_empty() {return .Some(start+duration)}
+    let time=start
+    let remaining=duration
+    let iterations:u64=0
+    while remaining>0 {
+        if iterations>=20000 {return .None}
+        iterations+=1
+        let day=time/1440
+        let weekday=day%7
+        let weekend=if calendar.friday {weekday==4 || weekday==5} else {weekday>=5}
+        let skip=calendar.weekends && weekend || calendar.exclude.contains(day)
+        let chunk=1440-time%1440
+        if skip && !calendar.include.contains(day) {time+=chunk}
+        else {
+            let work=std.num.min(chunk,remaining)
+            remaining-=work
+            time+=work
+        }
+    }
+    .Some(time)
+}
+
+priv fn plan_duration(value:str) -> Option<u64> {
+    if value.is_empty() {return .None}
+    let size=value.len()
+    let unit=value.byte(size-1)
+    let scale=if unit==119 {10080u64} else if unit==100 {1440} else if unit==104 {60} else if unit==109 || unit==115 {1} else {0}
+    let number=if scale==0 {value.clone()} else {value[0..size-1].clone()}
+    let count=std.num.parse_u64(number) ?? 10000001
+    if count>10000000 {return .None}
+    if unit==115 {return .Some((count+59)/60)}
+    .Some(count*if scale==0 {1440} else {scale})
+}
+
+priv struct PlanTask {
+    label:str
+    group:str
+    id:str=""
+    start:u64=0
+    end:u64=0
+    color:str="#0000ff"
+    time:str=""
+    milestone:bool=false
+}
+
+priv fn plan_schedule(lines:Vec<str>) -> Option<str> {
+    let title=""
+    let section=""
+    let tasks:Vec<PlanTask> =[]
+    let min:u64=0
+    let max:u64=0
+    let left:u64=128
+    let right:u64=64
+    let groups:u64=0
+    let previous:u64=0
+    let origin=""
+    let calendar=PlanCalendar {}
+    for i in 1..lines.len() {
+        let line=lines[i].trim()
+        if line.is_empty() || line.starts_with("%%") {continue}
+        if line.starts_with("title ") {title=unquote_label(line[6..line.len()].trim());continue}
+        if line.starts_with("section ") {section=line[8..line.len()].trim();continue}
+        let key=std.text.ascii_lower_str(line.split(" ")[0])
+        if key=="dateformat" {calendar.format=line[10..line.len()].trim();continue}
+        if key=="weekend" {calendar.friday=line.ends_with("friday");continue}
+        if key=="excludes" || key=="includes" {
+            for item in line[8..line.len()].trim().split(",") {
+                let token=item.trim()
+                if token=="weekends" {calendar.weekends=key=="excludes";continue}
+                if plan_when(token,calendar.format) is .Some(date) {
+                    if key=="excludes" {calendar.exclude.push(date/1440)}
+                    else {calendar.include.push(date/1440)}
+                }
+            }
+            continue
+        }
+        if " axisformat tickinterval todaymarker weekday ".contains(" $key ") {continue}
+        let colon=line.find_from(":",0) ?? line.len()
+        if colon==0 || colon>=line.len() {return .None}
+        let label=line[0..colon].trim()
+        let task=PlanTask {label:label.clone(),group:section.clone(),start:previous}
+        let meta=line[colon+1..line.len()].trim().split(",")
+        let explicit=false
+        for j in 0..meta.len() {
+            let token=meta[j].trim()
+            if token.is_empty() {continue}
+            if token=="done" {task.color="#00ff00";continue}
+            if token=="crit" {task.color="#ff0000";continue}
+            if token=="active" {task.color="#ff00ff";continue}
+            if token=="milestone" {task.milestone=true;continue}
+            if token.starts_with("after ") {
+                task.start=0
+                let ids=token[6..token.len()].trim().split(" ")
+                for id in ids {
+                    if id.is_empty() {continue}
+                    let found=false
+                    for dep in tasks {
+                        if dep.id==id {task.start=std.num.max(task.start,dep.end);found=true;break}
+                    }
+                    if !found {return .None}
+                }
+                explicit=true
+            } else if plan_when(token,calendar.format) is .Some(time) {
+                if explicit {task.end=time;task.time=token.clone()}
+                else {
+                    task.start=time;explicit=true
+                    if tasks.is_empty() || time<min {origin=token.clone()}
+                }
+            } else if j+1==meta.len() {
+                let .Some(duration)=plan_duration(token) else {return .None}
+                task.time=token.clone()
+                let .Some(finish)=plan_finish(task.start,duration,calendar) else {return .None}
+                task.end=finish
+            } else {task.id=token.clone()}
+        }
+        if task.milestone {task.end=task.start}
+        if task.end<task.start || (task.end==task.start && !task.milestone) {return .None}
+        previous=task.end
+        left=std.num.max(left,8*std.num.max(units(label),units(section))+24)
+        right=std.num.max(right,8*units(task.time)+24)
+        if tasks.is_empty() || task.start<min {min=task.start}
+        max=std.num.max(max,task.end)
+        if !section.is_empty() && (tasks.is_empty() || tasks[tasks.len()-1].group!=section) {groups+=1}
+        tasks.push(move task)
+    }
+    if tasks.is_empty() {return .None}
+    let duration=std.num.max(1u64,max-min)
+    let span=std.num.clamp(duration/1440*24,366u64,700u64)
+    let w=left+span+right
+    let y=plan_offset(title)+26
+    let h=y+tasks.len()*34+groups*30+10
+    if w>6000 || h>6000 {return .None}
+    let svg=plan_title(svg_start(w,h),title,w)
+    let period=if duration%1440==0 {"${duration/1440}d"} else if duration%60==0 {"${duration/60}h"} else {"${duration}m"}
+    svg.push(diagram_label(left+40,y-10,origin,12))
+    svg.push(diagram_label(left+span-20,y-10,"+$period",12))
+    for k in 0..5 {
+        let px=left+k*span/4
+        svg.push("<path d='M$px $y V${h-10}' stroke='#777777' stroke-opacity='0.25' stroke-dasharray='3 3'/>")
+    }
+    for i in 0..tasks.len() {
+        let t=tasks[i]
+        if !t.group.is_empty() && (i==0 || tasks[i-1].group!=t.group) {
+            svg.push(plan_rect(4,y,w-8,26,"#777777"))
+            svg.push(diagram_label(left/2,y+18,t.group,14))
+            y+=30
+        }
+        let x=left+(t.start-min)*span/duration
+        let width=std.num.max(3u64,(t.end-t.start)*span/duration)
+        svg.push(diagram_label(left/2,y+21,t.label,13))
+        if t.milestone {
+            svg.push("<path d='M$x ${y+7} l10 10 -10 10 -10 -10 Z' fill='${t.color}'/>")
+        } else {
+            svg.push("<rect x='$x' y='${y+7}' width='$width' height='20' rx='5' fill='${t.color}' fill-opacity='0.65'/>")
+            svg.push(diagram_label(left+span+right/2,y+21,t.time,13))
+        }
+        y+=34
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+test "Gantt dates, dependencies and independent tasks" {
+    let svg=planning_svg("gantt\n  title Release\n  dateFormat YYYY-MM-DD\n  section Draft\n  Write :done, a1, 2024-02-28, 2d\n  Review :crit, a2, after a1, 3d\n  Launch :milestone, after a2, 0d\n  Notes :2024-02-29, 2024-03-02") ?? ""
+    assert svg.contains("Review") && svg.contains("Draft") && svg.contains("+5d") && svg.contains("#ff0000")
+    assert plan_date("2023-02-29") is .None
+    assert planning_svg("gantt\n  Unknown: after missing, 1d") is .None
+}
+
+test "Gantt excludes weekends and follows configured date order" {
+    let svg=planning_svg("gantt\n dateFormat DD/MM/YYYY\n excludes weekends, 05/02/2024\n Build :a, 02/02/2024, 2d") ?? ""
+    assert svg.contains("+5d")
+}

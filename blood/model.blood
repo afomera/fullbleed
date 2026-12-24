@@ -1,0 +1,284 @@
+namespace fullbleed
+
+// Colors are sRGB hex in theme files. Both renderers consume the same palette.
+@derive(std.Json)
+priv struct Theme {
+    name:str
+    dark:bool
+    bar:str
+    panel:str
+    editor:str
+    paper:str
+    ink:str
+    muted:str
+    line:str
+    hover:str
+    selected:str
+    accent:str
+    button:str
+    buttonText:str
+    violet:str
+    blue:str
+    green:str
+    gold:str
+    code:str
+}
+
+priv fn hex(s:str) -> u32 {
+    if s.len()!=7 || s.byte(0)!=35 {return 0x1000000}
+    let value:u32=0
+    for i in 1..7 {
+        let c=s.byte(i).to_u32()
+        let n=if c>=48 && c<=57 {c-48} else if c>=97 && c<=102 {c-87}
+            else if c>=65 && c<=70 {c-55} else {return 0x1000000}
+        value=value*16+n
+    }
+    value
+}
+
+priv fn valid(move t:Theme) -> bool {
+    if t.name.trim().is_empty() || t.name=="System" {return false}
+    for s in [t.bar,t.panel,t.editor,t.paper,t.ink,t.muted,t.line,t.hover,t.selected,t.accent,
+            t.button,t.buttonText,t.violet,t.blue,t.green,t.gold,t.code] {
+        if hex(s)>0xffffff {return false}
+    }
+    true
+}
+
+@derive(std.Json)
+priv struct Heading { level:u64, line:u64, title:str }
+
+@derive(std.Json)
+priv struct Preferences {
+    zoom:u64=100
+    sync:bool=true
+    numbers:bool=true
+    code_numbers:bool=true
+    slash:bool=true
+    remote_images:bool=false
+    wrap:bool=true
+    current:bool=true
+    vertical:bool=false
+    reverse:bool=false
+    ratio:u64=50
+    initial:str="split"
+    editor:str="write"
+    tabs:bool=false
+}
+
+@derive(std.Json)
+priv struct FileEntry { path:str, depth:u64, folder:bool=false, expanded:bool=false, symbol:str="doc.text", tint:str="", reveal:bool=false }
+
+@derive(std.Json)
+priv struct Event {
+    op:str
+    entries:Vec<FileEntry> = []
+    prefs:Preferences=Preferences {}
+    text:str=""
+    path:str=""
+    line:u64=1
+    column:u64=1
+    headings:Vec<Heading> = []
+    themes:Vec<Theme> = []
+    dark:bool=false
+    generation:u64=0
+    recent:Vec<str> = []
+}
+
+priv struct Document {
+    name:str="Untitled.md"
+    path:str=""
+    source:str=""
+    saved:str=""
+    crlf:bool=false
+    headings:Vec<Heading> = []
+    line:u64=1
+    column:u64=1
+    words:u64=0
+    generation:u64=0
+    dirty:bool=false
+}
+
+priv fn word_count(s:str) -> u64 {
+    let total:u64=0
+    let word=false
+    for c in s.chars() {
+        if c<=32 || c==160 || c==12288 {word=false}
+        else if !word && (c>=128 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)) {
+            total+=1
+            word=true
+        }
+    }
+    total
+}
+
+priv fn file_name(path:str) -> str {
+    let parts=path.split("/")
+    parts[parts.len()-1].clone()
+}
+
+priv fn load_document(mut d:Document,path:str,body:str,sample:bool) {
+    let source=body.replace("\r\n","\n").replace("\r","\n")
+    let name=if sample {"Welcome.md"} else if path.is_empty() {"Untitled.md"} else {file_name(path)}
+    let count=word_count(source)
+    let generation=d.generation+1
+    d=Document {name:move name,path:path.clone(),crlf:body.contains("\r\n"),words:count,
+        saved:source.clone(),source:move source,generation}
+}
+
+priv fn update_document(mut d:Document,move e:Event) {
+    if e.generation!=d.generation {return}
+    d.line=e.line
+    d.column=e.column
+    if e.op=="change" {
+        d.words=word_count(e.text)
+        d.dirty=d.saved!=e.text
+        d.source=move e.text
+        d.headings=move e.headings
+    }
+}
+
+priv fn current_heading(d:Document) -> u64 {
+    let selected:u64=0
+    for h in d.headings {
+        if h.line>d.line {break}
+        selected=h.line
+    }
+    selected
+}
+
+priv struct State {
+    doc:Document=Document {}
+    others:Vec<Document> = []
+    closed:Vec<Document> = []
+    active:u64=0
+    serial:u64=0
+    action_target:u64=0
+    dragging:bool=false
+    drop:u64=0
+    width:f32=1260.0
+    themes:Vec<Theme> = []
+    theme:u64=0
+    system:bool=true
+    mode:str="split"
+    sidebar:bool=false
+    sidebar_width:u64=240
+    outline:bool=false
+    outline_width:u64=240
+    entries:Vec<FileEntry> = []
+    formatting:bool=false
+    visual_formatting:bool=false
+    stats:bool=true
+    editor:str="write"
+    prefs:Preferences=Preferences {}
+    detached:str=""
+    recent:Vec<str> = []
+    clicks:Vec<Action> = []
+    pending:Vec<str> = []
+    ready:bool=false
+    waiting:bool=false
+    quit:bool=false
+}
+
+priv struct Action { op:str, index:u64=0, target:u64=0 }
+
+priv fn remember(mut s:State,path:str) {
+    if path.is_empty() {return}
+    let items:Vec<str> =[path.clone()]
+    for other in s.recent {
+        if other!=path && items.len()<6 {items.push(other.clone())}
+    }
+    s.recent=move items
+}
+
+priv fn choose_theme(mut s:State,name:str,dark:bool) {
+    s.system=true
+    for i in 0..s.themes.len() {
+        if s.themes[i].name==name {s.theme=i;s.system=false;return}
+    }
+    s.theme=if dark {1} else {0}
+}
+
+test "theme colors accept precisely six digits" {
+    assert hex("#Ef012B")==0xef012b
+    assert hex("#ffGGff")>0xffffff
+    assert hex("ffffff")>0xffffff
+}
+
+test "switching documents isolates stale changes and undo returns to clean" {
+    let d=Document {}
+    load_document(mut d,"/tmp/你好.md","one\r\ntwo",false)
+    assert d.name=="你好.md" && d.crlf && d.words==2
+    update_document(mut d,Event {op:"change",generation:1,text:"# One\ntwo more",headings:[Heading {level:1,line:1,title:"One"}]})
+    assert d.dirty && d.words==3 && current_heading(d)==1
+    update_document(mut d,Event {op:"change",generation:1,text:"one\ntwo"})
+    assert !d.dirty
+    load_document(mut d,"","",false)
+    update_document(mut d,Event {op:"change",generation:1,text:"late"})
+    assert d.source.is_empty() && d.generation==2
+}
+
+priv fn start_layout(mut s:State) {
+    // Migrate the original startup preference without losing a Visual default.
+    if s.prefs.initial=="visual" || s.prefs.initial=="write" {
+        s.prefs.editor=s.prefs.initial.clone()
+        s.prefs.initial="edit"
+    }
+    s.editor=if s.prefs.editor=="visual" {"visual"} else {"write"}
+    s.mode=if s.prefs.initial=="edit" {s.editor.clone()} else {s.prefs.initial.clone()}
+}
+
+priv fn layout(mut s:State,op:str) {
+    if op=="write" || op=="visual" {s.editor=op.clone()}
+    if op=="flipEditor" {s.editor=if s.editor=="write" {"visual"} else {"write"}}
+    if op=="edit" || op=="flipEditor" {s.detached="";s.mode=s.editor.clone();return}
+    if op=="top" || op=="bottom" || op=="left" || op=="right" {
+        s.prefs.vertical=op=="top" || op=="bottom"
+        s.prefs.reverse=op=="top" || op=="left"
+    } else if op=="vertical" || op=="horizontal" {
+        s.prefs.vertical=op=="vertical"
+    } else if op=="swap" {s.prefs.reverse=!s.prefs.reverse}
+    else if op=="balance" {s.prefs.ratio=50}
+    else if op=="detachRead" || op=="detachWrite" {
+        s.detached=if op=="detachRead" {"read"} else {"write"}
+        s.mode="split"
+        return
+    }
+    s.detached=""
+    s.mode=if op=="write" || op=="read" || op=="visual" {op.clone()} else {"split"}
+}
+
+test "visual editing docks the panes and keeps the same draft" {
+    let s=State {doc:Document {source:"# Draft",dirty:true}}
+    layout(mut s,"detachRead")
+    layout(mut s,"visual")
+    assert s.mode=="visual" && s.detached.is_empty()
+    layout(mut s,"write")
+    assert s.doc.source=="# Draft" && s.doc.dirty && s.mode=="write"
+}
+
+test "docking preserves the split layout" {
+    let s=State {}
+    layout(mut s,"vertical")
+    layout(mut s,"swap")
+    layout(mut s,"detachRead")
+    assert s.detached=="read"
+    layout(mut s,"dock")
+    assert s.mode=="split" && s.detached.is_empty() && s.prefs.vertical && s.prefs.reverse
+    layout(mut s,"detachWrite")
+    layout(mut s,"read")
+    assert s.detached.is_empty() && s.mode=="read"
+}
+
+test "Edit remembers its editor across layout changes without rewriting the default" {
+    let s=State {prefs:Preferences {initial:"visual"}}
+    start_layout(mut s)
+    assert s.mode=="visual" && s.prefs.initial=="edit"
+    layout(mut s,"flipEditor")
+    layout(mut s,"split")
+    layout(mut s,"read")
+    layout(mut s,"edit")
+    assert s.mode=="write" && s.prefs.editor=="visual"
+    start_layout(mut s)
+    assert s.mode=="visual"
+}

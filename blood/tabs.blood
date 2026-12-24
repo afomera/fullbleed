@@ -1,0 +1,142 @@
+namespace fullbleed
+
+// The active document lives in State.doc. Inactive documents retain their order
+// on either side of the active slot. Moves never copy document buffers.
+priv fn tabbed(s:State) -> bool {s.prefs.tabs || !s.others.is_empty()}
+
+priv fn other(s:State,i:u64) -> u64 {if i<s.active {i} else {i-1}}
+
+priv fn activate(mut s:State,i:u64) {
+    if i==s.active || i>s.others.len() {return}
+    s.others.insert(s.active,std.mem.replace(mut s.doc,Document {})) ?? ()
+    let .Some(doc)=s.others.try_remove(i) else {return}
+    s.doc=move doc
+    s.active=i
+}
+
+priv fn append_tab(mut s:State,move d:Document) {
+    s.others.insert(s.active,std.mem.replace(mut s.doc,Document {})) ?? ()
+    s.active=s.others.len()
+    s.doc=move d
+}
+
+priv fn move_tab(mut s:State,from:u64,to:u64) {
+    if from==to || from>s.others.len() || to>s.others.len() {return}
+    s.others.insert(s.active,std.mem.replace(mut s.doc,Document {})) ?? ()
+    let .Some(moved)=s.others.try_remove(from) else {return}
+    s.others.insert(to,move moved) ?? ()
+    if from==s.active {s.active=to}
+    else if from<s.active && to>=s.active {s.active-=1}
+    else if from>s.active && to<=s.active {s.active+=1}
+    let .Some(current)=s.others.try_remove(s.active) else {return}
+    s.doc=move current
+}
+
+priv fn take_tab(mut s:State,i:u64) {
+    if i>s.others.len() {return}
+    if i==s.active {
+        s.closed.push(std.mem.replace(mut s.doc,Document {}))
+        if s.others.is_empty() {
+            s.serial+=1
+            s.doc.generation=s.serial
+            return
+        }
+        s.active=std.num.min(s.active,s.others.len()-1)
+        let .Some(next)=s.others.try_remove(s.active) else {return}
+        s.doc=move next
+    } else {
+        let .Some(removed)=s.others.try_remove(other(s,i)) else {return}
+        s.closed.push(move removed)
+        if i<s.active {s.active-=1}
+    }
+}
+
+priv fn lookup_file(s:State,path:str) -> Option<u64> {
+    if path.is_empty() {return .None}
+    if s.doc.path==path {return .Some(s.active)}
+    for i in 0..s.others.len() {
+        if s.others[i].path==path {return .Some(if i<s.active {i} else {i+1})}
+    }
+    .None
+}
+
+priv fn tab_width(n:u64,w:f32) -> f32 {
+    std.num.clamp((w-56.0)/n.to_f32(),104.0f32,195.0f32)
+}
+// Preserve preferred widths when a smaller window needs more room for writing.
+priv fn sidebar_width(s:State,w:f32) -> f32 {
+    if !s.sidebar {return 0.0}
+    let limit=w-440.0-if s.outline {184.0} else {0.0}
+    std.num.clamp(s.sidebar_width.to_f32(),184.0f32,std.num.max(184.0f32,limit))
+}
+priv fn outline_width(s:State,w:f32) -> f32 {
+    if !s.outline {return 0.0}
+    std.num.clamp(s.outline_width.to_f32(),184.0f32,std.num.max(184.0f32,w-440.0-sidebar_width(s,w)))
+}
+priv fn strip_width(s:State,w:f32) -> f32 {w-sidebar_width(s,w)-outline_width(s,w)}
+priv fn first_tab(s:State,w:f32) -> u64 {
+    let count=((w-56.0)/104.0).to_u64()
+    if s.active<count {0} else {s.active-count+1}
+}
+priv fn hit_tab(s:State,x:f32) -> u64 {
+    let w=strip_width(s,s.width)
+    let left=sidebar_width(s,s.width)+8.0
+    if x<left || x>left+w-56.0 {return s.others.len()+1}
+    first_tab(s,w)+((x-left)/tab_width(s.others.len()+1,w)).to_u64()
+}
+
+priv fn tab_strip(mut v:ui.View<Action>,s:State,t:Theme,w:f32,x:f32,y:f32) {
+    let total=s.others.len()+1
+    let width=tab_width(total,w)
+    let first=first_tab(s,w)
+    fill(mut v,"tabs",x,y,w,38.0,t.panel,0.0)
+    fill(mut v,"tabRule",x,y+37.0,w,1.0,t.line,0.0)
+    for k in 0..total {
+        let i=k+first
+        let left=x+8.0+k.to_f32()*width
+        if i>=total || left+width>x+w-46.0 {break}
+        let on=i==s.active
+        let title=if on {s.doc.name} else {s.others[other(s,i)].name}
+        let dirty=if on {s.doc.dirty} else {s.others[other(s,i)].dirty}
+        let st=v.style(ui.Style {radius:6.0,bg:if on {.Some(color(t.hover))} else {.None},hover_bg:.Some(color(t.hover))})
+        v.stack("tab-$i",at(left,y+4.0,width-4.0,29.0)) {mut v =>
+            v.stack("body",ui.Box {h:.Fill,style:st}) {mut v =>
+                v.on_drag(|ev:ui.DragEvent| -> Option<Action> {
+                    if ev.kind is .Cancel {return .Some(Action {op:"dragCancel"})}
+                    if ev.kind is .Start {return .None}
+                    if ev.kind is .End && ev.dx.abs()<4.0 {return .Some(Action {op:"selectTab",index:i})}
+                    let pos=((ev.x-x-8.0)/width).to_i64()
+                    let dest=std.num.min(total-1,first+std.num.max(0i64,pos).to_u64())
+                    .Some(Action {op:if ev.kind is .End {"dropTab"} else {"dragTab"},index:i,target:dest})
+                })
+                label(mut v,"tabTitle",title,10.0,0.0,width-49.0,29.0,12.0,if on {t.ink} else {t.muted},ui.FACE_MEDIUM)
+                if dirty {fill(mut v,"dot",width-40.0,12.0,5.0,5.0,t.accent,3.0)}
+                v.stack("close",at(width-32.0,2.0,25.0,25.0)) {mut v =>
+                    v.stack("target",ui.Box {h:.Fill}) {mut v =>
+                        v.on_click(Action {op:"closeAt",index:i})
+                        icon(mut v,"x","xmark",7.0,7.0,11.0,t.muted)
+                    }
+                }
+            }
+        }
+        if s.dragging && i==s.drop {fill(mut v,"drop",left,y+33.0,width-4.0,2.0,t.accent,1.0)}
+    }
+    button(mut v,t,"newTab","plus","",x+w-40.0,y+4.0,32.0,false)
+}
+
+test "reorder, close, switch and restore retain independent tab states" {
+    let s=State {doc:Document {name:"first",dirty:true}}
+    append_tab(mut s,Document {name:"second"})
+    append_tab(mut s,Document {name:"third"})
+    move_tab(mut s,0,2)
+    assert s.active==1 && s.doc.name=="third" && s.others[1].dirty
+    activate(mut s,2)
+    assert s.doc.name=="first"
+    take_tab(mut s,1)
+    assert s.active==1 && s.closed[0].name=="third" && s.doc.dirty
+    take_tab(mut s,1)
+    assert s.active==0 && s.doc.name=="second"
+    let old=s.closed.pop() ?? Document {}
+    append_tab(mut s,move old)
+    assert s.doc.dirty && s.doc.name=="first"
+}

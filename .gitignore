@@ -1,0 +1,14 @@
+.build/
+*.app/
+node_modules/
+.blood/
+.DS_Store
+extras/target/
+.playwright-mcp/
+__pycache__/
+*.pyc
+site/downloads/
+TestThemes/
+# Local editable copies of the examples
+/FullBleed Playground.md
+/FullBleed Reading Test.md

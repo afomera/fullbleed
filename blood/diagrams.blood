@@ -1,0 +1,328 @@
+namespace fullbleed
+
+priv struct Vertex {
+    id:str
+    label:str
+    shape:u64=0
+    rank:u64=0
+    x:u64=0
+    y:u64=0
+}
+priv struct Edge {
+    src:u64
+    dst:u64
+    label:str=""
+    dashed:bool=false
+    arrow:bool=true
+}
+
+priv fn diagram_label(x:u64,y:u64,label:str,size:u64) -> str {
+    let safe=xml_label(label)
+    "<text x='$x' y='$y' font-family='Helvetica' text-anchor='middle' font-size='$size' fill='#111111'>$safe</text>"
+}
+
+priv fn unquote_label(s:str) -> str {
+    if s.len()>=2 && s.starts_with("\"") && s.ends_with("\"") {return s[1..s.len()-1].clone()}
+    s.clone()
+}
+
+priv fn vertex(mut nodes:Vec<Vertex>,token:str) -> Option<u64> {
+    let raw=token.trim()
+    let id=raw.clone()
+    let label=raw.clone()
+    let shape:u64=0
+    for i in 0..raw.len() {
+        let c=raw.byte(i)
+        if c==40 || c==91 || c==123 {
+            let last=if c==40 {41u8} else if c==91 {93u8} else {125u8}
+            if i+2>=raw.len() || raw.byte(raw.len()-1)!=last {return .None}
+            id=raw[0..i].trim()
+            label=unquote_label(raw[i+1..raw.len()-1].trim())
+            shape=if c==123 {2} else if c==40 {1} else {0}
+            if c==40 && label.len()>2 && label.starts_with("(") && label.ends_with(")") {
+                label=label[1..label.len()-1].clone()
+                shape=3
+            }
+            break
+        }
+        if c<33 || c==124 || c==62 || c==60 {return .None}
+    }
+    if id.is_empty() || label.is_empty() || units(label)>80 {return .None}
+    for i in 0..nodes.len() {
+        if nodes[i].id==id {
+            if id!=raw {nodes[i].label=label.clone();nodes[i].shape=shape}
+            return .Some(i)
+        }
+    }
+    if nodes.len()>=64 {return .None}
+    let index=nodes.len()
+    nodes.push(Vertex {id:move id,label:move label,shape})
+    .Some(index)
+}
+
+priv fn draw_vertex(v:Vertex,w:u64) -> str {
+    let x=v.x-w/2
+    let y=v.y-22
+    let cx=v.x
+    let cy=v.y
+    let attr="fill='#eeeeee' stroke='#ff0000' stroke-width='1.2'"
+    let result=if v.shape==2 {
+        "<path $attr d='M$x $cy L$cx ${cy-31} L${x+w} $cy L$cx ${cy+31} Z'/>"
+    } else if v.shape==3 {
+        "<ellipse cx='$cx' cy='$cy' rx='${w/2}' ry='22' $attr/>"
+    } else {
+        let r=if v.shape==1 {12u64} else {5u64}
+        "<rect x='$x' y='$y' width='$w' height='44' rx='$r' $attr/>"
+    }
+    result.push(diagram_label(cx,cy+5,v.label,15))
+    move result
+}
+
+priv fn connector(path:str,e:Edge,x:u64,y:u64,direction:str) -> str {
+    let dash=if e.dashed {" stroke-dasharray='5 4'"} else {""}
+    let result="<path stroke='#777777' fill='none' stroke-width='1.5'$dash d='$path'/>"
+    if e.arrow {
+        let head=if direction=="R" {"l-8 -4 v8"} else if direction=="L" {"l8 -4 v8"}
+            else if direction=="U" {"l-4 8 h8"} else {"l-4 -8 h8"}
+        result.push("<path fill='#777777' d='M$x $y $head Z'/>")
+    }
+    move result
+}
+
+priv fn flow_line(mut nodes:Vec<Vertex>,mut edges:Vec<Edge>,raw:str) -> bool {
+    // Normalize optional Mermaid edge labels, e.g. A -- Yes --> B.
+    let row=raw.clone()
+    let a=row.find_from(" -- ",0) ?? row.len()
+    if a<row.len() {
+        let b=row.find_from(" -->",a+4) ?? row.len()
+        if b<row.len() {
+            row="${row[0..a]} -->|${row[a+4..b]}| ${row[b+4..row.len()]}"
+        }
+    }
+    let i:u64=0
+    let previous:u64=0
+    let link=""
+    while i<row.len() {
+        let label=""
+        if row.byte(i)==124 {
+            let end=row.find_from("|",i+1) ?? row.len()
+            if end==row.len() || end-i>48 {return false}
+            label=unquote_label(row[i+1..end].trim())
+            i=end+1
+        }
+        let j=row.len()
+        let next=""
+        for op in ["-->","-.->","==>","---"] {
+            let found=row.find_from(op,i) ?? row.len()
+            if found<j {j=found;next=op.clone()}
+        }
+        let .Some(index)=vertex(mut nodes,row[i..j].clone()) else {return false}
+        if !link.is_empty() {
+            edges.push(Edge {src:previous,dst:index,label:move label,dashed:link=="-.->",arrow:link!="---"})
+        }
+        if next.is_empty() {return true}
+        i=j+next.len()
+        while i<row.len() && row.byte(i)<=32 {i+=1}
+        link=move next;previous=index
+    }
+    false
+}
+
+priv fn flow_svg(lines:Vec<str>,direction:str) -> Option<str> {
+    let horizontal=direction=="LR" || direction=="RL"
+    let reverse=direction=="RL" || direction=="BT"
+    if !horizontal && !reverse && direction!="TD" && direction!="TB" {return .None}
+    let nodes:Vec<Vertex> =[]
+    let edges:Vec<Edge> =[]
+    for i in 1..lines.len() {
+        let line=lines[i].trim()
+        if line.is_empty() || line.starts_with("%%") {continue}
+        if !flow_line(mut nodes,mut edges,line) || edges.len()>128 {return .None}
+    }
+    if nodes.is_empty() {return .None}
+    // Breadth-first placement also handles cycles. Route backward links
+    // outside the node area so returning arrows cannot run through labels.
+    let ranks:Vec<u64> =Vec.filled(nodes.len(),0)
+    let incoming:Vec<bool> =Vec.filled(nodes.len(),false)
+    let queue:Vec<u64> =[]
+    let gap:u64=52
+    for e in edges {
+        incoming[e.dst]=true
+        if !e.label.is_empty() {gap=std.num.max(gap,units(e.label)*8+36)}
+    }
+    let width:u64=106
+    for i in 0..nodes.len() {
+        if !incoming[i] {queue.push(i);ranks[i]=1}
+        let n=units(nodes[i].label)
+        width=std.num.max(width,if nodes[i].shape==2 {n*14+48} else {n*9+32})
+    }
+    let head:u64=0
+    let last:u64=0
+    let across:u64=0
+    let counts:Vec<u64> =Vec.filled(nodes.len(),0)
+    while head<nodes.len() {
+        if head==queue.len() {
+            for i in 0..nodes.len() {
+                if ranks[i]==0 {queue.push(i);ranks[i]=1;break}
+            }
+        }
+        let v=queue[head]
+        head+=1
+        let r=ranks[v]-1
+        nodes[v].rank=r
+        last=std.num.max(last,r)
+        counts[r]+=1
+        across=std.num.max(across,counts[r])
+        for e in edges {
+            if e.src==v && ranks[e.dst]==0 {ranks[e.dst]=r+2;queue.push(e.dst)}
+        }
+    }
+    let back:u64=0
+    for e in edges {if ranks[e.dst]<=ranks[e.src] {back+=1}}
+    let gutter=if back==0 {0u64} else {28+back*22}
+    let w=if horizontal {width+last*(width+gap)+16} else {across*(width+32)+gutter}
+    let h=if horizontal {across*94+gutter} else {82+last*114}
+    if w>6000 || h>6000 {return .None}
+    let svg=svg_start(w,h)
+    let used:Vec<u64> =Vec.filled(nodes.len(),0)
+    for i in 0..nodes.len() {
+        let r=nodes[i].rank
+        let rank=if reverse {last-r} else {r}
+        let k=2*used[r]+across-counts[r]
+        used[r]+=1
+        nodes[i].x=if horizontal {8+width/2+rank*(width+gap)} else {gutter+16+width/2+k*(width+32)/2}
+        nodes[i].y=if horizontal {gutter+47+k*47} else {41+rank*114}
+    }
+    let outer:u64=19
+    for e in edges {
+        let a=nodes[e.src]
+        let b=nodes[e.dst]
+        let ax=a.x
+        let ay=a.y
+        let bx=b.x
+        let by=b.y
+        let mx=(ax+bx)/2
+        let my=(ay+by)/2
+        let ah=if a.shape==2 {31u64} else {22u64}
+        let bh=if b.shape==2 {31u64} else {22u64}
+        let tx=mx
+        let ty=my-8
+        if b.rank<=a.rank {
+            if horizontal {
+                let x=if ax==bx {bx+16} else {bx}
+                let y=by-bh
+                svg.push(connector("M$ax ${ay-ah} V$outer H$x V$y",e,x,y,"D"))
+                ty=outer-5
+            } else {
+                let x=bx-width/2
+                let y=if ay==by {by+14} else {by}
+                svg.push(connector("M${ax-width/2} $ay H$outer V$y H$x",e,x,y,"R"))
+                tx=outer;ty=my-6
+            }
+            outer+=22
+        } else if horizontal {
+            let x=if reverse {bx+width/2} else {bx-width/2}
+            let start=if reverse {ax-width/2} else {ax+width/2}
+            svg.push(connector("M$start $ay C$mx $ay $mx $by $x $by",e,x,by,if reverse {"L"} else {"R"}))
+        } else {
+            let y=if reverse {by+bh} else {by-bh}
+            let start=if reverse {ay-ah} else {ay+ah}
+            svg.push(connector("M$ax $start C$ax $my $bx $my $bx $y",e,bx,y,if reverse {"U"} else {"D"}))
+            tx+=14+units(e.label)*4;ty=my+4
+        }
+        if !e.label.is_empty() {svg.push(diagram_label(tx,ty,e.label,13))}
+    }
+    for node in nodes {svg.push(draw_vertex(node,width))}
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn sequence_svg(lines:Vec<str>) -> Option<str> {
+    let actors:Vec<Vertex> =[]
+    let messages:Vec<Edge> =[]
+    let step:u64=154
+    for i in 1..lines.len() {
+        let line=lines[i].trim()
+        if line.is_empty() || line.starts_with("%%") {continue}
+        if line.starts_with("participant ") || line.starts_with("actor ") {
+            let offset=if line.starts_with("actor ") {6u64} else {12u64}
+            let names=line[offset..line.len()].trim().split(" as ")
+            let .Some(actor)=vertex(mut actors,names[0]) else {return .None}
+            if names.len()==2 {actors[actor].label=names[1].trim()}
+            continue
+        }
+        let colon=line.find_from(":",0) ?? line.len()
+        if colon==line.len() {return .None}
+        let route=line[0..colon].trim()
+        let label=line[colon+1..line.len()].trim()
+        let arrow=""
+        for op in ["-->>","->>","-->","->","--)","-)"] {
+            if route.contains(op) {arrow=op.clone();break}
+        }
+        if arrow.is_empty() {return .None}
+        let pair=route.split(arrow)
+        if pair.len()!=2 {return .None}
+        let .Some(src)=vertex(mut actors,pair[0]) else {return .None}
+        let target=pair[1].trim()
+        if target.starts_with("+") || target.starts_with("-") {target=target[1..target.len()].clone()}
+        let .Some(dst)=vertex(mut actors,target) else {return .None}
+        messages.push(Edge {src,dst,label:label.clone(),dashed:arrow.starts_with("--")})
+        step=std.num.max(step,units(label)*8+40)
+    }
+    if actors.is_empty() || messages.is_empty() || messages.len()>85 {return .None}
+    for actor in actors {step=std.num.max(step,units(actor.label)*10+52)}
+    let w=actors.len()*step
+    let h=messages.len()*60+114
+    if w>6000 {return .None}
+    let svg=svg_start(w,h)
+    for i in 0..actors.len() {
+        let x=step/2+step*i
+        svg.push("<path stroke='#777777' stroke-dasharray='5 5' d='M$x 50 V${h-50}'/>")
+        actors[i].x=x;actors[i].y=28
+        svg.push(draw_vertex(actors[i],step-30))
+        actors[i].y=h-28
+        svg.push(draw_vertex(actors[i],step-30))
+    }
+    for i in 0..messages.len() {
+        let m=messages[i]
+        let x=actors[m.src].x
+        let end=actors[m.dst].x
+        let y=i*60+91
+        if x==end {
+            svg.push(connector("M$x $y h50 v18 h-50",m,x,y+18,"L"))
+        } else {
+            svg.push(connector("M$x $y H$end",m,end,y,if x<end {"R"} else {"L"}))
+        }
+        svg.push(diagram_label((x+end)/2,y-9,m.label,14))
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn diagram_svg(input:str) -> Option<str> {
+    if input.is_empty() || input.len()>40000 {return .None}
+    let raw=input.trim()
+    let lines=if raw.starts_with("graph ") || raw.starts_with("flowchart ") {
+        raw.replace(";","\n").split("\n")
+    } else {raw.split("\n")}
+    if lines.len()<2 {return .None}
+    let header=lines[0].trim()
+    if header=="sequenceDiagram" {return sequence_svg(lines)}
+    if header.starts_with("graph ") || header.starts_with("flowchart ") {
+        let direction=header[if header.starts_with("graph ") {6u64} else {10u64}..header.len()].trim()
+        return flow_svg(lines,direction)
+    }
+    if chart_svg(raw) is .Some(svg) {return .Some(move svg)}
+    if planning_svg(raw) is .Some(svg) {return .Some(move svg)}
+    if relations_svg(raw) is .Some(svg) {return .Some(move svg)}
+    architecture_svg(raw)
+}
+
+test "native diagrams include branches, cycles, escaped text and sequence replies" {
+    let flow=diagram_svg("flowchart LR\nA[<draft>] --> B{Ready?}\nB -->|Yes| C(Publish)\nB -->|No| A") ?? ""
+    assert flow.contains("&lt;draft&gt;") && flow.contains("Yes") && flow.contains("No")
+    let seq=diagram_svg("sequenceDiagram\nparticipant A as Author\nA->>B: Draft\nB-->>A: Response") ?? ""
+    assert seq.contains("Author") && seq.contains("Response") && seq.contains("stroke-dasharray")
+    assert diagram_svg("flowchart TD\nA -->") is .None
+    assert diagram_svg("flowchart TD\nA --> B\nA --> C\nB --> D\nC --> D") is .Some(_)
+}

@@ -1,0 +1,195 @@
+namespace fullbleed
+
+// Planning views use document strings only as escaped text. Colors are fixed
+// palette tokens, so custom themes work without interpolating diagram styles.
+priv fn plan_tone(i:u64) -> str {
+    let colors=["#0000ff","#ff00ff","#00ff00","#ffff00","#ff0000"]
+    colors[i%5].clone()
+}
+
+priv fn plan_rect(x:u64,y:u64,width:u64,height:u64,tone:str) -> str {
+    "<rect x='$x' y='$y' width='$width' height='$height' rx='6' fill='$tone' fill-opacity='0.12' stroke='$tone' stroke-opacity='0.5'/>"
+}
+
+priv fn plan_title(svg:str,title:str,width:u64) -> str {
+    if title.is_empty() {return svg.clone()}
+    "$svg<g font-weight='bold'>${diagram_label(width/2,22,title,17)}</g>"
+}
+
+priv fn plan_offset(title:str) -> u64 {
+    if title.is_empty() {8} else {40}
+}
+
+priv struct PlanColumn {
+    name:str
+    section:str=""
+    items:Vec<str> =[]
+    score:u64=0
+}
+
+priv fn plan_card(raw:str) -> str {
+    let line=raw.split("@{")[0].trim()
+    let at=line.find_from("[",0) ?? line.len()
+    let label=if at<line.len() && line.ends_with("]") {line[at+1..line.len()-1].trim()} else {line.clone()}
+    unquote_label(label)
+}
+
+priv fn plan_columns(lines:Vec<str>,kind:str) -> Option<str> {
+    let board=kind=="kanban"
+    let journey=kind=="journey"
+    let header=lines[0].trim()
+    let vertical=kind=="timeline" && (header.ends_with(" TD") || header.ends_with(" TB"))
+    let title=""
+    let section=""
+    let indent:u64=0
+    let columns:Vec<PlanColumn> =[]
+    for i in 1..lines.len() {
+        let text=lines[i].trim()
+        if text.is_empty() || text.starts_with("%%") {continue}
+        if text.starts_with("title ") {title=unquote_label(text[6..text.len()].trim());continue}
+        if text.starts_with("section ") {section=text[8..text.len()].trim();continue}
+        if board {
+            let depth=lines[i].find_from(text,0) ?? 0
+            if columns.is_empty() || depth<=indent {
+                indent=depth
+                columns.push(PlanColumn {name:plan_card(text)})
+            } else {
+                let index=columns.len()-1
+                columns[index].items.push(plan_card(text))
+                let meta=text.find_from("@{",0) ?? text.len()
+                if meta<text.len() && text.ends_with("}") && text.len()>meta+3 {
+                    let info=text[meta+2..text.len()-1].trim()
+                    let item=columns[index].items.len()-1
+                    columns[index].items[item].push("\n$info")
+                }
+            }
+            continue
+        }
+        let fields=text.split(":")
+        let name=fields[0].trim()
+        if journey {
+            if name.is_empty() || fields.len()<2 {return .None}
+            let number=std.num.parse_u64(fields[1].trim()) ?? 6
+            if number>5 {return .None}
+            let column=PlanColumn {name:move name,section:section.clone(),score:number}
+            if fields.len()>2 {column.items.push(fields[2].trim())}
+            columns.push(move column)
+        } else {
+            if !name.is_empty() {columns.push(PlanColumn {name:move name,section:section.clone()})}
+            if columns.is_empty() {return .None}
+            let index=columns.len()-1
+            for j in 1..fields.len() {
+                let event=fields[j].trim()
+                if !event.is_empty() {columns[index].items.push(move event)}
+            }
+        }
+    }
+    if columns.is_empty() || columns.len()>64 {return .None}
+    let step:u64=if board {174} else {136}
+    let tallest:u64=0
+    let grouped=false
+    for column in columns {
+        if !column.section.is_empty() {grouped=true}
+        step=std.num.max(step,36+8*std.num.max(units(column.name),units(column.section)))
+        for item in column.items {
+            for line in item.split("\n") {step=std.num.max(step,32+8*units(line))}
+        }
+        tallest=std.num.max(tallest,column.items.len())
+    }
+    let top=plan_offset(title)
+    if vertical {
+        let w=2*step+48
+        let h=top+(columns.len()+2)*12+columns.len()*40
+        for col in columns {h+=std.num.max(1u64,col.items.len())*24}
+        if w>6000 || h>6000 {return .None}
+        let svg=plan_title(svg_start(w,h),title,w)
+        let x=step+24
+        let y=top+6
+        svg.push("<path d='M$x $y V${h-24}' stroke='#777777' fill='none'/>")
+        for i in 0..columns.len() {
+            let c=columns[i]
+            let tone=plan_tone(i)
+            let height=std.num.max(1u64,c.items.len())*24+40
+            svg.push("<circle cx='$x' cy='${y+20}' r='5' fill='$tone'/>")
+            svg.push(diagram_label(step/2+8,y+24,c.name,15))
+            svg.push(diagram_label(step/2+8,y+45,c.section,12))
+            svg.push(plan_rect(x+14,y,step,height-10,tone))
+            for j in 0..c.items.len() {svg.push(diagram_label(x+14+step/2,y+26+24*j,c.items[j],14))}
+            y+=height+12
+        }
+        svg.push("</svg>")
+        return .Some(move svg)
+    }
+    step=std.num.max(step,(units(title)*10+20)/columns.len())
+    let w=step*columns.len()+12
+    let base=top+if grouped {34} else {0}
+    let stride:u64=if board {60} else {42}
+    let h=base+if journey {200} else {72+stride*tallest}
+    if w>6000 || h>6000 {return .None}
+    let svg=plan_title(svg_start(w,h),title,w)
+    if !board && !journey {
+        svg.push("<path d='M12 ${base+51} H${w-12}' stroke='#777777'/>")
+    }
+    let group:u64=0
+    let last_y:u64=0
+    for i in 0..columns.len() {
+        let col=columns[i]
+        let x=6+step*i
+        let cx=x+step/2
+        if grouped && (i==0 || col.section!=columns[i-1].section) {
+            group+=1
+            let end=i+1
+            while end<columns.len() && col.section==columns[end].section {end+=1}
+            if !col.section.is_empty() {
+                let width=step*(end-i)
+                svg.push(plan_rect(x+5,top,width-10,26,plan_tone(group)))
+                svg.push(diagram_label(x+width/2,top+18,col.section,13))
+            }
+        }
+        let tone=plan_tone(if grouped {group} else {i})
+        svg.push(plan_rect(x+5,base,step-10,36,tone))
+        svg.push(diagram_label(cx,base+23,col.name,14))
+        if journey {
+            if !col.items.is_empty() {svg.push(diagram_label(cx,base+54,col.items[0],12))}
+            let y=base+172-18*col.score
+            if i>0 {svg.push("<path d='M${cx-step} $last_y L$cx $y' stroke='#777777' stroke-width='2'/>")}
+            last_y=y
+            svg.push("<circle cx='$cx' cy='$y' r='13' fill='#eeeeee' stroke='$tone' stroke-width='2'/>")
+            svg.push(diagram_label(cx,y+5,"${col.score}",14))
+        } else {
+            if !board {svg.push("<circle cx='$cx' cy='${base+51}' r='5' fill='$tone'/>")}
+            for j in 0..col.items.len() {
+                let y=base+if board {46} else {66}+stride*j
+                svg.push(plan_rect(x+5,y,step-10,stride-8,tone))
+                let labels=col.items[j].split("\n")
+                if labels.len()>1 {
+                    svg.push(diagram_label(cx,y+20,labels[0],14))
+                    svg.push(diagram_label(cx,y+39,labels[1],12))
+                } else {svg.push(diagram_label(cx,y+stride/2+1,labels[0],14))}
+            }
+        }
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn planning_svg(input:str) -> Option<str> {
+    if input.len()>40000 {return .None}
+    let lines=input.trim().split("\n")
+    if lines.len()<2 || lines.len()>256 {return .None}
+    let kind=std.text.ascii_lower_str(lines[0].trim().split(" ")[0])
+    if kind=="gantt" {return plan_schedule(lines)}
+    if kind=="gitgraph" || kind=="gitgraph:" {return plan_git(lines)}
+    if kind=="kanban" || kind=="journey" || kind=="timeline" {return plan_columns(lines,kind)}
+    .None
+}
+
+test "Mermaid boards preserve content and escape labels" {
+    let svg=planning_svg("kanban\n  todo[To Do]\n    a[Draft & review]\n    b[Research]@{ticket: X}\n  done[Done]\n    c[Start]") ?? ""
+    assert svg.contains("To Do") && svg.contains("Draft &amp; review") && svg.contains("ticket: X") && svg.contains("Start")
+    let t=planning_svg("timeline TD\n  title History\n  section Year\n  2020 : Launch : Publish\n    : Celebrate") ?? ""
+    assert t.contains("History") && t.contains("Year") && t.contains("Launch") && t.contains("Celebrate")
+    let j=planning_svg("journey\n    section Shop\n    Enter : 3 : John, Amy\n    Leave : 5 : Amy") ?? ""
+    assert j.contains("Shop") && j.contains("John, Amy") && j.contains(">5</text>")
+    assert planning_svg("journey\n    Enter : 7 : Alex") is .None
+}

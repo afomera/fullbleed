@@ -1,0 +1,7 @@
+{
+  "name": "Light", "dark": false,
+  "bar": "#fbfafb", "panel": "#f5f4f6", "editor": "#fcfbfc", "paper": "#ffffff",
+  "ink": "#26232d", "muted": "#726f7c", "line": "#e4e1e7", "hover": "#eae7ed",
+  "selected": "#fce2e6", "accent": "#c22546", "button": "#d42e4e", "buttonText": "#ffffff",
+  "violet": "#8050b5", "blue": "#2366aa", "green": "#147662", "gold": "#ad5716", "code": "#f5f4f7"
+}

@@ -1,0 +1,363 @@
+namespace fullbleed
+
+priv extern service Mac {
+    fn prepare() = "fullbleed_prepare"
+    fn start(host:u64) = "fullbleed_start"
+    fn next() -> u64 = "fullbleed_next"
+    fn read(mut data:[u8]) = "fullbleed_read"
+    fn send(json:[u8]) = "fullbleed_send"
+    fn menu(json:[u8]) = "fullbleed_menu"
+    fn choose(save:bool,name:[u8]) -> u64 = "fullbleed_choose"
+    fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
+    fn load(path:[u8]) -> u64 = "fullbleed_load"
+    fn write(path:[u8],source:[u8],previous:[u8],compare:bool) -> bool = "fullbleed_write"
+    fn title(name:[u8],path:[u8],dirty:bool,dark:bool) = "fullbleed_title"
+    fn place(x:f64,y:f64,bottom:f64,right:f64) = "fullbleed_place"
+    fn finish() = "fullbleed_finish"
+}
+
+priv fn read(n:u64) -> str needs {Mac} {
+    let b:Vec<u8> =Vec.filled(n,0)
+    Mac.read(mut b.slice_mut(0,n))
+    std.text.from_utf8_slice(b) ?? ""
+}
+
+@derive(std.Json)
+priv struct Command {
+    op:str
+    text:str=""
+    index:u64=0
+    generation:u64=0
+    mode:str=""
+    prefs:Preferences=Preferences {}
+    detached:str=""
+    theme:Option<Theme> = .None
+}
+
+priv fn send(op:str,text:str,index:u64) needs {Mac} {
+    Mac.send(std.json.encode(Command {op:op.clone(),text:text.clone(),index}))
+}
+
+priv fn configure(s:State) needs {Mac} {
+    Mac.send(std.json.encode(Command {op:"configure",theme:.Some(s.themes[s.theme].clone()),
+        text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:s.mode.clone(),prefs:s.prefs.clone(),detached:s.detached.clone()}))
+}
+
+priv fn paint_document(mut d:Document) needs {Mac} {
+    let page=typeset(d.source,d.generation)
+    Mac.send(std.json.encode(page))
+    d.headings=move page.headings
+}
+
+priv fn display(mut s:State) needs {Mac} {
+    Mac.send(std.json.encode(Command {op:"load",text:s.doc.source.clone(),mode:s.doc.path.clone(),generation:s.doc.generation}))
+    paint_document(mut s.doc)
+}
+
+priv fn save(mut s:State,copy:bool) -> bool needs {Mac} {
+    let path=s.doc.path.clone()
+    if copy || path.is_empty() {path=read(Mac.choose(true,s.doc.name))}
+    if path.is_empty() {return false}
+    let bytes=if s.doc.crlf {s.doc.source.replace("\n","\r\n")} else {s.doc.source.clone()}
+    if lookup_file(s,path) is .Some(at) {
+        if at!=s.active {send("duplicate","",0);return false}
+    }
+    let previous=if s.doc.crlf {s.doc.saved.replace("\n","\r\n")} else {s.doc.saved.clone()}
+    if !Mac.write(path,bytes,previous,path==s.doc.path) {return false}
+    s.doc.saved=s.doc.source.clone()
+    s.doc.dirty=false
+    s.doc.path=path.clone()
+    s.doc.name=file_name(path)
+    remember(mut s,path)
+    send("saved","",0)
+    true
+}
+
+priv fn approved(mut s:State,tab:bool) -> bool needs {Mac} {
+    if !s.doc.dirty {return true}
+    let answer=Mac.confirm(s.doc.name,tab)
+    if answer==1 {return save(mut s,false)}
+    answer==2
+}
+
+// The native editor has committed pending edits before this function runs. Tab IDs double
+// as document generations so a late message cannot edit a different tab.
+priv fn file_action(mut s:State,op:str,path:str) needs {Mac} {
+    if op=="save" || op=="saveAs" {let _=save(mut s,op=="saveAs");return}
+    if op=="quit" || (op=="close" && !tabbed(s)) {
+        let start=s.active
+        for i in 0..s.others.len()+1 {
+            activate(mut s,i)
+            if !approved(mut s,false) {activate(mut s,start);display(mut s);return}
+        }
+        s.quit=true
+        return
+    }
+    if op=="selectTab" || op=="nextTab" || op=="prevTab" {
+        let count=s.others.len()+1
+        let to=if op=="selectTab" {s.action_target} else if op=="nextTab" {(s.active+1)%count} else {(s.active+count-1)%count}
+        if to!=s.active && to<count {activate(mut s,to);display(mut s)}
+        return
+    }
+    if op=="closeAt" || op=="close" {
+        let at=if op=="closeAt" {s.action_target} else {s.active}
+        if at>s.others.len() {return}
+        let start=s.active
+        activate(mut s,at)
+        let ok=approved(mut s,true)
+        activate(mut s,start)
+        if !ok {return}
+        take_tab(mut s,at)
+        if s.closed.len()>20 {
+            if s.closed.try_remove(0) is .Some(old) {send("forget","",old.generation)}
+        }
+        if start==at {display(mut s)}
+        return
+    }
+    if op=="reopen" {
+        if s.closed.is_empty() {return}
+        let d=s.closed.pop() ?? Document {}
+        if lookup_file(s,d.path) is .Some(i) {
+            if !d.dirty {activate(mut s,i);display(mut s);send("forget","",d.generation);return}
+            d.path=""
+        }
+        append_tab(mut s,move d)
+        display(mut s)
+        return
+    }
+    let target=path.clone()
+    if op=="open" && target.is_empty() {
+        target=read(Mac.choose(false,""))
+        if target.is_empty() {return}
+    }
+    let fresh=op=="new" || op=="newTab"
+    let another=s.prefs.tabs || op=="newTab" || op=="openTab"
+    if another {
+        if lookup_file(s,target) is .Some(i) {activate(mut s,i);display(mut s);return}
+    } else if !approved(mut s,false) {return}
+    let body=""
+    if !fresh {
+        let n=Mac.load(target)
+        if n==0 {return}
+        body=read(n-1)
+    }
+    if another {append_tab(mut s,Document {})}
+    else {send("forget","",s.doc.generation)}
+    load_document(mut s.doc,target,body,op=="welcome")
+    s.serial+=1
+    s.doc.generation=s.serial
+    if fresh && another {s.doc.name="Untitled ${s.serial}.md"}
+    remember(mut s,target)
+    if s.mode=="read" && fresh {layout(mut s,"edit");configure(s)}
+    display(mut s)
+}
+
+priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
+    if (op=="open" || op=="openTab") && !path.is_empty() && (!s.ready || s.waiting) {
+        s.pending.push(path.clone())
+        return
+    }
+    if !s.ready {
+        if op=="quit" {s.quit=true}
+        return
+    }
+    if s.waiting {return}
+    if op=="middle" {
+        let i=hit_tab(s,index.to_f32())
+        if tabbed(s) && i<=s.others.len() {s.waiting=true;s.action_target=i;send("flush:closeAt","",0)}
+        return
+    }
+    if op=="open" || op=="openTab" || op=="new" || op=="welcome" || op=="recent" || op=="quit" || op=="save" || op=="saveAs" ||
+        op=="close" || op=="closeAt" || op=="selectTab" || op=="prevTab" || op=="nextTab" || op=="reopen" || op=="newTab" {
+        s.action_target=index
+        s.waiting=true
+        if op=="recent" {send("flush:open",s.recent[index],0)}
+        else {send("flush:$op",path,0)}
+        return
+    }
+    if op=="stats" {s.stats=!s.stats;return}
+    if op=="format" {
+        if s.mode=="read" {s.mode="split";s.formatting=true;configure(s)}
+        else if s.mode=="visual" {s.visual_formatting=!s.visual_formatting}
+        else {s.formatting=!s.formatting}
+        return
+    }
+    if op=="sidebar" {
+        s.sidebar=!s.sidebar
+        if s.sidebar {send("refreshFolder","",0)}
+        return
+    }
+    if op=="outline" {s.outline=!s.outline;return}
+    if op=="openFolder" || op=="refreshFolder" {send(op,"",0);return}
+    if op=="fileEntry" || op=="styleFolder" {
+        if index>=s.entries.len() {return}
+        let entry=s.entries[index]
+        if entry.folder {send(if op=="styleFolder" {"styleFolder"} else {"toggleFolder"},entry.path,0)}
+        else if entry.reveal {send("revealFile",entry.path,0)}
+        else if entry.path!=s.doc.path && !s.waiting {
+            s.waiting=true
+            send("flush:open",entry.path,0)
+        }
+        return
+    }
+    if op=="settings" {send(op,"",0);return}
+    if op=="themes" {
+        let names:Vec<str> =["System"]
+        for t in s.themes {names.push(t.name.clone())}
+        Mac.menu(std.json.encode(names))
+        return
+    }
+    if op=="edit" || op=="flipEditor" || op=="top" || op=="bottom" || op=="left" || op=="right" || op=="write" || op=="read" || op=="split" || op=="visual" || op=="vertical" || op=="horizontal" ||
+        op=="swap" || op=="balance" || op=="dock" || op=="detachRead" || op=="detachWrite" {
+        layout(mut s,op)
+    }
+    else if op=="sync" {s.prefs.sync=!s.prefs.sync}
+    else if op=="larger" {s.prefs.zoom=std.num.min(s.prefs.zoom+10,180u64)}
+    else if op=="smaller" {s.prefs.zoom=std.num.max(s.prefs.zoom-10,70u64)}
+    else if op=="reset" {s.prefs.zoom=100}
+    else {
+        if s.mode=="read" && op!="jump" && op!="export" && op!="print" && op!="find" {
+            s.mode="split"
+            configure(s)
+        }
+        send(op,"",index)
+        return
+    }
+    configure(s)
+}
+
+priv fn handle(mut s:State,move e:Event) needs {Mac} {
+    if e.op=="setup" {
+        for t in e.themes {
+            if valid(t.clone()) {s.themes.push(t.clone())}
+        }
+        if s.themes.len()<2 {s.quit=true;return}
+        s.prefs=move e.prefs
+        s.sidebar_width=e.line
+        s.outline_width=e.column
+        start_layout(mut s)
+        s.recent=move e.recent
+        choose_theme(mut s,e.text,e.dark)
+        let n=Mac.load(e.path)
+        if n==0 {load_document(mut s.doc,"","",false)}
+        else {load_document(mut s.doc,e.path,read(n-1),e.path.is_empty());remember(mut s,e.path)}
+    } else if e.op=="ready" {
+        s.ready=true
+        s.waiting=false
+        configure(s)
+        if !s.pending.is_empty() && s.doc.path.is_empty() && !s.doc.dirty {
+            let file=s.pending.try_remove(0) ?? ""
+            let size=Mac.load(file)
+            if size>0 {load_document(mut s.doc,file,read(size-1),false);remember(mut s,file)}
+        }
+        s.serial=std.num.max(s.serial,s.doc.generation)
+        display(mut s)
+    } else if e.op=="agent" {
+        if !s.ready || s.waiting {send("agentBusy","",e.line);return}
+        s.waiting=true
+        s.action_target=e.generation
+        send("flush:agent",e.text,e.line)
+    } else if e.op=="prefs" {
+        if s.prefs.editor!=e.prefs.editor {
+            s.editor=e.prefs.editor.clone()
+            if s.mode=="write" || s.mode=="visual" {layout(mut s,"edit")}
+        }
+        s.prefs=move e.prefs
+        configure(s)
+    } else if e.op=="theme" || e.op=="system" {
+        if e.themes.len()>=2 {
+            let updated:Vec<Theme> =[]
+            for t in e.themes {if valid(t.clone()) {updated.push(t.clone())}}
+            if updated.len()>=2 {s.themes=move updated}
+        }
+        if e.op=="theme" || s.system {choose_theme(mut s,e.text,e.dark);configure(s)}
+    } else if e.op=="sidebarWidth" {
+        s.sidebar_width=e.line
+    } else if e.op=="outlineWidth" {
+        s.outline_width=e.line
+    } else if e.op=="folderOpened" || e.op=="folderUpdated" {
+        s.entries=move e.entries
+        if e.op=="folderOpened" {s.sidebar=true}
+    } else if e.op=="ratio" {
+        s.prefs.ratio=std.num.clamp(e.line,20u64,80u64)
+        configure(s)
+    } else if e.op=="change" || e.op=="cursor" {
+        let changed=e.op=="change" && e.generation==s.doc.generation
+        update_document(mut s.doc,move e)
+        if changed {paint_document(mut s.doc)}
+    } else if e.op=="cancel" {s.waiting=false}
+    else if e.op=="flushed" {
+        if s.waiting {
+            s.waiting=false
+            if e.text=="agent" {agent_action(mut s,e.path,e.line)}
+            else {file_action(mut s,e.text,e.path)}
+        }
+    } else {action(mut s,e.op,e.line,e.path)}
+}
+
+priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if a.op=="dragTab" {s.dragging=true;s.drop=a.target}
+    else if a.op=="dropTab" {s.dragging=false;move_tab(mut s,a.index,a.target)}
+    else if a.op=="dragCancel" {s.dragging=false}
+    else {s.dragging=false;s.clicks.push(move a)}
+    move cmds
+}
+
+priv fn run() -> u8 needs {Mac,ui.WindowHost} {
+    Mac.prepare()
+    let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
+    if !win.is_open() {return 1}
+    let scene=ui.Scene.new<Action>(1260.0,830.0)
+    Mac.start(win.host_handle())
+    let s=State {}
+    defer {Mac.finish();win.close()}
+    let shown=false
+    let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
+    loop {
+        s.width=scene.vp().w
+        let redraw=!s.clicks.is_empty()
+        let actions=std.mem.take(mut s.clicks)
+        for a in actions {action(mut s,a.op,a.index,"")}
+        loop {
+            let n=Mac.next()
+            if n==0 {break}
+            let e=std.json.decode<Event>(read(n)) ?? Event {op:"invalid"}
+            if e.op=="invalid" {s.waiting=false;continue}
+            if e.op=="contextSidebar" {
+                let key=ui.key("main").child("navigation").child("files")
+                let y=e.line.to_f32()-99.0+scene.scroll_of(key)
+                let i=(y/31.0).to_u64()
+                if s.sidebar && i<s.entries.len() {
+                    let entry=s.entries[i]
+                    send(if entry.folder {"contextFolder"} else {"contextFile"},entry.path,0)
+                }
+                continue
+            }
+            handle(mut s,move e)
+            if s.ready && !s.waiting && !s.pending.is_empty() && !s.quit {
+                let path=s.pending.try_remove(0) ?? ""
+                action(mut s,"openTab",0,path)
+            }
+            redraw=true
+            if s.quit {return 0}
+        }
+        if s.themes.len()<2 {return 2}
+        if redraw {
+            let dark=s.themes[s.theme].dark
+            let _=win.set_theme(if dark {.Dark} else {.Light})
+            Mac.title(s.doc.name,s.doc.path,s.doc.dirty,dark)
+            scene.invalidate()
+        }
+        let kind=scene.step_host_with(s,mut win,render)
+        let _=win.present(mut scene,kind,scene.wants_frame())
+        for slot in scene.surfaces() {
+            let b=slot.rect
+            Mac.place(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64())
+        }
+        if !shown {win.set_visible(true);shown=true}
+        let wait:u64=if scene.wants_frame_now() {0} else {75}
+        if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {return 0}
+    }
+}
+
+pub fn main() -> u8 {provide {Mac,ui.WindowHost} {run()}}

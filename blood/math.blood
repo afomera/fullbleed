@@ -1,0 +1,394 @@
+namespace fullbleed
+
+// A typeset box is positioned relative to its baseline. Keeping the ascent
+// and descent separate lets fractions, scripts and radicals nest freely.
+priv struct MathBox {
+    width:u64=0
+    above:u64=0
+    below:u64=0
+    body:str=""
+    limits:bool=false
+}
+
+priv fn math_place(b:MathBox,x:u64,up:bool,dy:u64) -> str {
+    let sign=if up {"-"} else {""}
+    "<g transform='translate($x $sign$dy)'>${b.body}</g>"
+}
+
+priv fn math_smaller(size:u64) -> u64 {
+    std.num.max(9u64,size*3/4)
+}
+
+priv fn math_fraction(a:MathBox,b:MathBox,size:u64,binom:bool) -> MathBox {
+    let width=std.num.max(a.width,b.width)+6
+    let axis=size/4
+    let gap=size/6+1
+    let top=axis+gap+a.below
+    let bottom=std.num.max(axis,b.above+gap)-axis
+    let body=math_place(a,(width-a.width)/2,true,top)
+    if !binom {body.push("<rect x='0' y='-$axis' width='$width' height='1' fill='#111111'/>")}
+    body.push(math_place(b,(width-b.width)/2,false,bottom))
+    let box=MathBox {width:width,above:top+a.above,below:bottom+b.below,body:move body}
+    if binom {return math_wrap(box,"(",")",size)}
+    move box
+}
+
+priv fn math_root(a:MathBox,size:u64) -> MathBox {
+    let h=a.above+3
+    let d=a.below
+    let hook=size*2/3
+    let w=hook+a.width+3
+    let body="<path d='M0 -2 L${hook/4} -4 L${hook/2} $d L$hook -$h H$w' fill='none' stroke='#111111' stroke-width='1.3'/>"
+    body.push(math_place(a,hook+2,false,0))
+    MathBox {width:w+1,above:h+1,below:d+1,body:move body}
+}
+
+priv fn math_accent(a:MathBox,name:str) -> MathBox {
+    let y=a.above+2
+    let w=std.num.max(a.width,6u64)
+    let body=math_place(a,(w-a.width)/2,false,0)
+    let mark=if name=="hat" || name=="widehat" {
+        "M0 -$y L${w/2} -${y+3} L$w -$y"
+    } else if name=="vec" {
+        "M0 -$y H$w M${w-4} -${y+2} L$w -$y L${w-4} -${y-2}"
+    } else if name=="dot" {"M${w/2-1} -$y h2"}
+    else if name=="ddot" {"M${w/2-3} -$y h2 m2 0 h2"}
+    else if name=="tilde" || name=="widetilde" {"M0 -$y Q${w/4} -${y+3} ${w/2} -$y T$w -$y"}
+    else if name=="check" {"M0 -${y+3} L${w/2} -$y L$w -${y+3}"}
+    else {"M0 -$y H$w"}
+    body.push("<path d='$mark' fill='none' stroke='#111111' stroke-width='1'/>")
+    MathBox {width:w,above:y+4,below:a.below,body:move body}
+}
+
+priv fn math_scripts(a:MathBox,upper:MathBox,lower:MathBox,size:u64) -> MathBox {
+    let extra=std.num.max(upper.width,lower.width)
+    let w=if a.limits {std.num.max(extra,a.width)} else {a.width+extra+1}
+    let body=math_place(a,if a.limits {(w-a.width)/2} else {0},false,0)
+    let above=a.above
+    let below=a.below
+    if upper.width>0 {
+        let x=if a.limits {(w-upper.width)/2} else {a.width+1}
+        let y=if a.limits {a.above+upper.below+2} else {std.num.max(a.above*2/3,upper.below+size/3)}
+        above=std.num.max(above,y+upper.above)
+        body.push(math_place(upper,x,true,y))
+    }
+    if lower.width>0 {
+        let x=if a.limits {(w-lower.width)/2} else {a.width+1}
+        let y=if a.limits {a.below+lower.above+2} else {std.num.max(a.below+2,lower.above)}
+        below=std.num.max(below,y+lower.below)
+        body.push(math_place(lower,x,false,y))
+    }
+    MathBox {width:w,above:above,below:below,body:move body}
+}
+
+// Approximate serif advances in hundredths of an em. Use wider boxes for
+// operators and capitals, tighter ones for punctuation and narrow glyphs.
+priv fn math_text(label:str,size:u64,italic:bool) -> MathBox {
+    let advance:u64=0
+    for c in label.chars() {
+        if c==32 || c==44 || c==46 || c==105 || c==108 || c==33 {advance+=32}
+        else if c==40 || c==41 || c==91 || c==93 {advance+=40}
+        else if c>=48 && c<=57 {advance+=50}
+        else if c==43 || c==61 || c==60 || c==62 {advance+=104}
+        else if c==87 || c==77 || c==109 || c>=8192 {advance+=100}
+        else if c>=97 && c<=122 {advance+=54}
+        else {advance+=74}
+    }
+    let w=(advance*size+99)/100
+    let style=if italic {"italic"} else {"normal"}
+    let safe=xml_label(label)
+    let body="<text x='${w/2}' y='0' text-anchor='middle' font-size='$size' font-style='$style' fill='#111111'>$safe</text>"
+    MathBox {width:w,above:size*4/5,below:size/4,body:move body}
+}
+
+priv fn math_symbol(name:str) -> str {
+    let symbols=" alpha:α beta:β gamma:γ delta:δ epsilon:ϵ varepsilon:ε zeta:ζ eta:η theta:θ vartheta:ϑ iota:ι kappa:κ lambda:λ mu:μ nu:ν xi:ξ omicron:ο pi:π varpi:ϖ rho:ρ varrho:ϱ sigma:σ varsigma:ς tau:τ upsilon:υ phi:ϕ varphi:φ chi:χ psi:ψ omega:ω Gamma:Γ Delta:Δ Theta:Θ Lambda:Λ Xi:Ξ Pi:Π Sigma:Σ Upsilon:Υ Phi:Φ Psi:Ψ Omega:Ω "
+    symbols.push("infty:∞ sum:∑ prod:∏ coprod:∐ int:∫ iint:∬ iiint:∭ oint:∮ partial:∂ nabla:∇ ell:ℓ hbar:ℏ pm:± mp:∓ times:× cdot:⋅ div:÷ circ:∘ bullet:∙ star:⋆ otimes:⊗ oplus:⊕ ldots:… cdots:⋯ dots:… ")
+    symbols.push("leq:≤ geq:≥ le:≤ ge:≥ lt:< gt:> neq:≠ ne:≠ sim:∼ approx:≈ equiv:≡ propto:∝ ll:≪ gg:≫ cong:≅ in:∈ notin:∉ subset:⊂ subseteq:⊆ supset:⊃ supseteq:⊇ cap:∩ cup:∪ emptyset:∅ forall:∀ exists:∃ neg:¬ land:∧ lor:∨ wedge:∧ vee:∨ ")
+    symbols.push("to:→ gets:← rightarrow:→ leftarrow:← Rightarrow:⇒ Leftarrow:⇐ iff:⇔ implies:⇒ leftrightarrow:↔ Leftrightarrow:⇔ mapsto:↦ langle:⟨ rangle:⟩ lvert:| rvert:| vert:| Vert:‖ mid:∣ perp:⊥ angle:∠ ")
+    symbols.push("lbrace:{ rbrace:} lVert:‖ rVert:‖ lfloor:⌊ rfloor:⌋ lceil:⌈ rceil:⌉ vdots:⋮ ddots:⋱ dotsb:⋯ dotsc:… prime:′ degree:° triangle:△ square:□ Box:□ diamond:⋄ Diamond:◇ blacksquare:■ checkmark:✓ dagger:† ddagger:‡ ast:∗ setminus:∖ ominus:⊖ oslash:⊘ odot:⊙ bigcirc:○ bigcup:⋃ bigcap:⋂ bigvee:⋁ bigwedge:⋀ bigoplus:⨁ bigotimes:⨂ bigodot:⨀ bigsqcup:⨆ uplus:⊎ iiiint:⨌ oiint:∯ oiiint:∰ ")
+    symbols.push("Re:ℜ Im:ℑ aleph:ℵ beth:ℶ wp:℘ imath:ı jmath:ȷ varnothing:∅ top:⊤ bot:⊥ parallel:∥ nparallel:∦ models:⊨ vdash:⊢ dashv:⊣ ni:∋ nsubseteq:⊈ nsupseteq:⊉ subsetneq:⊊ supsetneq:⊋ sqsubseteq:⊑ sqsupseteq:⊒ prec:≺ succ:≻ preceq:⪯ succeq:⪰ nleq:≰ ngeq:≱ leqslant:≤ geqslant:≥ simeq:≃ asymp:≍ doteq:≐ triangleq:≜ nexists:∄ therefore:∴ because:∵ lnot:¬ ")
+    symbols.push("rightarrowtail:↣ longrightarrow:⟶ longleftarrow:⟵ Longrightarrow:⟹ Longleftarrow:⟸ longleftrightarrow:⟷ Longleftrightarrow:⟺ longmapsto:⟼ hookrightarrow:↪ hookleftarrow:↩ uparrow:↑ downarrow:↓ updownarrow:↕ Uparrow:⇑ Downarrow:⇓ Updownarrow:⇕ nearrow:↗ searrow:↘ swarrow:↙ nwarrow:↖ rightleftharpoons:⇌ ")
+    let start=symbols.find_from(" $name:",0) ?? symbols.len()
+    if start==symbols.len() {return ""}
+    let a=start+name.len()+2
+    let end=symbols.find_from(" ",a) ?? symbols.len()
+    symbols[a..end].clone()
+}
+
+priv fn math_alpha(c:u8) -> bool {
+    (c>=65 && c<=90) || (c>=97 && c<=122)
+}
+
+priv fn math_skip(s:str,mut i:u64) {
+    while i<s.len() && s.byte(i)<=32 {i+=1}
+}
+
+
+priv fn math_atom(s:str,mut i:u64,size:u64,display:bool,depth:u64) -> Option<MathBox> {
+    math_skip(s,mut i)
+    if depth>24 || i>=s.len() {return .None}
+    let start=i
+    let c=s.byte(i)
+    i+=1
+    if c==123 {return math_row(s,mut i,size,display,depth+1,"}")}
+    if c==125 || c==94 || c==95 || c==36 || c==38 || c==35 || c==37 {return .None}
+    if c==126 {return .Some(MathBox {width:size/3})}
+    if c!=92 {
+        while i<s.len() && s.byte(i)>=128 && s.byte(i)<192 {i+=1}
+        let label=if c==45 {"−"} else {s[start..i].clone()}
+        return .Some(math_text(label,size,math_alpha(c)))
+    }
+    if i>=s.len() {return .None}
+    let a=i
+    while i<s.len() && math_alpha(s.byte(i)) {i+=1}
+    if i==a {
+        let escape=s.byte(i)
+        i+=1
+        if escape==44 || escape==58 || escape==59 || escape==32 {
+            return .Some(MathBox {width:if escape==44 {size/6} else {size/3}})
+        }
+        if escape>=128 || !"{}%#_&\u{24}|".contains(s[a..i].clone()) {return .None}
+        return .Some(math_text(s[a..i].clone(),size,false))
+    }
+    let name=s[a..i].clone()
+    if name=="begin" {return math_grid(s,mut i,size,depth+1)}
+    if name=="left" {
+        let .Some(left)=math_delimiter(s,mut i) else {return .None}
+        let .Some(inner)=math_row(s,mut i,size,display,depth+1,"right") else {return .None}
+        let .Some(right)=math_delimiter(s,mut i) else {return .None}
+        return .Some(math_wrap(inner,left,right,size))
+    }
+    if name=="textcolor" {
+        let .Some(color)=math_color(s,mut i) else {return .None}
+        let .Some(base)=math_atom(s,mut i,size,display,depth+1) else {return .None}
+        math_tint(mut base,color)
+        return .Some(move base)
+    }
+    if " mathrm mathit mathsf mathbf mathtt mathscr mathcal boldsymbol ".contains(" $name ") {
+        let .Some(base)=math_atom(s,mut i,size,display,depth+1) else {return .None}
+        math_style(mut base,name)
+        return .Some(move base)
+    }
+    if " bar overline hat widehat vec dot ddot tilde widetilde check underline boxed ".contains(" $name ") {
+        let .Some(base)=math_atom(s,mut i,size,display,depth+1) else {return .None}
+        if base.width==0 {return .None}
+        if name=="underline" {
+            base.below+=2
+            base.body.push("<rect x='0' y='${base.below}' width='${base.width}' height='1' fill='#111111'/>")
+            base.below+=1
+            return .Some(move base)
+        }
+        if name=="boxed" {
+            let w=base.width+8
+            let h=base.above+base.below+8
+            let body=math_place(base,4,false,0)
+            body.push("<rect x='0' y='-${base.above+4}' width='$w' height='$h' fill='none' stroke='#111111'/>")
+            return .Some(MathBox {width:w,above:base.above+4,below:base.below+4,body:move body})
+        }
+        return .Some(math_accent(base,name))
+    }
+    if " frac dfrac tfrac cfrac binom dbinom tbinom ".contains(" $name ") {
+        let child=if name.starts_with("d") || name=="cfrac" || (display && !name.starts_with("t")) {size} else {math_smaller(size)}
+        let .Some(num)=math_atom(s,mut i,child,false,depth+1) else {return .None}
+        let .Some(den)=math_atom(s,mut i,child,false,depth+1) else {return .None}
+        if num.width==0 || den.width==0 {return .None}
+        return .Some(math_fraction(num,den,size,name.contains("binom")))
+    }
+    if name=="sqrt" {
+        math_skip(s,mut i)
+        let index=MathBox {}
+        if i<s.len() && s.byte(i)==91 {
+            i+=1
+            let .Some(idx)=math_row(s,mut i,math_smaller(math_smaller(size)),false,depth+1,"]") else {return .None}
+            if idx.width==0 {return .None}
+            index=move idx
+        }
+        let .Some(base)=math_atom(s,mut i,size,display,depth+1) else {return .None}
+        if base.width==0 {return .None}
+        let root=math_root(base,size)
+        if index.width>0 {
+            let shift=index.width-std.num.min(index.width,size/4)
+            let up=index.below+6
+            let indexed=math_place(index,0,true,up)
+            indexed.push(math_place(root,shift,false,0))
+            root.body=move indexed
+            root.width+=shift
+            root.above=std.num.max(root.above,index.above+up)
+        }
+        return .Some(move root)
+    }
+    if " text textbf textsf texttt textit textrm mbox operatorname mathbb ".contains(" $name ") {
+        math_skip(s,mut i)
+        if i>=s.len() || s.byte(i)!=123 {return .None}
+        let end=s.find_from("}",i+1) ?? s.len()
+        if end>=s.len() {return .None}
+        let label=s[i+1..end].clone()
+        if label.contains("{") || label.contains("\\") {return .None}
+        i=end+1
+        if name=="mathbb" {
+            let glyph=label.replace("N","ℕ").replace("Z","ℤ").replace("Q","ℚ").replace("R","ℝ").replace("C","ℂ").replace("H","ℍ").replace("P","ℙ")
+            if label.len()!=1 || glyph==label {return .None}
+            return .Some(math_text(glyph,size,false))
+        }
+        let text=math_text(label,size,false)
+        math_style(mut text,name)
+        return .Some(move text)
+    }
+    if name=="quad" || name=="qquad" {
+        return .Some(MathBox {width:if name=="quad" {size} else {size*2}})
+    }
+    if " sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln lg exp lim limsup liminf max min sup inf det gcd mod bmod dim ker arg deg hom Pr ".contains(" $name ") {
+        let op=math_text(name,size,false)
+        op.width+=size/6
+        op.limits=display && " lim limsup liminf max min sup inf ".contains(" $name ")
+        return .Some(move op)
+    }
+    let symbol=math_symbol(name)
+    if symbol.is_empty() {return .None}
+    let big=" sum prod coprod bigcup bigcap bigoplus bigotimes bigodot bigsqcup bigvee bigwedge ".contains(" $name ")
+    let integral=" int iint iiint iiiint oint oiint oiiint ".contains(" $name ")
+    let scale=if display && (big || integral) {size*3/2} else {size}
+    let op=math_text(symbol,scale,false)
+    op.limits=big && display
+    if integral {op.above=scale;op.below=scale/3}
+    .Some(move op)
+}
+
+priv fn math_row(s:str,mut i:u64,size:u64,display:bool,depth:u64,stop:str) -> Option<MathBox> {
+    let row=MathBox {}
+    let color=""
+    let display_style=display
+    while true {
+        math_skip(s,mut i)
+        if i==s.len() {
+            if depth>0 {return .None}
+            break
+        }
+        if stop=="cell" && (s.byte(i)==38 || s[i..s.len()].starts_with("\\\\") || s[i..s.len()].starts_with("\\end{")) {break}
+        if stop=="right" && s[i..s.len()].starts_with("\\right") && (i+6==s.len() || !math_alpha(s.byte(i+6))) {i+=6;break}
+        if (s.byte(i)==125 && stop=="}") || (s.byte(i)==93 && stop=="]") {
+            i+=1
+            break
+        }
+        if s[i..s.len()].starts_with("\\color") {
+            i+=6
+            let .Some(value)=math_color(s,mut i) else {return .None}
+            color=move value
+            continue
+        }
+        if s[i..s.len()].starts_with("\\displaystyle") {i+=13;display_style=true;continue}
+        if s[i..s.len()].starts_with("\\textstyle") {i+=10;display_style=false;continue}
+        let .Some(base)=math_atom(s,mut i,size,display_style,depth) else {return .None}
+        let upper=MathBox {}
+        let lower=MathBox {}
+        math_skip(s,mut i)
+        if s[i..s.len()].starts_with("\\limits") {i+=7;base.limits=true;math_skip(s,mut i)}
+        else if s[i..s.len()].starts_with("\\nolimits") {i+=9;base.limits=false;math_skip(s,mut i)}
+        while i<s.len() && (s.byte(i)==94 || s.byte(i)==95) {
+            let sup=s.byte(i)==94
+            i+=1
+            let .Some(child)=math_atom(s,mut i,math_smaller(size),false,depth+1) else {return .None}
+            if child.width==0 {return .None}
+            if sup {
+                if upper.width>0 {return .None}
+                upper=move child
+            } else {
+                if lower.width>0 {return .None}
+                lower=move child
+            }
+            math_skip(s,mut i)
+        }
+        let box=if upper.width>0 || lower.width>0 {math_scripts(base,upper,lower,size)} else {move base}
+        if !color.is_empty() {math_tint(mut box,color)}
+        row.body.push(math_place(box,row.width,false,0))
+        row.width+=box.width
+        row.above=std.num.max(row.above,box.above)
+        row.below=std.num.max(row.below,box.below)
+        if row.width>4096 || row.body.len()>131072 {return .None}
+    }
+    .Some(move row)
+}
+
+priv fn math_svg(input:str,display:bool) -> Option<str> {
+    if input.len()>2048 {return .None}
+    for c in input.chars() {
+        if (c<32 && c!=9 && c!=10 && c!=13) || c==65534 || c==65535 {return .None}
+    }
+    let i:u64=0
+    let .Some(row)=math_row(input,mut i,if display {20} else {16},display,0,"") else {return .None}
+    if row.above==0 || row.above+row.below>1024 {return .None}
+    let svg=svg_start(row.width+6,row.above+row.below+6)
+    svg.push("<g font-family='Times New Roman, serif'>")
+    svg.push(math_place(row,3,false,row.above+3))
+    svg.push("</g></svg>")
+    .Some(move svg)
+}
+
+
+test "math renders inline and display samples from the playground" {
+    let .Some(circle)=math_svg("A = \\pi r^2",false) else {assert false;return}
+    assert circle.contains(">π</text>") && circle.contains("font-size='12'")
+    let .Some(series)=math_svg("\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}",true) else {assert false;return}
+    assert series.contains(">∑</text>") && series.contains("<rect ") && series.contains(">k</text>")
+    let .Some(area)=math_svg("\\int_0^1 x^2\\,dx = \\frac{1}{3}",true) else {assert false;return}
+    assert area.contains(">∫</text>") && area.contains("<rect ")
+}
+
+test "math nests radicals fractions and simultaneous scripts" {
+    let .Some(svg)=math_svg("\\frac{\\sqrt{x_i^{2}+\\alpha}}{1+\\frac{a}{b}}",true) else {assert false;return}
+    assert svg.split("<rect ").len()==3 && svg.contains("<path ") && svg.contains(">α</text>")
+    let .Some(escaped)=math_svg("\\text{A <x> & B}",false) else {assert false;return}
+    assert escaped.contains("A &lt;x&gt; &amp; B") && !escaped.contains("<x>")
+    let .Some(unicode)=math_svg("α^{β}+λ≠0",false) else {assert false;return}
+    assert unicode.contains(">β</text>") && unicode.contains(">≠</text>")
+    let .Some(vector)=math_svg("\\vec{v} \\in \\mathbb{R}^3",true) else {assert false;return}
+    assert vector.contains(">ℝ</text>") && vector.contains(">∈</text>") && vector.contains("<path ")
+}
+
+test "math leaves malformed or unsupported input as source" {
+    for expression in [""," ","^2","x^^2","x^2^3","x_","{x","x}","\\unknown{x}","\\sqrt[3{8}","\\frac{a}","\\frac{}{x}","\\text{bad","\\begin{matrix}","\\","\\α","{{{{{{{{{{{{{{{{{{{{{{{{{{x"] {
+        assert math_svg(expression,true) is .None
+    }
+}
+
+
+priv fn math_color(s:str,mut i:u64) -> Option<str> {
+    let .Some(value)=math_arg(s,mut i) else {return .None}
+    if value.is_empty() {return .None}
+    if value.starts_with("#") {
+        if value.len()!=4 && value.len()!=7 {return .None}
+        for j in 1..value.len() {
+            let c=value.byte(j)
+            if !(c>=48 && c<=57) && !(c>=65 && c<=70) && !(c>=97 && c<=102) {return .None}
+        }
+    } else {
+        for c in value.chars() {if !(c>=97 && c<=122) && !(c>=65 && c<=90) {return .None}}
+        if !" red blue green purple orange brown yellow black white gray grey magenta cyan pink lime olive teal violet navy maroon coral indigo crimson gold darkgreen steelblue ".contains(" $value ") {return .None}
+    }
+    .Some(move value)
+}
+
+priv fn math_tint(mut box:MathBox,color:str) {
+    box.body=box.body.replace("fill='#111111'","fill='$color'").replace("stroke='#111111'","stroke='$color'")
+}
+
+priv fn math_style(mut box:MathBox,name:str) {
+    let style=if name=="mathbf" || name=="textbf" || name=="boldsymbol" {"font-weight='bold'"}
+        else if name=="mathsf" || name=="textsf" {"font-family='Helvetica'"}
+        else if name=="mathtt" || name=="texttt" {"font-family='Menlo'"}
+        else if name=="mathcal" || name=="mathscr" {"font-family='Snell Roundhand, cursive'"}
+        else {""}
+    if name=="mathit" || name=="textit" {box.body=box.body.replace("font-style='normal'","font-style='italic'")}
+    else if name!="boldsymbol" {box.body=box.body.replace("font-style='italic'","font-style='normal'")}
+    if !style.is_empty() {box.body="<g $style>${box.body}</g>"}
+}
+
+test "math styles and colors are scoped and escaped" {
+    let .Some(svg)=math_svg("{\\color{blue}x+y}\\textcolor{#f00}{\\mathbf{A}}\\textit{hello world}",true) else {assert false;return}
+    assert svg.split("fill='blue'").len()==4 && svg.contains("fill='#f00'") && svg.contains("font-weight='bold'")
+    assert svg.contains("font-style='italic'") && svg.contains(">hello world</text>")
+    for bad in ["\\textcolor{url(x)}{a}","\\textcolor{red' onclick='x}{Y}","\\color{#fee;bad}x"] {
+        assert math_svg(bad,false) is .None
+    }
+}

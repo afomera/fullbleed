@@ -1,0 +1,335 @@
+namespace fullbleed
+
+// Translate transition and sequence syntax into existing native layouts.
+priv fn state_graph(lines:Vec<str>) -> Option<str> {
+    let parts:Vec<str> =["flowchart"]
+    let direction="LR"
+    for i in 1..lines.len() {
+        let row=lines[i].trim()
+        if row.is_empty() || row.starts_with("%%") {continue}
+        if row.starts_with("direction ") {direction=row[10..row.len()].trim();continue}
+        if row.starts_with("state ") {
+            let alias=row[6..row.len()].trim().split(" as ")
+            if alias.len()==2 {parts.push("${alias[1]}(${alias[0]})");continue}
+            let shape=alias[0].split(" <<")
+            if shape.len()==2 && shape[1]=="choice>>" {parts.push("${shape[0]}{?}");continue}
+            if shape.len()!=1 || shape[0].contains(" ") {return .None}
+            parts.push("${shape[0]}(${shape[0]})")
+            continue
+        }
+        let colon=row.find_from(":",0) ?? row.len()
+        let label=if colon<row.len() {row[colon+1..row.len()].trim()} else {""}
+        let route=row[0..colon].trim().split("-->")
+        if route.len()==1 {
+            if label.is_empty() {parts.push("${route[0]}(${route[0]})")}
+            else {parts.push("${route[0]}($label)")}
+            continue
+        }
+        if route.len()!=2 || label.contains("|") {return .None}
+        let a=route[0].trim()
+        let b=route[1].trim()
+        if a=="[*]" {a="__start((●))"}
+        if b=="[*]" {b="__end((◉))"}
+        parts.push("$a -->|$label| $b")
+    }
+    flow_svg(parts,direction)
+}
+
+priv fn zen_graph(lines:Vec<str>) -> Option<str> {
+    let parts:Vec<str> =["sequenceDiagram"]
+    let callers:Vec<str> =["Caller"]
+    for i in 1..lines.len() {
+        let row=lines[i].trim()
+        if row.is_empty() || row.starts_with("//") || row.starts_with("%%") || row.starts_with("title ") {continue}
+        if row=="}" {
+            if callers.len()==1 {return .None}
+            let _=callers.pop() ?? ""
+            continue
+        }
+        let reply=row.starts_with("@return ")
+        if row.starts_with("@") {
+            let space=row.find_from(" ",0) ?? row.len()
+            if space==row.len() {return .None}
+            row=row[space+1..row.len()].trim()
+        }
+        let opens=row.ends_with("{")
+        if opens {row=row[0..row.len()-1].trim()}
+        let caller=callers[callers.len()-1].clone()
+        let dest=""
+        if row.starts_with("return ") {
+            if callers.len()<2 {return .None}
+            parts.push("$caller-->>${callers[callers.len()-2]}: ${row[7..row.len()]}")
+        } else if row.contains("->") {
+            let colon=row.find_from(":",0) ?? row.len()
+            let pair=row[0..colon].trim().split("->")
+            if pair.len()!=2 {return .None}
+            dest=pair[1].trim()
+            let label=if colon<row.len() {row[colon+1..row.len()].trim()} else {""}
+            if colon==row.len() && dest.contains(".") {
+                let pos=dest.find_from(".",0) ?? dest.len()
+                label=dest[pos+1..dest.len()].trim()
+                dest=dest[0..pos].trim()
+            }
+            let arrow=if reply {"-->>"} else {"->>"}
+            parts.push("${pair[0]}$arrow$dest: $label")
+        } else if row.contains(".") || row.starts_with("new ") || row.contains("= new ") {
+            let equal=row.find_from("=",0) ?? row.len()
+            if equal<row.len() && equal<(row.find_from("(",0) ?? row.len()) {row=row[equal+1..row.len()].trim()}
+            let create=row.starts_with("new ")
+            let pos=if create {row.find_from("(",0) ?? row.len()} else {row.find_from(".",0) ?? row.len()}
+            if create {dest=row[4..pos].trim()}
+            else {
+                if pos==row.len() {return .None}
+                dest=row[0..pos].trim()
+            }
+            let msg=if create {row.clone()} else {row[pos+1..row.len()].trim()}
+            parts.push("$caller->>$dest: $msg")
+        } else {
+            parts.push("participant $row")
+        }
+        if opens {
+            if dest.is_empty() || callers.len()>=32 {return .None}
+            callers.push(move dest)
+        }
+    }
+    if callers.len()!=1 {return .None}
+    sequence_svg(parts)
+}
+
+priv struct Entity {
+    name:str
+    fields:Vec<str> =[]
+    rank:u64=0
+    x:u64=0
+    y:u64=0
+}
+
+priv struct Relation {
+    src:u64
+    dst:u64
+    from_tip:str
+    to_tip:str
+    dashed:bool
+    label:str
+}
+
+priv fn entity_id(mut entities:Vec<Entity>,raw:str) -> Option<u64> {
+    let name=unquote_label(raw.trim())
+    if name.is_empty() || units(name)>64 || name.contains("{") || name.contains("}") {return .None}
+    for i in 0..entities.len() {if entities[i].name==name {return .Some(i)}}
+    if entities.len()>=48 {return .None}
+    let index=entities.len()
+    entities.push(Entity {name:move name})
+    .Some(index)
+}
+
+priv fn relation_tip(tip:str,x:u64,y:u64,top:bool) -> str {
+    if tip.is_empty() {return ""}
+    let angle:u64=if top {0} else {180}
+    let svg="<g transform='translate($x $y) rotate($angle)' stroke='#777777' stroke-width='1.5' fill='none'>"
+    if tip=="<|" || tip=="|>" {svg.push("<path d='M0 0 L-7 13 H7 Z' fill='#eeeeee'/>")}
+    else if tip=="<" || tip==">" {svg.push("<path d='M-5 9 L0 0 L5 9'/>")}
+    else if tip=="*" || tip=="o" {
+        let color=if tip=="*" {"#777777"} else {"#eeeeee"}
+        svg.push("<path d='M0 0 L-5 8 L0 16 L5 8 Z' fill='$color'/>")
+    } else {
+        if tip.contains("{") || tip.contains("}") {svg.push("<path d='M-7 0 L0 11 L7 0'/>")}
+        else {svg.push("<path d='M-7 7 H7'/>")}
+        if tip.contains("o") {svg.push("<circle cy='16' cx='0' r='4' fill='#eeeeee'/>")}
+        else {svg.push("<path d='M-7 15 H7'/>")}
+    }
+    svg.push("</g>")
+    move svg
+}
+
+
+priv fn relation_layout(mut entities:Vec<Entity>,links:Vec<Relation>) -> Option<str> {
+    if entities.len()==0 {return .None}
+    let width:u64=144
+    let height:u64=40
+    let queue:Vec<u64> =[]
+    let counts:Vec<u64> =Vec.filled(entities.len()+1,0)
+    for i in 0..entities.len() {
+        let e=entities[i]
+        width=std.num.max(width,units(e.name)*10+30)
+        height=std.num.max(height,e.fields.len()*21+40)
+        for f in e.fields {width=std.num.max(width,units(f)*8+28)}
+        let root=true
+        for link in links {if link.dst==i {root=false}}
+        if root {queue.push(i);entities[i].rank=1}
+    }
+    let head:u64=0
+    let across:u64=0
+    let levels:u64=0
+    while head<entities.len() {
+        if head==queue.len() {
+            for i in 0..entities.len() {
+                if entities[i].rank==0 {queue.push(i);entities[i].rank=1;break}
+            }
+        }
+        let v=queue[head]
+        head+=1
+        let rank=entities[v].rank
+        counts[rank]+=1
+        across=std.num.max(across,counts[rank])
+        levels=std.num.max(levels,rank)
+        for link in links {
+            if link.src==v && entities[link.dst].rank==0 {
+                entities[link.dst].rank=rank+1
+                queue.push(link.dst)
+            }
+        }
+    }
+    let loops:u64=0
+    for link in links {
+        if entities[link.dst].rank<=entities[link.src].rank {loops+=1}
+        width=std.num.max(width,units(link.label)*8+34)
+    }
+    let gutter=loops*24
+    let w=across*(width+34)+gutter
+    let h=levels*(height+92)
+    if w>6000 || h>6000 {return .None}
+    let svg=svg_start(w,h)
+    let used:Vec<u64> =Vec.filled(entities.len()+1,0)
+    for i in 0..entities.len() {
+        let rank=entities[i].rank
+        entities[i].x=gutter+(across-counts[rank]+2*used[rank]+1)*(width+34)/2
+        entities[i].y=46+(rank-1)*(height+92)
+        used[rank]+=1
+    }
+    let outer:u64=10
+    for link in links {
+        let a=entities[link.src]
+        let b=entities[link.dst]
+        let x=a.x
+        let y=a.y+40+a.fields.len()*21
+        let end=b.x
+        let top=b.y
+        let mid=top-45
+        let dash=if link.dashed {"stroke-dasharray='5 4'"} else {""}
+        let route=if b.rank>a.rank {
+            "M$x $y V${mid-17} C$x $mid $end $mid $end ${mid+17} V$top"
+        } else {
+            let lane=outer
+            outer+=24
+            "M$x $y v26 H$lane V$mid H$end V$top"
+        }
+        svg.push("<path d='$route' fill='none' stroke='#777777' stroke-width='1.5' $dash/>")
+        svg.push(relation_tip(link.from_tip,x,y,true))
+        svg.push(relation_tip(link.to_tip,end,top,false))
+        if !link.label.is_empty() {
+            let lx=if b.rank>a.rank {(x+end)/2} else {end}
+            let lw=units(link.label)*8+10
+            svg.push("<rect x='${lx-lw/2}' y='${mid-10}' width='$lw' height='20' rx='4' fill='#eeeeee'/>")
+            svg.push(diagram_label(lx,mid+5,link.label,13))
+        }
+    }
+    for e in entities {
+        let x=e.x-width/2
+        let y=e.y
+        let size=40+e.fields.len()*21
+        svg.push("<rect x='$x' y='$y' width='$width' height='$size' rx='6' fill='#eeeeee' stroke='#ff0000'/>")
+        svg.push(diagram_label(e.x,y+23,e.name,15))
+        if !e.fields.is_empty() {svg.push("<path d='M$x ${y+32} h$width' stroke='#777777'/>")}
+        for j in 0..e.fields.len() {
+            let text=xml_label(e.fields[j])
+            svg.push("<text x='${x+10}' y='${y+50+21*j}' font-family='Helvetica' font-size='13' fill='#111111'>$text</text>")
+        }
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn relations_svg(input:str) -> Option<str> {
+    if input.len()>40000 {return .None}
+    let lines=input.trim().split("\n")
+    if lines.len()<2 || lines.len()>512 {return .None}
+    let kind=lines[0].trim()
+    if kind=="stateDiagram-v2" || kind=="stateDiagram" {return state_graph(lines)}
+    if kind=="zenuml" {return zen_graph(lines)}
+    let er=kind=="erDiagram"
+    if !er && kind!="classDiagram" {return .None}
+    let entities:Vec<Entity> =[]
+    let links:Vec<Relation> =[]
+    let active:u64=99
+    for i in 1..lines.len() {
+        let row=lines[i].trim()
+        if row.is_empty() || row.starts_with("%%") {continue}
+        if active!=99 {
+            if row=="}" {active=99;continue}
+            entities[active].fields.push(move row)
+            continue
+        }
+        if row.starts_with("direction ") {continue}
+        if row.starts_with("class ") {row=row[6..row.len()].trim()}
+        if row.ends_with("{") {
+            let .Some(id)=entity_id(mut entities,row[0..row.len()-1].trim()) else {return .None}
+            active=id
+            continue
+        }
+        let colon=row.find_from(":",0) ?? row.len()
+        let label=if colon<row.len() {unquote_label(row[colon+1..row.len()].trim())} else {""}
+        let route=row[0..colon].trim()
+        let dashed=route.contains("..")
+        let sep=if dashed {".."} else {"--"}
+        let pivot=route.find_from(sep,0) ?? route.len()
+        if pivot==route.len() {
+            let .Some(id)=entity_id(mut entities,route) else {return .None}
+            if !label.is_empty() {entities[id].fields.push(move label)}
+            continue
+        }
+        let left=route[0..pivot].trim()
+        let right=route[pivot+2..route.len()].trim()
+        let from_tip=""
+        let to_tip=""
+        if er {
+            if left.len()<3 || right.len()<3 {return .None}
+            if left.byte(left.len()-1)>=128 || left.byte(left.len()-2)>=128 || right.byte(0)>=128 || right.byte(1)>=128 {return .None}
+            from_tip=left[left.len()-2..left.len()].clone()
+            to_tip=right[0..2].clone()
+            if !" || |o }o }| ".contains(" $from_tip ") || !" || o| o{ |{ ".contains(" $to_tip ") {return .None}
+        } else {
+            for tip in ["<|","<","*","o"] {if route[0..pivot].ends_with(tip) {from_tip=tip.clone();break}}
+            for tip in ["|>",">","*","o"] {if route[pivot+2..route.len()].starts_with(tip) {to_tip=tip.clone();break}}
+        }
+        left=left[0..left.len()-from_tip.len()].trim()
+        right=right[to_tip.len()..right.len()].trim()
+        if !er && left.ends_with("\"") {
+            let q=left.find_from("\"",0) ?? left.len()
+            label="${left[q..left.len()]} $label"
+            left=left[0..q].trim()
+        }
+        if !er && right.starts_with("\"") {
+            let q=right.find_from("\"",1) ?? right.len()
+            if q==right.len() {return .None}
+            label="$label ${right[0..q+1]}"
+            right=right[q+1..right.len()].trim()
+        }
+        let .Some(src)=entity_id(mut entities,left) else {return .None}
+        let .Some(dst)=entity_id(mut entities,right) else {return .None}
+        links.push(Relation {src,dst,from_tip:move from_tip,to_tip:move to_tip,dashed,label:move label})
+        if links.len()>96 {return .None}
+    }
+    if active!=99 {return .None}
+    relation_layout(mut entities,links)
+}
+
+
+test "entity relations carry fields, labels, cardinality, and inheritance" {
+    let er=relations_svg("erDiagram\nUSER ||--o{ NOTE : owns\nNOTE {\n int id PK\n string title\n}") ?? ""
+    assert er.contains("int id PK") && er.contains("owns") && er.contains("<circle") && er.contains("USER")
+    let klass=relations_svg("classDiagram\nBase <|-- Item\nclass Base {\n +save()\n}\nItem : +List<T> notes\nItem \"1\" *-- \"*\" Note : contains") ?? ""
+    assert klass.contains("+save()") && klass.contains("List&lt;T&gt;") && klass.contains("contains") && klass.contains("L-7 13")
+    assert relations_svg("erDiagram\nA -- B") is .None
+    assert relations_svg("classDiagram\nclass Broken {") is .None
+}
+
+test "states and ZenUML use native flow and sequence layouts" {
+    let state=relations_svg("stateDiagram-v2\n[*] --> Idle\nIdle --> Ready: start\nReady --> Idle: reset\nReady --> [*]") ?? ""
+    assert state.contains("start") && state.contains("reset") && state.contains("◉")
+    let zen=relations_svg("zenuml\n@Actor User\nUser->API: Login {\nDB.fetch() {\nreturn OK\n}\n}") ?? ""
+    assert zen.contains("Login") && zen.contains("fetch()") && zen.contains("OK") && zen.contains("stroke-dasharray")
+    let call=relations_svg("zenuml\nApp->Api.load() {\n @return Api->App: ready\n}") ?? ""
+    assert call.contains("load()") && call.contains("ready")
+    assert relations_svg("zenuml\nAPI.work() {") is .None
+}

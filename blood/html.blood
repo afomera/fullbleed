@@ -1,0 +1,131 @@
+namespace fullbleed
+
+// Interpret a small allowlist of inline HTML without executing HTML or CSS.
+priv fn html_attr(tag:str,wanted:str) -> str {
+    let i:u64=1
+    while i<tag.len() && tag.byte(i)>32 {i+=1}
+    while i<tag.len() {
+        while i<tag.len() && tag.byte(i)<=32 {i+=1}
+        let a=i
+        while i<tag.len() && tag.byte(i)>32 && tag.byte(i)!=61 && tag.byte(i)!=62 {i+=1}
+        if i==a {break}
+        let key=std.text.ascii_lower_str(tag[a..i].clone())
+        while i<tag.len() && tag.byte(i)<=32 {i+=1}
+        if i==tag.len() || tag.byte(i)!=61 {
+            if key==wanted {return key}
+            continue
+        }
+        i+=1
+        while i<tag.len() && tag.byte(i)<=32 {i+=1}
+        if i==tag.len() {break}
+        let c=tag.byte(i)
+        let quoted=c==34 || c==39
+        if quoted {i+=1}
+        let from=i
+        while i<tag.len() {
+            let b=tag.byte(i)
+            if (quoted && b==c) || (!quoted && (b<=32 || b==62)) {break}
+            i+=1
+        }
+        if key==wanted {return tag[from..i].clone()}
+        if quoted && i<tag.len() {i+=1}
+    }
+    ""
+}
+
+priv fn html_color(tag:str) -> str {
+    for rule in html_attr(tag,"style").split(";") {
+        let pair=rule.split(":")
+        if pair.len()==2 && std.text.ascii_lower_str(pair[0].trim())=="color" {
+            let color=pair[1].trim()
+            if hex(color)<=0xffffff {return color}
+            if color.len()==4 && color.byte(0)==35 && color.byte(1)<128 && color.byte(2)<128 && color.byte(3)<128 {
+                let full="#${color[1..2]}${color[1..2]}${color[2..3]}${color[2..3]}${color[3..4]}${color[3..4]}"
+                if hex(full)<=0xffffff {return full}
+            }
+        }
+    }
+    ""
+}
+
+priv fn html_inline(mut p:Page,s:str,i:u64,end:u64,depth:u64) -> u64 {
+    let tag=s[i..end].clone()
+    let k=std.text.ascii_lower_str(tag[1..tag.len()-1].trim().split(" ")[0])
+    if k=="br" || k=="br/" {piece(mut p,tag,"\n","html","");return end}
+    if k=="img" && !html_attr(tag,"src").is_empty() {
+        piece(mut p,tag,html_attr(tag,"alt"),"image",html_attr(tag,"src"))
+        return end
+    }
+    if k=="/details" {piece(mut p,tag,"","detailsEnd","");return end}
+    if k=="details" {
+        let stop=end
+        let title="Details"
+        let rest=s[end..s.len()].trim()
+        let lower=std.text.ascii_lower_str(rest)
+        if lower.starts_with("<summary>") {
+            let close=lower.find_from("</summary>",9) ?? lower.len()
+            if close<lower.len() {
+                title=rest[9..close].trim()
+                stop=(s.find_from("<",end) ?? end)+close+10
+            }
+        }
+        piece(mut p,s[i..stop].clone(),title,"details",html_attr(tag,"open"))
+        return stop
+    }
+    if " mark span b strong i em del s strike code kbd u sup sub ".contains(" $k ") {
+        let close="</$k>"
+        let tail=std.text.ascii_lower_str(s[end..s.len()].clone())
+        let found=tail.find_from(close,0) ?? tail.len()
+        if found<tail.len() {
+            let right=end+found
+            let inner=s[end..right].clone()
+            piece(mut p,tag,"","html","")
+            let first=p.runs.len()
+            if k=="code" || k=="kbd" {piece(mut p,inner,inner,"inline","")}
+            else {inline_text(mut p,inner,depth+1)}
+            let color=html_color(tag)
+            for j in first..p.runs.len() {
+                if k=="mark" {p.runs[j].marked=true}
+                if k=="b" || k=="strong" {p.runs[j].bold=true}
+                if k=="i" || k=="em" {p.runs[j].italic=true}
+                if k=="del" || k=="s" || k=="strike" {p.runs[j].strike=true}
+                if k=="u" || k=="sup" || k=="sub" {p.runs[j].decoration=k.clone()}
+                if !color.is_empty() && p.runs[j].foreground.is_empty() {p.runs[j].foreground=color.clone()}
+            }
+            piece(mut p,s[right..right+close.len()].clone(),"","html","")
+            return right+close.len()
+        }
+    }
+    piece(mut p,tag,tag,"html","")
+    end
+}
+
+// Accept nested parentheses, angle-bracketed paths and optional image titles.
+priv fn destination_end(s:str,start:u64) -> u64 {
+    let level:u64=0
+    let i=start
+    while i<s.len() {
+        let c=s.byte(i)
+        if c==92 && i+1<s.len() {i+=2;continue}
+        if c==40 {level+=1}
+        if c==41 {
+            if level==0 {return i}
+            level-=1
+        }
+        i+=1
+    }
+    s.len()
+}
+
+priv fn image_source(value:str) -> str {
+    let url=value.trim()
+    if url.starts_with("<") {
+        let close=url.find_from(">",1) ?? url.len()
+        if close<url.len() {return url[1..close].clone()}
+    }
+    for marker in [" \""," '"] {
+        let end=url.find_from(marker,0) ?? url.len()
+        if end<url.len() {url=url[0..end].trim();break}
+    }
+    url.replace("\\(","(").replace("\\)",")").replace("&amp;","&")
+}

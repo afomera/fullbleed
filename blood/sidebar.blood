@@ -1,0 +1,116 @@
+namespace fullbleed
+
+priv fn file_row(mut v:ui.View<Action>,s:State,t:Theme,i:u64,w:f32) {
+    let item=s.entries[i]
+    let on=item.path==s.doc.path
+    let x=std.num.min(item.depth.to_f32()*14.0,w-118.0)+6.0
+    let tinted=!item.tint.is_empty()
+    let c=if tinted {item.tint} else if on {t.accent} else {t.muted}
+    let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover)),
+        bg:if on {.Some(ui.Color.from_rgb(hex(t.accent),if t.dark {0.05} else {0.14}))} else {.None}})
+    v.stack("file-$i",at(0.0,i.to_f32()*31.0,w,31.0)) {mut v =>
+        v.stack("entry",ui.Box {h:.Fill,style:st}) {mut v =>
+            v.on_click(Action {op:"fileEntry",index:i})
+            if item.folder {
+                icon(mut v,"toggle",if item.expanded {"chevron.down"} else {"chevron.right"},x,10.0,11.0,t.muted)
+                let hover=v.style(ui.Style {radius:5.0,hover_bg:.Some(color(t.line))})
+                v.stack("style",at(x+12.0,3.0,25.0,25.0)) {mut v =>
+                    v.stack("target",ui.Box {style:hover,h:.Fill}) {mut v =>
+                        v.on_click(Action {op:"styleFolder",index:i})
+                        icon(mut v,"icon",item.symbol,4.0,4.0,17.0,c)
+                    }
+                }
+            } else {
+                icon(mut v,"icon",item.symbol,x+16.0,7.5,16.0,c)
+            }
+            label(mut v,"title",file_name(item.path),x+41.0,0.0,w-x-49.0,31.0,12.5,
+                if on {t.accent} else {t.ink},if item.depth==0 || on {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR})
+        }
+    }
+}
+
+priv fn sidebar(mut v:ui.View<Action>,s:State,t:Theme,side:f32,h:f32) {
+    let w=side-20.0
+    fill(mut v,"panel",0.0,55.0,side,h-55.0,t.panel,0.0)
+    fill(mut v,"edge",side-1.0,55.0,1.0,h-55.0,t.line,0.0)
+    label(mut v,"locations","Locations",18.0,65.0,w-68.0,30.0,12.0,t.muted,ui.FACE_SEMIBOLD)
+    if !s.entries.is_empty() {button(mut v,t,"refreshFolder","arrow.clockwise","",side-72.0,65.0,28.0,false)}
+    button(mut v,t,"openFolder","folder.badge.plus","",side-42.0,65.0,30.0,false)
+    let n=s.entries.len()
+    let count=std.num.min(6u64,s.recent.len())
+    let bottom=if n==0 {48.0} else {n.to_f32()*31.0}
+    let height=h-107.0
+    v.stack("navigation",at(10.0,99.0,w,height)) {mut v =>
+        v.scroll("files",ui.Box.fill()) {mut v =>
+            v.stack("content",ui.Box.fixed(w,std.num.max(height,bottom+54.0+count.to_f32()*30.0))) {mut v =>
+                if n==0 {button(mut v,t,"openFolder","folder","Add Folder…",0.0,3.0,w,false)}
+                let start:u64=0
+                while start<n {
+                    let tint=s.entries[start].tint
+                    let end=start+1
+                    while end<n && s.entries[end].tint==tint {end+=1}
+                    if !tint.is_empty() {
+                        let bg=v.style(ui.Style {radius:7.0,bg:.Some(ui.Color.from_rgb(hex(tint),if t.dark {0.015} else {0.135}))})
+                        v.stack("tint-$start",at(0.0,start.to_f32()*31.0+1.0,w,(end-start).to_f32()*31.0-2.0)) {mut v =>
+                            v.rect("group",ui.Box {style:bg,h:.Fill})
+                        }
+                    }
+                    start=end
+                }
+                for i in 0..n {file_row(mut v,s,t,i,w)}
+                if count>0 {
+                    label(mut v,"recent","Recents",8.0,bottom+13.0,w-16.0,30.0,12.0,t.muted,ui.FACE_SEMIBOLD)
+                    for i in 0..count {
+                        let on=s.recent[i]==s.doc.path
+                        let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover)),bg:if on {.Some(color(t.hover))} else {.None}})
+                        v.stack("recent-$i",at(0.0,bottom+45.0+i.to_f32()*30.0,w,29.0)) {mut v =>
+                            v.stack("body",ui.Box {style:st,h:.Fill}) {mut v =>
+                                v.on_click(Action {op:"recent",index:i})
+                                icon(mut v,"doc","doc.text",8.0,7.0,15.0,t.muted)
+                                label(mut v,"path",file_name(s.recent[i]),31.0,0.0,w-40.0,29.0,12.5,t.ink,ui.FACE_REGULAR)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn outline_panel(mut v:ui.View<Action>,s:State,t:Theme,left:f32,side:f32,h:f32) {
+    fill(mut v,"outlineBg",left,55.0,side,h-55.0,t.panel,0.0)
+    fill(mut v,"outlineEdge",left,55.0,1.0,h-55.0,t.line,0.0)
+    label(mut v,"outlineTitle","Outline",left+18.0,65.0,side-36.0,30.0,12.0,t.muted,ui.FACE_SEMIBOLD)
+    let n=s.doc.headings.len()
+    if n==0 {
+        label(mut v,"empty","No headings yet",left+18.0,100.0,side-36.0,28.0,12.5,t.muted,ui.FACE_REGULAR)
+        return
+    }
+    let active=current_heading(s.doc)
+    let w=side-20.0
+    let height=h-107.0
+    let total:f32=0.0
+    for a in s.doc.headings {total+=if a.level<=2 {35.0} else {29.0}}
+    v.stack("toc",at(left+10.0,99.0,w,height)) {mut v =>
+        v.scroll("list",ui.Box.fill()) {mut v =>
+            v.stack("content",ui.Box.fixed(w,std.num.max(height,total))) {mut v =>
+                let y:f32=0.0
+                for i in 0..n {
+                    let a=s.doc.headings[i]
+                    let on=active==a.line
+                    if i>0 && a.level<=2 {y+=6.0}
+                    let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover)),bg:if on {.Some(ui.Color.from_rgb(hex(t.accent),if t.dark {0.05} else {0.14}))} else {.None}})
+                    v.stack("heading-$i",at(0.0,y,w,29.0)) {mut v =>
+                        v.stack("row",ui.Box {style:st,h:.Fill}) {mut v =>
+                            v.on_click(Action {op:"jump",index:a.line})
+                            let x=9.0+std.num.min(a.level-1,4u64).to_f32()*11.0
+                            if on {fill(mut v,"marker",1.0,7.0,3.0,15.0,t.accent,1.5)}
+                            label(mut v,"text",a.title,x,0.0,w-x-8.0,29.0,12.5,if on {t.accent} else if a.level>2 {t.muted} else {t.ink},if a.level<=2 || on {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR})
+                        }
+                    }
+                    y+=29.0
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,83 @@
+namespace blood_extras
+
+test "UTF-16 offsets after an astral character, and no comment inside a string" {
+    let source="const x = \"🩸//\"; // ok"
+    assert highlight("JS",source)==.Some("[[0,5,\"violet\"],[10,6,\"green\"],[18,5,\"muted\"]]")
+    assert highlight("json","{\"é\":true,\"💡\":\"🔥\"}")==.Some("[[1,3,\"blue\"],[5,4,\"gold\"],[10,4,\"blue\"],[15,4,\"green\"]]")
+}
+
+test "keywords, identifiers and numbers are not substrings" {
+    assert highlight("py","def defeat(): return 1.5")==.Some("[[0,3,\"violet\"],[4,6,\"blue\"],[14,6,\"violet\"],[21,3,\"gold\"]]")
+    assert highlight("ruby","weekend")==.Some("[]")
+    assert highlight("sql","Select 'a''b' -- ☕")==.Some("[[0,6,\"violet\"],[7,6,\"green\"],[14,4,\"muted\"]]")
+}
+
+test "partial code is safe while typing" {
+    assert highlight("cpp","/* still open")==.Some("[[0,13,\"muted\"]]")
+    assert highlight("swift","\"hi")==.Some("[[0,3,\"green\"]]")
+    assert highlight("py","'''a\nb'''")==.Some("[[0,9,\"green\"]]")
+    assert highlight("foo","hello") is .None
+    assert highlight("blood","")==.Some("[]")
+}
+
+test "diff metadata has distinct roles" {
+    assert highlight("patch","--- a/x\n+++ b/x\n-old\n+new\n")==.Some("[[0,7,\"muted\"],[8,7,\"muted\"],[16,4,\"accent\"],[21,4,\"green\"]]")
+}
+
+test "every advertised alias resolves" {
+    for p in profiles() {
+        for alias in p.aliases.split(" ") {
+            assert highlight(alias,"42") is .Some(_)
+        }
+    }
+}
+
+test "nested language-specific comments cover the whole range" {
+    for example in [
+        ["ocaml","(* outer (* inner *) *)"],["fs","(* note *)"],
+        ["hs","{- {- nested -} -}"],["elm","{- note -}"],
+        ["jl","#= #= inner =# =#"],["d","/+ /+ inner +/ +/"],
+        ["scheme","#| note |#"],["pwsh","<# help #>"],
+        ["rust","/* nested /* inner */ body */"],["swift","/* nested /* inner */ body */"],
+        ["lua","--[=[first\nsecond]=]"],["cmake","#[=[ text ]=]"],
+        ["erl","% note"],["clj","; note"],["graphql","# note"]
+    ] {
+        let text=example[1]
+        assert highlight(example[0],text)==.Some("[[0,${text.len()},\"muted\"]]")
+    }
+}
+
+test "quoted blocks shield comment delimiters" {
+    for example in [
+        ["lua","[==[a -- b]==]"],["cmake","[=[# raw]=]"],
+        ["dart","'''a\n//b'''"],["kotlin","\"\"\"a\n//b\"\"\""],
+        ["graphql","\"\"\"a\n#b\"\"\""],["elixir","\"\"\"a\n#b\"\"\""]
+    ] {
+        let text=example[1]
+        assert highlight(example[0],text)==.Some("[[0,${text.len()},\"green\"]]")
+    }
+}
+
+test "profile-specific identifiers and annotations" {
+    for example in [
+        ["objc","@interface"],["clj","defn-"],["cl","DEFUN"],["dockerfile","FROM"],
+        ["cmake","add_executable"],["ps1","Write-Host"],["v","mut"],["zig","@import"],
+        ["proto","repeated"],["solidity","payable"],["nix","inherit"],["metal","fragment"],
+        ["glsl","uniform"],["hlsl","cbuffer"],["r","function"],["pl","sub"],
+        ["groovy","def"],["scala","trait"],["graphql","@include"]
+    ] {
+        let text=example[1]
+        assert highlight(example[0],text)==.Some("[[0,${text.len()},\"violet\"]]")
+    }
+    assert highlight("gql","\u{24}name")==.Some("[[0,5,\"blue\"]]")
+    assert highlight("ocaml","'a")==.Some("[[0,2,\"blue\"]]")
+    assert highlight("perl","@args")==.Some("[[0,5,\"blue\"]]")
+}
+
+test "hex, binary, octal and exponent literals" {
+    assert highlight("ts","0xFF 0b101 0o77 1.5e-4")==.Some("[[0,4,\"gold\"],[5,5,\"gold\"],[11,4,\"gold\"],[16,6,\"gold\"]]")
+}
+
+test "Blood interpolations keep their own color and UTF-16 offsets" {
+    assert highlight("blood","\"🩸 \u{24}name!\"")==.Some("[[0,4,\"green\"],[4,5,\"gold\"],[9,2,\"green\"]]")
+}

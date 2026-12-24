@@ -1,0 +1,409 @@
+namespace fullbleed
+
+// Native text runs use UTF-16 coordinates for TextKit. Each run consumes
+// exactly n units from the source, even when markup is hidden in Visual.
+@derive(std.Json)
+priv struct Run {
+    n:u64
+    kind:str
+    text:str
+    arg:str=""
+    rendered:str=""
+    foreground:str=""
+    decoration:str=""
+    tone:str="ink"
+    size:u64=16
+    bold:bool=false
+    italic:bool=false
+    strike:bool=false
+    marked:bool=false
+}
+
+@derive(std.Json)
+priv struct Page {
+    op:str="page"
+    generation:u64
+    runs:Vec<Run> = []
+    headings:Vec<Heading> = []
+    in_comment:bool=false
+}
+
+priv fn units(s:str) -> u64 {
+    let n:u64=0
+    for c in s.chars() {n+=if c>65535 {2} else {1}}
+    n
+}
+
+priv fn put(mut p:Page,raw:str,shown:str,kind:str,arg:str) {
+    p.runs.push(Run {n:units(raw),text:shown.clone(),kind:kind.clone(),arg:arg.clone()})
+}
+
+priv fn piece(mut p:Page,raw:str,shown:str,kind:str,arg:str) {
+    put(mut p,raw,shown,kind,arg)
+    let i=p.runs.len()-1
+    if kind=="hide" || kind=="rule" || kind=="bullet" {p.runs[i].tone="muted"}
+    if kind=="link" || kind=="task" || kind=="inline" || kind=="footnote" {p.runs[i].tone="accent"}
+    if kind=="inline" || kind=="code" {p.runs[i].size=14}
+    if kind=="diagram" {p.runs[i].rendered=diagram_svg(shown) ?? ""}
+    if kind=="math" || kind=="equation" {p.runs[i].rendered=math_svg(shown,kind=="equation") ?? ""}
+    if kind=="emoji" {p.runs[i].text=emoji_glyph(shown) ?? raw.clone()}
+    if kind=="language" {p.runs[i].bold=true;p.runs[i].size=13}
+}
+
+priv fn decorate_runs(mut p:Page,first:u64,kind:str) {
+    for i in first..p.runs.len() {
+        if kind=="strong" || kind=="both" {p.runs[i].bold=true}
+        if kind=="em" || kind=="both" {p.runs[i].italic=true}
+        if kind=="mark" {p.runs[i].marked=true}
+        if kind=="del" {p.runs[i].strike=true}
+    }
+}
+
+priv fn plain(mut p:Page,s:str) {
+    if !s.is_empty() {put(mut p,s,s,"text","")}
+}
+
+// Treat HTML comments as opaque Markdown. The run still owns its source
+// characters, even across blank lines, so Visual can map edits back to Source.
+priv fn comment_run(mut p:Page,s:str,start:u64,search:u64) -> u64 {
+    let stop=s.find_from("-->",search) ?? s.len()
+    p.in_comment=stop==s.len()
+    let end=if p.in_comment {stop} else {stop+3}
+    piece(mut p,s[start..end].clone(),"","comment","")
+    p.runs[p.runs.len()-1].tone="muted"
+    end
+}
+
+priv fn tag_end(s:str,start:u64) -> u64 {
+    let i=start+1
+    if i<s.len() && s.byte(i)==47 {i+=1}
+    if i==s.len() {return start}
+    let c=s.byte(i)
+    if !(c>=65 && c<=90 || c>=97 && c<=122) {return start}
+    while i<s.len() {
+        let b=s.byte(i)
+        if b==62 {return i+1}
+        if b==32 || b==9 || b==47 {break}
+        if !(b>=65 && b<=90 || b>=97 && b<=122 || b>=48 && b<=57 || b==45) {return start}
+        i+=1
+    }
+    let quote:u8=0
+    while i<s.len() {
+        let b=s.byte(i)
+        if quote!=0 {if b==quote {quote=0}}
+        else if b==34 || b==39 {quote=b}
+        else if b==62 {return i+1}
+        else if b==60 {break}
+        i+=1
+    }
+    start
+}
+
+priv fn inline_text(mut p:Page,s:str,depth:u64) {
+    if depth>12 {plain(mut p,s);return}
+    let i:u64=0
+    let start:u64=0
+    let n=s.len()
+    while i<n {
+        let c=s.byte(i)
+        if c>=128 {i+=1;continue}
+        if c==92 && i+1<n && s.byte(i+1)<128 {
+            plain(mut p,s[start..i].clone())
+            piece(mut p,s[i..i+1].clone(),"","hide","")
+            i+=2;start=i-1;continue
+        }
+        if c==60 {
+            if s[i..n].starts_with("<!--") {
+                plain(mut p,s[start..i].clone())
+                i=comment_run(mut p,s,i,i+4)
+                start=i;continue
+            }
+            let end=tag_end(s,i)
+            if end>i {
+                plain(mut p,s[start..i].clone())
+                i=html_inline(mut p,s,i,end,depth)
+                start=i;continue
+            }
+        }
+        if c==91 || (c==33 && i+1<n && s.byte(i+1)==91) {
+            let a=if c==33 {i+2} else {i+1}
+            let b=s.find_from("]",a) ?? n
+            if b+1<n && s.byte(b+1)==40 {
+                let end=destination_end(s,b+2)
+                if end<n {
+                    plain(mut p,s[start..i].clone())
+                    let url=s[b+2..end].trim()
+                    if c==33 {piece(mut p,s[i..end+1].clone(),s[a..b].clone(),"image",image_source(url))}
+                    else {
+                        piece(mut p,"[","","hide","")
+                        piece(mut p,s[a..b].clone(),s[a..b].clone(),"link",url)
+                        piece(mut p,s[b..end+1].clone(),"","hide","")
+                    }
+                    i=end+1;start=i;continue
+                }
+            }
+            if c==91 && b<n && b>a+1 && s.byte(a)==94 {
+                plain(mut p,s[start..i].clone())
+                piece(mut p,s[i..b+1].clone(),s[a+1..b].clone(),if i==0 && b+1<n && s.byte(b+1)==58 {"definition"} else {"footnote"},s[a+1..b].clone())
+                i=b+1;start=i;continue
+            }
+        }
+        if c==104 && (s[i..n].starts_with("https://") || s[i..n].starts_with("http://")) {
+            let end=i
+            while end<n && s.byte(end)>32 && s.byte(end)!=62 {end+=1}
+            while end>i && (s.byte(end-1)==46 || s.byte(end-1)==44 || s.byte(end-1)==41) {end-=1}
+            plain(mut p,s[start..i].clone())
+            piece(mut p,s[i..end].clone(),s[i..end].clone(),"link",s[i..end].clone())
+            i=end;start=i;continue
+        }
+        if c==42 || c==95 || c==96 || c==126 || c==61 || c==36 || c==58 {
+            let count:u64=1
+            if c!=36 && c!=58 {
+                while count<3 && i+count<n && s.byte(i+count)==c {count+=1}
+            }
+            if ((c==126 || c==61) && count!=2) || (c==95 && i>0 && s.byte(i-1)>32 && s.byte(i-1)!=40) {i+=count;continue}
+            let a=i+count
+            let mark=s[i..a].clone()
+            let b=s.find_from(mark,a) ?? n
+            if b<n && b>a && (c==96 || (s.byte(a)>32 && s.byte(b-1)>32)) {
+                let end=b+count
+                let inner=s[a..b].clone()
+                if c==58 && (inner.contains(" ") || inner.len()>48) {i+=1;continue}
+                plain(mut p,s[start..i].clone())
+                if c==36 || c==58 {
+                    piece(mut p,s[i..end].clone(),inner,if c==36 {"math"} else {"emoji"},"")
+                } else {
+                    piece(mut p,mark,"","hide","")
+                    let first=p.runs.len()
+                    if c==96 {piece(mut p,inner,inner,"inline","")}
+                    else {
+                        inline_text(mut p,inner,depth+1)
+                        decorate_runs(mut p,first,if c==61 {"mark"} else if c==126 {"del"} else if count==3 {"both"} else if count==2 {"strong"} else {"em"})
+                    }
+                    piece(mut p,mark,"","hide","")
+                }
+                start=end;i=end;continue
+            }
+            i+=count;continue
+        }
+        i+=1
+    }
+    plain(mut p,s[start..n].clone())
+}
+
+priv fn is_separator(row:str) -> bool {
+    if !row.contains("|") || !row.contains("---") {return false}
+    for c in row.chars() {if c!=32 && c!=45 && c!=58 && c!=124 {return false}}
+    true
+}
+
+priv fn row_text(mut p:Page,s:str,header:bool,columns:u64) {
+    let start:u64=0
+    let first=p.runs.len()
+    let col:u64=0
+    while start<s.len() && s.byte(start)<=32 {start+=1}
+    if start<s.len() && s.byte(start)==124 {start+=1}
+    if start>0 {piece(mut p,s[0..start].clone(),"","hide","")}
+    while start<s.len() && col<columns {
+        let end=s.find_from("|",start) ?? s.len()
+        while end>start && s.byte(end-1)==92 && end<s.len() {end=s.find_from("|",end+1) ?? s.len()}
+        let a=start
+        let b=end
+        while a<b && s.byte(a)<=32 {a+=1}
+        while b>a && s.byte(b-1)<=32 {b-=1}
+        if a>start {piece(mut p,s[start..a].clone(),"","hide","")}
+        inline_text(mut p,s[a..b].clone(),0)
+        if b<end {piece(mut p,s[b..end].clone(),"","hide","")}
+        col+=1
+        if end==s.len() {start=end;break}
+        if col<columns {put(mut p,"|","\n","cell","");start=end+1}
+        else {start=end;break}
+    }
+    // GFM ignores surplus cells. Retain their source units so edits in
+    // the next paragraph can never replace the hidden content.
+    if start<s.len() {piece(mut p,s[start..s.len()].clone(),"","hide","")}
+    while col<columns {
+        if p.runs.len()==first || p.runs[p.runs.len()-1].kind!="cell" {put(mut p,"","\n","cell","")}
+        put(mut p,"","","text","")
+        col+=1
+    }
+    if header {decorate_runs(mut p,first,"strong")}
+}
+
+priv fn line_text(mut p:Page,s:str,number:u64) {
+    let n=s.len()
+    let a:u64=0
+    while a<n && s.byte(a)==35 && a<6 {a+=1}
+    if a>0 && a<n && s.byte(a)==32 {
+        let label=s[a+1..n].clone()
+
+        piece(mut p,s[0..a+1].clone(),"","hide","")
+        let first=p.runs.len()
+        inline_text(mut p,label,0)
+        let title=""
+        for i in first..p.runs.len() {
+            title.push(p.runs[i].text)
+            p.runs[i].size=if a==1 {33} else if a==2 {24} else if a==3 {20} else {17}
+            p.runs[i].bold=true
+        }
+        p.headings.push(Heading {level:a,line:number,title:move title})
+        return
+    }
+    if s=="---" || s=="***" || s=="___" {piece(mut p,s,"────────────","rule","");return}
+    if s.starts_with(">") {
+        let b:u64=if s.starts_with("> ") {2} else {1}
+        let text=s[b..n].clone()
+        for kind in ["NOTE","TIP","IMPORTANT","WARNING","CAUTION"] {
+            if text=="[!$kind]" {
+                piece(mut p,s,kind,"alert",kind)
+                let i=p.runs.len()-1
+                p.runs[i].bold=true
+                p.runs[i].tone=if kind=="TIP" {"green"} else if kind=="NOTE" {"blue"} else if kind=="WARNING" {"gold"} else if kind=="IMPORTANT" {"violet"} else {"accent"}
+                return
+            }
+        }
+        piece(mut p,s[0..b].clone(),"","quote","")
+        inline_text(mut p,text,0);return
+    }
+    a=0
+    while a<n && s.byte(a)==32 {a+=1}
+    let rest=s[a..n].clone()
+    if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
+        plain(mut p,s[0..a].clone())
+        let checked=rest.starts_with("- [x] ") || rest.starts_with("- [X] ") || rest.starts_with("* [x] ")
+        if checked || rest.starts_with("- [ ] ") || rest.starts_with("* [ ] ") {
+            piece(mut p,s[a..a+6].clone(),if checked {"☑  "} else {"☐  "},"task",if checked {"yes"} else {"no"})
+            let first=p.runs.len()
+            inline_text(mut p,s[a+6..n].clone(),0)
+            if checked {
+                decorate_runs(mut p,first,"del")
+                for i in first..p.runs.len() {p.runs[i].tone="muted"}
+            }
+        } else {
+            piece(mut p,s[a..a+2].clone(),"•  ","bullet","")
+            inline_text(mut p,s[a+2..n].clone(),0)
+        }
+        return
+    }
+    inline_text(mut p,s,0)
+}
+
+priv fn typeset(s:str,generation:u64) -> Page {
+    let p=Page {generation}
+    let lines=s.split("\n")
+    let i:u64=0
+    let columns:u64=0
+    let table=false
+    while i<lines.len() {
+        let row=lines[i]
+        let raw=row.trim()
+        let dollars="\u{24}\u{24}"
+        if p.in_comment {
+            let end=comment_run(mut p,row,0,0)
+            if end<row.len() {inline_text(mut p,row[end..row.len()].clone(),0)}
+            table=false
+        } else if raw.starts_with("<details") && raw.ends_with(">") && tag_end(raw,0)==raw.len() && i+1<lines.len() && lines[i+1].trim().starts_with("<summary>") {
+            let block="$row\n${lines[i+1]}"
+            inline_text(mut p,block,0)
+            i+=1;table=false
+        } else if raw.len()>4 && raw.starts_with(dollars) && raw.ends_with(dollars) {
+            piece(mut p,row,raw[2..raw.len()-2].trim(),"equation","")
+            table=false
+        } else if raw.starts_with("```") || raw.starts_with("~~~") || raw=="\u{24}\u{24}" {
+            let math=raw=="\u{24}\u{24}"
+            let marker=if math {"\u{24}\u{24}"} else {raw[0..3].clone()}
+            let info=raw[marker.len()..raw.len()].trim()
+            let lang=if info.is_empty() {"text"} else {info.split(" ")[0].clone()}
+            let end=i+1
+            while end<lines.len() && lines[end].trim()!=marker {end+=1}
+            let body=""
+            for k in i+1..end {
+                if k>i+1 {body.push("\n")}
+                body.push(lines[k])
+            }
+            if math {
+                let block=row.clone()
+                for k in i+1..std.num.min(end+1,lines.len()) {block.push("\n");block.push(lines[k])}
+                piece(mut p,block,body,"equation",lang)
+            } else {
+                piece(mut p,row,lang,"language",lang)
+                if i+1<lines.len() {put(mut p,"\n","\n","break","")}
+                piece(mut p,body,body,if lang=="mermaid" {"diagram"} else {"code"},lang)
+                if end<lines.len() {
+                    let suffix=if end>i+1 {"\n"} else {""}
+                    suffix.push(lines[end])
+                    piece(mut p,suffix,"","hide","")
+                }
+            }
+            i=end
+            table=false
+        } else if row.contains("|") && i+1<lines.len() && is_separator(lines[i+1]) {
+            put(mut p,"","","table",lines[i+1])
+            columns=0
+            for spec in lines[i+1].split("|") {if !spec.trim().is_empty() {columns+=1}}
+            row_text(mut p,row,true,columns)
+            i+=1
+            let sep="\n"
+            sep.push(lines[i])
+            piece(mut p,sep,"","hide","")
+            table=true
+        } else if table && row.contains("|") {put(mut p,"","","row","");row_text(mut p,row,false,columns)}
+        else {table=false;line_text(mut p,row,i+1)}
+        if row.starts_with(">") && (i+1==lines.len() || !lines[i+1].starts_with(">")) {
+            put(mut p,"","","quoteEnd","")
+        }
+        if table && i+1==lines.len() {put(mut p,"","\n","break","")}
+        if i+1<lines.len() {
+            if p.in_comment {piece(mut p,"\n","","hide","")}
+            else {put(mut p,"\n","\n","break","")}
+        }
+        i+=1
+    }
+    move p
+}
+
+test "rendering tracks source offsets including emoji, tasks and fences" {
+    let md="# Hello 🩸\n\n- [x] **one**\n> [!TIP]\n```blood\npub fn hello() {}\n```\n\n| Name | Kind |\n| --- | --- |\n| x | y |\n"
+    let p=typeset(md,1)
+    let count:u64=0
+    let displayed=""
+    for r in p.runs {count+=r.n;displayed.push(r.text)}
+    assert count==units(md)
+    assert p.headings.len()==1 && p.headings[0].line==1
+    assert displayed.contains("☑  one") && displayed.contains("TIP") && displayed.contains("pub fn")
+}
+
+test "math delimiters and code preserve UTF-16 width" {
+    let p=typeset("\u{24}\u{24}\nx^2\n\u{24}\u{24}",2)
+    assert p.runs[0].kind=="equation"
+}
+
+
+test "contiguous block quotes share a single rule even with empty quote lines" {
+    let page=typeset("> one\n> two\n>\n> three\n\n> other",3)
+    let ends:u64=0
+    let total:u64=0
+    for run in page.runs {
+        if run.kind=="quoteEnd" {ends+=1}
+        if run.kind=="quote" {total+=1;assert run.text.is_empty()}
+    }
+    assert ends==2 && total==5
+}
+
+
+test "HTML comments are opaque in Markdown and preserve source ranges" {
+    let md="🩸 <!-- **draft** -->ok\n<!--\n# invisible\n```js\n-->after\n`<!-- literal -->`\n```html\n<!-- example -->\n```\n<span title='>'>body</span>\n\\<!-- escaped -->"
+    let p=typeset(md,1)
+    let shown=""
+    let count:u64=0
+    let tags:u64=0
+    for r in p.runs {
+        count+=r.n;shown.push(r.text)
+        if r.kind=="comment" {assert r.tone=="muted" && r.text.is_empty()}
+        if r.kind=="html" {tags+=1}
+    }
+    assert count==units(md) && p.headings.is_empty() && tags==2
+    assert shown.contains("🩸 ok") && shown.contains("after") && !shown.contains("invisible")
+    assert shown.contains("<!-- literal -->") && shown.contains("<!-- example -->") && shown.contains("<!-- escaped -->")
+    assert typeset("<!-- unfinished",1).in_comment
+}

@@ -1,0 +1,316 @@
+namespace blood_extras
+
+// Shared catalog for the picker and lexer. Whitespace-delimited keyword sets
+// keep lookup independent of the document and avoid substrings like "defeat".
+priv struct Language {
+    title:str
+    aliases:str
+    words:str=""
+    types:str=""
+    hash:bool=false
+    slash:bool=true
+    tick:bool=false
+    sql:bool=false
+    triple:bool=false
+    single:bool=true
+    folded:bool=false
+    dash:bool=false
+    semicolon:bool=false
+    percent:bool=false
+    parens:bool=false
+    braces:bool=false
+    pipes:bool=false
+    nested:bool=false
+    no_block:bool=false
+    annotation:bool=false
+    lisp:bool=false
+    json:bool=false
+    variables:bool=false
+    diff:bool=false
+    diagram:bool=false
+    yaml:bool=false
+}
+
+priv fn profiles() -> Vec<Language> {
+    [
+        Language {title:"Blood",aliases:"blood",words:"namespace pub priv fn return struct enum match if else move mut let while for in loop break continue defer needs fails fail try catch provide service extern test assert is type",types:"str bool i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 Vec Map Set Option Result"},
+        Language {title:"C",aliases:"c h",words:"auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while",types:"char double float int long short signed unsigned void bool size_t"},
+        Language {title:"C++",aliases:"cpp cc cxx hpp hxx c++",words:"alignas alignof auto break case catch class const constexpr continue default delete do else enum explicit extern for friend goto if inline mutable namespace new noexcept operator override private protected public register return sizeof static struct switch template this throw try typedef typename union using virtual volatile while",types:"char double float int long short signed unsigned void bool size_t string vector"},
+        Language {title:"C#",triple:true,aliases:"cs csharp c#",words:"abstract as async await base break case catch class const continue default do else enum event extern finally for foreach if in interface internal is lock namespace new object operator out override params private protected public readonly ref return sealed static struct switch this throw try typeof using var virtual while yield",types:"bool byte char decimal double float int long short string uint void"},
+        Language {title:"Java",triple:true,annotation:true,aliases:"java",words:"abstract assert break case catch class const continue default do else enum extends final finally for if implements import instanceof interface native new package private protected public record return static super switch synchronized this throw throws transient try var volatile while yield",types:"boolean byte char double float int long short void"},
+        Language {title:"Kotlin",triple:true,nested:true,annotation:true,aliases:"kt kts kotlin",words:"as break by catch class const continue data do else enum finally for fun if import in interface is object open override package private protected public return sealed suspend this throw try typealias val var when while"},
+        Language {title:"Dart",aliases:"dart",triple:true,nested:true,annotation:true,words:"abstract as assert async await break case catch class const continue covariant default deferred do else enum export extends extension external factory final finally for get hide if implements import in interface is late library mixin new on operator part required rethrow return set show static super switch sync this throw try typedef var void while with yield",types:"bool double int dynamic num"},
+        Language {title:"Scala",aliases:"scala sc",triple:true,nested:true,annotation:true,words:"abstract case catch class def do else enum export extends final finally for forSome given if implicit import inline lazy match object opaque open override package private protected return sealed super then this throw trait try type using val var while with yield"},
+        Language {title:"Groovy",aliases:"groovy gradle gvy",triple:true,annotation:true,words:"as assert break case catch class def default do else enum extends finally for if implements import in instanceof interface new package private protected public return static super switch this throw throws trait try while",types:"boolean byte char double float int long short void"},
+        Language {title:"Objective-C",aliases:"m objc objective-c obj-c",annotation:true,words:"auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while self super nonatomic atomic assign copy weak strong readonly readwrite nullable nonnull",types:"char double float int long short signed unsigned void id instancetype bool size_t"},
+        Language {title:"Zig",aliases:"zig zon",no_block:true,annotation:true,words:"addrspace align allowzero and anyframe anytype asm async await break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while",types:"bool u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f16 f32 f64 void noreturn type"},
+        Language {title:"D",aliases:"d di",tick:true,annotation:true,words:"abstract alias align asm assert auto body break case cast catch class const continue debug default delegate delete deprecated do else enum export extern final finally for foreach foreach_reverse function goto if immutable import in inout interface invariant is lazy mixin module new out override package pragma private protected public pure ref return scope shared static struct super switch synchronized template this throw try typedef typeof union unittest version volatile while with",types:"bool byte char dchar double float int long real short string ubyte uint ulong ushort void wchar"},
+        Language {title:"GLSL",aliases:"glsl vert frag geom tesc tese comp",words:"attribute const uniform varying buffer shared coherent volatile restrict readonly writeonly layout centroid flat smooth noperspective patch sample break continue do for while switch case default if else in out inout return discard struct precision highp mediump lowp invariant",types:"void bool int uint float double vec2 vec3 vec4 ivec2 ivec3 ivec4 mat2 mat3 mat4 sampler2D samplerCube"},
+        Language {title:"HLSL",aliases:"hlsl hlsli fx",words:"asm break case cbuffer class const continue default discard do else export extern for groupshared if in inline inout interface namespace out return register static struct switch tbuffer technique typedef uniform void volatile while",types:"bool float float2 float3 float4 float3x3 float4x4 half int int2 int3 int4 uint matrix vector sampler texture"},
+        Language {title:"Metal",aliases:"metal msl",words:"constant constexpr const device fragment kernel thread threadgroup vertex namespace using template struct class public private static return if else for while break continue switch case default typedef enum inline",types:"bool char double int short long uint ushort uchar void float float2 float3 float4 float4x4 half half2 half3 half4 texture2d sampler"},
+        Language {title:"Julia",aliases:"julia jl",hash:true,slash:false,triple:true,tick:true,annotation:true,words:"abstract baremodule begin break catch const continue do else elseif end export finally for function global if import in isa let local macro module mutable primitive quote return struct try type using where while"},
+        Language {title:"R",aliases:"r rscript",hash:true,slash:false,tick:true,words:"function if in else repeat while for next break return library require source",types:"numeric logical character factor data frame matrix vector list"},
+        Language {title:"Perl",aliases:"perl pl pm",hash:true,slash:false,tick:true,variables:true,words:"my our local state sub use require package if elsif else unless while until foreach for continue given when default return last next redo goto die warn print say shift push pop split bless undef and or not eq ne gt ge lt le"},
+        Language {title:"PowerShell",aliases:"ps1 psd1 psm1 powershell pwsh",hash:true,slash:false,variables:true,folded:true,words:"begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach from function if in param process return switch throw trap try until using var while workflow write-host write-output get-childitem where-object select-object",types:"string int double bool byte array hashtable object"},
+        Language {title:"Lua",aliases:"lua luau",slash:false,dash:true,words:"and break do else elseif end for function goto if in local not or repeat return then until while"},
+        Language {title:"Elixir",aliases:"elixir ex exs",hash:true,slash:false,triple:true,annotation:true,words:"after alias and case catch cond def defdelegate defexception defguard defimpl defmacro defmodule defp defprotocol defstruct do else end fn for if import in not or quote raise receive require rescue try unless unquote use when with"},
+        Language {title:"Erlang",aliases:"erlang erl hrl",slash:false,percent:true,words:"after begin case try cond catch andalso orelse end fun if let of receive when bnot not div rem band and bor bxor bsl bsr or xor module export include record define spec"},
+        Language {title:"Haskell",aliases:"haskell hs lhs",slash:false,dash:true,braces:true,words:"as case class data default deriving do else family forall foreign hiding if import in infix infixl infixr instance let module newtype of qualified then type where"},
+        Language {title:"Elm",aliases:"elm",slash:false,dash:true,braces:true,triple:true,words:"alias as case else exposing if import in infix let module of port then type where"},
+        Language {title:"F#",aliases:"fs fsx fsi fsharp f#",parens:true,triple:true,no_block:true,words:"abstract and as assert base begin class default delegate do done downcast downto elif else end exception extern finally for fun function global if in inherit inline interface internal lazy let match member module mutable namespace new of open or override private public rec return static struct then to try type upcast use val when while with yield",types:"int string byte bool float unit list option"},
+        Language {title:"OCaml",aliases:"ocaml ml mli",slash:false,parens:true,words:"and as assert begin class constraint do done downto else end exception external for fun function functor if in include inherit initializer lazy let match method module mutable new nonrec object of open or private rec sig struct then to try type val virtual when while with",types:"int float string char bool unit list option"},
+        Language {title:"Clojure",aliases:"clojure clj cljs cljc edn",slash:false,semicolon:true,lisp:true,single:false,words:"def defn defn- defmacro defonce ns require import use let fn if if-let when when-let cond case do for doseq loop recur try catch finally throw quote var map filter reduce"},
+        Language {title:"Common Lisp",aliases:"lisp common-lisp cl lsp",slash:false,semicolon:true,pipes:true,lisp:true,single:false,folded:true,words:"defun defmacro defvar defparameter defclass defmethod defconstant defpackage in-package let let* lambda if when unless cond case loop do dolist dotimes progn setq setf quote return-from function format"},
+        Language {title:"Scheme",aliases:"scheme scm rkt",slash:false,semicolon:true,pipes:true,lisp:true,single:false,words:"define define-syntax define-record-type syntax-rules lambda let let* letrec begin if when unless cond case do delay quote quasiquote unquote set! and or call-with-values"},
+        Language {title:"GraphQL",aliases:"graphql gql",slash:false,hash:true,triple:true,single:false,annotation:true,variables:true,words:"query mutation fragment on subscription schema type interface union enum input directive extend implements scalar repeatable"},
+        Language {title:"Protocol Buffers",aliases:"proto protobuf",words:"syntax package import option service rpc returns message enum extend extensions reserved to max oneof repeated required optional stream public weak map",types:"double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 sfixed32 sfixed64 bool string bytes"},
+        Language {title:"Dockerfile",aliases:"dockerfile docker",slash:false,hash:true,folded:true,variables:true,words:"add arg cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stopsignal user volume workdir as"},
+        Language {title:"CMake",aliases:"cmake",slash:false,hash:true,folded:true,variables:true,words:"cmake_minimum_required project add_executable add_library target_link_libraries target_include_directories target_compile_options target_compile_features include include_directories find_package add_subdirectory set unset option message function endfunction macro endmacro if elseif else endif foreach endforeach while endwhile return install"},
+        Language {title:"Nix",aliases:"nix",hash:true,words:"assert else if in inherit let or rec then with builtins import"},
+        Language {title:"Solidity",aliases:"sol solidity",words:"pragma solidity import from as contract interface library function modifier mapping struct enum public private external internal view pure payable returns return require revert event emit if else for while break continue constructor constant immutable virtual override memory storage calldata using is unchecked assembly",types:"address bool string bytes bytes32 uint uint8 uint32 uint64 uint128 uint256 int int256"},
+        Language {title:"V",aliases:"v vlang",tick:true,words:"module import pub fn mut const struct interface enum type if else for in or return match is as break continue defer go spawn unsafe assert static shared lock",types:"bool int i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 rune string voidptr"},
+        Language {title:"Diff",aliases:"diff patch git-diff",slash:false,diff:true},
+        Language {title:"Mermaid",aliases:"mermaid mmd",words:"flowchart graph LR TD TB RL BT sequenceDiagram participant actor classDiagram stateDiagram gantt pie subgraph end Note over alt else loop",slash:false,diagram:true},
+        Language {title:"YAML",aliases:"yaml yml",hash:true,slash:false,yaml:true},
+        Language {title:"JavaScript",aliases:"js javascript mjs cjs jsx",words:"let const var function class extends return new async await import export default from static get set typeof if else while for in of break continue try catch throw finally switch case yield this delete instanceof",tick:true},
+        Language {title:"TypeScript",annotation:true,aliases:"ts typescript tsx mts cts",words:"let const var function class extends return new async await import export default from static get set typeof if else while for in of break continue try catch throw finally switch case yield this delete instanceof interface type implements private public protected readonly as declare abstract keyof satisfies enum",types:"string boolean number any never void unknown object bigint symbol",tick:true},
+        Language {title:"Python",aliases:"py python python3 py3",words:"def class return if else elif while for in is not or and try except finally with yield break continue pass raise assert import from as lambda global nonlocal async await del match case",types:"str int bool list dict tuple set float bytes",hash:true,slash:false,triple:true},
+        Language {title:"Ruby",aliases:"rb ruby rake",words:"class def module end return begin rescue ensure raise if else elsif then unless while until for in do break next case when yield super self and or not require require_relative include attr_reader attr_accessor private protected public",hash:true,slash:false},
+        Language {title:"PHP",aliases:"php php8 phtml",words:"php namespace function class extends implements public protected private return new const static if else elseif foreach for while echo print as use require include throw try catch finally switch case match break continue",types:"string float int bool array void mixed",hash:true,variables:true},
+        Language {title:"Rust",nested:true,aliases:"rs rust",words:"fn struct let mut pub enum impl move const async await if else match for while loop in return self use as mod trait unsafe type break continue extern dyn where static ref crate super",types:"i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 bool char str usize isize"},
+        Language {title:"Go",aliases:"go golang",words:"package import func var const type struct interface map chan go select switch case default for range if else return defer break continue fallthrough goto",types:"string int uint byte bool int64 float32 float64 rune error any",tick:true},
+        Language {title:"Swift",triple:true,nested:true,annotation:true,aliases:"swift",words:"func struct class enum let var public private internal fileprivate static return import for in if else guard case switch break continue throw throws try catch do as is async await actor protocol extension init self mutating weak"},
+        Language {title:"SQL",aliases:"sql mysql postgres postgresql sqlite",words:"select from where group by order having asc desc left right full cross inner outer join on union all distinct as limit offset insert into values set update delete create table index primary key drop alter with returning not and or is like between in case when then else end exists count sum avg",types:"varchar int integer text boolean date timestamp decimal",slash:false,sql:true,tick:true},
+        Language {title:"JSON",aliases:"json jsonc jsonl ndjson",json:true},
+        Language {title:"Shell",aliases:"sh bash shell zsh",words:"if then else elif fi for in do done while until function case esac return break continue export local echo printf source read exit",hash:true,slash:false,variables:true,tick:true}
+    ]
+}
+
+pub fn languages() -> str {
+    let catalog="["
+    for p in profiles() {
+        if catalog.len()>1 {catalog.push(",")}
+        catalog.push("[\"${p.title}\",")
+        catalog.push(std.json.encode(p.aliases.split(" ")))
+        catalog.push("]")
+    }
+    catalog.push("]")
+    move catalog
+}
+
+priv fn profile(lang:str) -> Option<Language> {
+    let key=std.text.ascii_lower_str(lang)
+    for p in profiles() {
+        for alias in p.aliases.split(" ") {
+            if key==alias {return .Some(p.clone())}
+        }
+    }
+    .None
+}
+
+priv fn digit(c:u8) -> bool {c>=48 && c<=57}
+priv fn letter(c:u8) -> bool {(c>=65 && c<=90) || (c>=97 && c<=122) || c==95 || c>=128}
+priv fn at(s:str,i:u64) -> u8 {if i<s.len() {s.byte(i)} else {0}}
+priv fn after_space(s:str,i:u64) -> u8 {
+    let j=i
+    while j<s.len() && (s.byte(j)==32 || s.byte(j)==9) {j+=1}
+    at(s,j)
+}
+
+priv fn quoted(s:str,i:u64,quote:u8,p:Language) -> u64 {
+    let triple=p.triple && at(s,i+1)==quote && at(s,i+2)==quote
+    let j=i+if triple {3} else {1}
+    while j<s.len() {
+        let b=s.byte(j)
+        if (b==92 || (b==96 && p.title=="PowerShell")) && j+1<s.len() {j+=2;continue}
+        if b==10 && !triple && !p.sql && quote!=96 {return j}
+        if b==quote {
+            if triple {
+                if at(s,j+1)==quote && at(s,j+2)==quote {return j+3}
+            } else if (p.sql || p.title=="PowerShell" || p.yaml) && at(s,j+1)==quote {j+=2;continue}
+            else {return j+1}
+        }
+        j+=1
+    }
+    j
+}
+
+// Delimiters passed here are two ASCII bytes. A bounded scan also accepts
+// unfinished input while the user is typing a multiline comment.
+priv fn block_end(s:str,i:u64,a:u8,b:u8,c:u8,d:u8,nested:bool) -> u64 {
+    let j=i+2
+    let depth:u64=1
+    while j+1<s.len() {
+        if s.byte(j)==c && s.byte(j+1)==d {
+            depth-=1
+            j+=2
+            if depth==0 {return j}
+        } else if nested && s.byte(j)==a && s.byte(j+1)==b {
+            depth+=1;j+=2
+        } else {j+=1}
+    }
+    s.len()
+}
+
+// Lua and CMake use paired brackets, with '=' padding on both sides.
+priv fn bracket_end(s:str,i:u64) -> u64 {
+    if at(s,i)!=91 {return i}
+    let j=i+1
+    while at(s,j)==61 {j+=1}
+    if at(s,j)!=91 {return i}
+    let marker="]${s[i+1..j]}]"
+    let stop=s.find_from(marker,j+1) ?? s.len()
+    std.num.min(stop+marker.len(),s.len())
+}
+
+priv fn number_end(s:str,i:u64) -> u64 {
+    let j=i+1
+    if s.byte(i)==48 {
+        let prefix=std.text.ascii_lower(at(s,j))
+        if prefix==120 || prefix==111 || prefix==98 {
+            j+=1
+            while j<s.len() {
+                let c=std.text.ascii_lower(s.byte(j))
+                if c==95 || (prefix==120 && (digit(c) || (c>=97 && c<=102))) ||
+                   (prefix==111 && c>=48 && c<=55) || (prefix==98 && (c==48 || c==49)) {j+=1}
+                else {break}
+            }
+            if j>i+2 {return j}
+            return i+1
+        }
+    }
+    while j<s.len() && (digit(s.byte(j)) || s.byte(j)==95) {j+=1}
+    if at(s,j)==46 && digit(at(s,j+1)) {
+        j+=1
+        while j<s.len() && (digit(s.byte(j)) || s.byte(j)==95) {j+=1}
+    }
+    if std.text.ascii_lower(at(s,j))==101 {
+        let k=j+1
+        if at(s,k)==43 || at(s,k)==45 {k+=1}
+        if digit(at(s,k)) {
+            j=k+1
+            while digit(at(s,j)) {j+=1}
+        }
+    }
+    j
+}
+
+priv fn name_end(p:Language,s:str,i:u64) -> u64 {
+    let j=i
+    while j<s.len() {
+        let c=s.byte(j)
+        if letter(c) || digit(c) || ((p.lisp || p.title=="PowerShell") && c==45) ||
+            (p.lisp && (c==33 || c==42 || c==63)) {j+=1}
+        else {break}
+    }
+    j
+}
+
+priv fn lex(p:Language,s:str) -> str {
+    let keywords=" ${p.words} "
+    let types=" ${p.types} "
+    let output="["
+    let i:u64=0
+    let utf16:u64=0
+    while i<s.len() {
+        let start=i
+        let b=s.byte(i)
+        let next=at(s,i+1)
+        i+=1
+        let role=""
+        if p.diff {
+            while b!=10 && i<s.len() && s.byte(i)!=10 {i+=1}
+            let row=s[start..i].clone()
+            if row.starts_with("+++ ") || row.starts_with("--- ") || row.starts_with("diff --git ") || row.starts_with("index ") {role="muted"}
+            else if row.starts_with("@@") {role="blue"}
+            else if b==43 {role="green"}
+            else if b==45 {role="accent"}
+        } else if p.diagram && (b==45 || b==61) && next==b && at(s,i+1)==62 {
+            i+=2;role="gold"
+        } else if p.title=="Lua" && b==45 && next==45 && at(s,i+1)==91 && bracket_end(s,i+1)>i+1 {
+            i=bracket_end(s,i+1);role="muted"
+        } else if p.title=="CMake" && b==35 && next==91 && bracket_end(s,i)>i {
+            i=bracket_end(s,i);role="muted"
+        } else if (p.title=="Lua" || p.title=="CMake") && b==91 && bracket_end(s,start)>start {
+            i=bracket_end(s,start);role="green"
+        } else if p.title=="Julia" && b==35 && next==61 {
+            i=block_end(s,start,35,61,61,35,true);role="muted"
+        } else if p.title=="PowerShell" && b==60 && next==35 {
+            i=block_end(s,start,60,35,35,62,false);role="muted"
+        } else if p.title=="D" && b==47 && next==43 {
+            i=block_end(s,start,47,43,43,47,true);role="muted"
+        } else if (p.parens && b==40 && next==42) || (p.braces && b==123 && next==45) || (p.pipes && b==35 && next==124) {
+            i=block_end(s,start,b,next,next,if p.parens {41} else if p.braces {125} else {35},true)
+            role="muted"
+        } else if (p.diagram && b==37 && next==37) || (p.hash && b==35) ||
+            (p.slash && p.title!="Nix" && b==47 && next==47) || ((p.sql || p.dash) && b==45 && next==45) ||
+            (p.semicolon && b==59) || (p.percent && b==37) {
+            while i<s.len() && s.byte(i)!=10 {i+=1}
+            role="muted"
+        } else if (p.slash || p.sql) && !p.no_block && b==47 && next==42 {
+            i=block_end(s,start,47,42,42,47,p.nested);role="muted"
+        } else if (p.title=="Rust" || p.title=="OCaml" || p.title=="F#") && b==39 && letter(next) && at(s,i+1)!=39 {
+            i=name_end(p,s,i);role="blue"
+        } else if b==34 || (b==39 && p.single && !p.json) || (b==96 && p.tick) {
+            i=quoted(s,start,b,p)
+            role=if (p.json || p.yaml) && after_space(s,i)==58 {"blue"} else {"green"}
+        } else if p.variables && b==36 && next==123 {
+            i=name_end(p,s,i+1)
+            if at(s,i)==125 {i+=1}
+            role="blue"
+        } else if p.annotation && b==64 && letter(next) {
+            i=name_end(p,s,i);role="violet"
+        } else if p.variables && (b==36 || (p.title=="Perl" && (b==64 || b==37))) && (letter(next) || digit(next)) {
+            i=name_end(p,s,i);role="blue"
+        } else if (p.title=="Elixir" || p.title=="Ruby" || p.lisp) && b==58 && letter(next) {
+            i=name_end(p,s,i);role="gold"
+        } else if digit(b) {
+            i=number_end(s,start)
+            role="gold"
+        } else if letter(b) {
+            i=name_end(p,s,i)
+            let raw=s[start..i].clone()
+            let word=if p.sql || p.folded {std.text.ascii_lower_str(raw)} else {raw.clone()}
+            let token=" $word "
+            if p.yaml && after_space(s,i)==58 {role="blue"}
+            else if keywords.contains(token) {role="violet"}
+            else if " true false null nil undefined None True False TRUE FALSE NULL NA NaN Inf nothing missing ".contains(token) {role="gold"}
+            else if types.contains(token) || after_space(s,i)==40 || (!p.sql && b>=65 && b<=90) {role="blue"}
+        }
+
+        // Count UTF-16 code units directly. Continuation bytes contribute zero.
+        let base=utf16
+        let variable_end=start
+        let escape=false
+        for j in start..i {
+            let c=s.byte(j)
+            if p.title=="Blood" && role=="green" {
+                if j==variable_end && j>start {
+                    output.push(",[$base,${utf16-base},\"gold\"]")
+                    base=utf16
+                }
+                if !escape && c==36 && letter(at(s,j+1)) {
+                    if output.len()>1 {output.push(",")}
+                    output.push("[$base,${utf16-base},\"green\"]")
+                    base=utf16
+                    variable_end=name_end(p,s,j+1)
+                }
+                escape=c==92 && !escape
+            }
+            if c<128 || c>=192 {utf16+=if c>=240 {2} else {1}}
+        }
+        if p.title=="Blood" && variable_end==i {role="gold"}
+        if !role.is_empty() {
+            if output.len()>1 {output.push(",")}
+            output.push("[$base,${utf16-base},\"$role\"]")
+        }
+    }
+    output.push("]")
+    move output
+}
+
+pub fn highlight(lang:str,code:str) -> Option<str> {
+    if code.len()>250000 {return .None}
+    let .Some(p)=profile(lang) else {return .None}
+    .Some(lex(p,code))
+}

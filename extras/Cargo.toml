@@ -1,0 +1,19 @@
+[package]
+name = "fullbleed_extras"
+version = "0.1.0"
+edition = "2021"
+
+[[example]]
+name = "reference"
+crate-type = ["cdylib"]
+
+[dev-dependencies]
+emojis = "0.9.1"
+syntect = {version="5.3",default-features=false,features=["parsing","regex-fancy"]}
+two-face = {version="0.5.3",default-features=false,features=["syntect-fancy"]}
+
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+strip = true

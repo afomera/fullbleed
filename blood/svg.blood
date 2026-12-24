@@ -1,0 +1,10 @@
+namespace fullbleed
+
+// Only text nodes take document content. Geometry and colors are generated.
+priv fn xml_label(s:str) -> str {
+    s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
+}
+
+priv fn svg_start(w:u64,h:u64) -> str {
+    "<svg xmlns='http://www.w3.org/2000/svg' width='$w' height='$h' viewBox='0 0 $w $h'>"
+}

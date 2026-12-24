@@ -1,0 +1,54 @@
+namespace fullbleed
+
+// Use document generations instead of positions so reordering doesn't change IDs.
+@derive(std.Json)
+priv struct TabInfo {
+    id:u64
+    name:str
+    path:str
+    dirty:bool
+}
+
+@derive(std.Json)
+priv struct AgentReply {
+    op:str="agentReply"
+    index:u64
+    active:u64
+    tabs:Vec<TabInfo>
+}
+
+priv fn tab_info(d:Document) -> TabInfo {
+    TabInfo {id:d.generation,name:d.name.clone(),path:d.path.clone(),dirty:d.dirty}
+}
+
+priv fn tab_for_id(s:State,id:u64) -> Option<u64> {
+    if s.doc.generation==id {return .Some(s.active)}
+    for i in 0..s.others.len() {
+        if s.others[i].generation==id {return .Some(if i<s.active {i} else {i+1})}
+    }
+    .None
+}
+
+priv fn agent_action(mut s:State,op:str,index:u64) needs {Mac} {
+    if op=="new" {file_action(mut s,"newTab","")}
+    if op=="activate" {
+        let .Some(i)=tab_for_id(s,s.action_target) else {send("agentMissing","",index);return}
+        activate(mut s,i)
+        display(mut s)
+    }
+    let tabs:Vec<TabInfo> = []
+    for i in 0..s.others.len()+1 {
+        tabs.push(if i==s.active {tab_info(s.doc)} else {tab_info(s.others[other(s,i)])})
+    }
+    Mac.send(std.json.encode(AgentReply {index,active:s.doc.generation,tabs:move tabs}))
+}
+
+test "agent tab IDs follow drafts across moves and become invalid on close" {
+    let s=State {doc:Document {generation:7}}
+    append_tab(mut s,Document {generation:9})
+    move_tab(mut s,1,0)
+    assert (tab_for_id(s,7) ?? 99)==1
+    assert (tab_for_id(s,9) ?? 99)==0
+    take_tab(mut s,1)
+    assert tab_for_id(s,7) is .None
+}

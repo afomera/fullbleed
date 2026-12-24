@@ -1,0 +1,134 @@
+namespace fullbleed
+
+priv struct PlanBranch {name:str,head:u64=0}
+priv struct PlanRevision {
+    id:str
+    tag:str=""
+    lane:u64
+    parent:u64
+    other:u64=0
+    kind:str=""
+}
+
+priv fn plan_git_token(line:str,key:str) -> str {
+    let at=line.find_from(key,0) ?? line.len()
+    if at==line.len() {return ""}
+    let text=line[at+key.len()..line.len()].trim()
+    if text.starts_with("\"") {
+        let end=text.find_from("\"",1) ?? text.len()
+        return text[1..end].clone()
+    }
+    text.split(" ")[0].clone()
+}
+
+priv fn plan_git(lines:Vec<str>) -> Option<str> {
+    // Head and parent are one-based; zero represents an unborn branch.
+    let branches:Vec<PlanBranch> =[PlanBranch {name:"main"}]
+    let commits:Vec<PlanRevision> =[]
+    let lane:u64=0
+    let step:u64=70
+    let left:u64=96
+    let header=lines[0].trim()
+    let vertical=header.contains(" TB") || header.contains(" BT")
+    let reverse=header.contains(" BT")
+    for i in 1..lines.len() {
+        let text=lines[i].trim()
+        if text.is_empty() || text.starts_with("%%") {continue}
+        let op=text.split(" ")[0].clone()
+        let name=plan_git_token(text,"$op ")
+        let other:u64=0
+        if op=="branch" || op=="checkout" || op=="switch" || op=="merge" {
+            if name.is_empty() {return .None}
+            let target=branches.len()
+            for j in 0..branches.len() {
+                if branches[j].name==name {target=j;break}
+            }
+            if op=="branch" {
+                if target<branches.len() {return .None}
+                let head=branches[lane].head
+                branches.push(PlanBranch {name:name.clone(),head})
+                lane=target
+                left=std.num.max(left,24+units(name)*8)
+                continue
+            }
+            if target==branches.len() {return .None}
+            if op!="merge" {lane=target;continue}
+            if lane==target || branches[target].head==0 {return .None}
+            other=branches[target].head
+        } else if op=="cherry-pick" {
+            let source=plan_git_token(text,"id:")
+            for j in 0..commits.len() {
+                if commits[j].id==source {other=j+1;break}
+            }
+            if other==0 {return .None}
+        } else if op!="commit" {return .None}
+        let id=plan_git_token(text,"id:")
+        let tag=plan_git_token(text,"tag:")
+        let kind=plan_git_token(text,"type:")
+        if id.is_empty() {id="${commits.len()+1}"}
+        step=std.num.max(step,22+std.num.max(units(id),units(tag))*8)
+        commits.push(PlanRevision {id:move id,tag:move tag,lane,parent:branches[lane].head,other,
+            kind:if op=="cherry-pick" {"pick"} else {kind.clone()}})
+        branches[lane].head=commits.len()
+    }
+    if commits.is_empty() {return .None}
+    let pitch=if vertical {std.num.max(step,left)} else {84u64}
+    let w=if vertical {pitch*branches.len()+12} else {left+step*commits.len()+8}
+    let h=if vertical {84*commits.len()+44} else {pitch*branches.len()+12}
+    if w>6000 || h>6000 {return .None}
+    let svg=svg_start(w,h)
+    for j in 0..branches.len() {
+        let middle=6+pitch*j+pitch/2
+        let tone=plan_tone(j)
+        let name=branches[j].name
+        if vertical {
+            svg.push(plan_rect(middle-pitch/2+4,4,pitch-8,26,tone))
+            svg.push(diagram_label(middle,22,name,13))
+            svg.push("<path d='M$middle 32 V${h-6}' stroke='$tone' stroke-opacity='0.22' stroke-dasharray='4 4'/>")
+        } else {
+            svg.push(plan_rect(4,middle-13,left-8,26,tone))
+            svg.push(diagram_label(left/2,middle+5,name,13))
+            svg.push("<path d='M$left $middle H${w-6}' stroke='$tone' stroke-opacity='0.22' stroke-dasharray='4 4'/>")
+        }
+    }
+    let points=""
+    for i in 0..commits.len() {
+        let c=commits[i]
+        let middle=6+pitch*c.lane+pitch/2
+        let x=if vertical {middle} else {left+step*i+step/2}
+        let y=if vertical {if reverse {h-48-84*i} else {78+84*i}} else {middle}
+        let tone=plan_tone(c.lane)
+        for id in [c.parent,c.other] {
+            if id==0 {continue}
+            let j=id-1
+            let from=6+pitch*commits[j].lane+pitch/2
+            let dx=if vertical {from} else {left+step*j+step/2}
+            let dy=if vertical {if reverse {h-48-84*j} else {78+84*j}} else {from}
+            let path=if vertical {
+                "M$dx $dy C$dx ${(dy+y)/2} $x ${(dy+y)/2} $x $y"
+            } else {
+                "M$dx $dy C${(dx+x)/2} $dy ${(dx+x)/2} $y $x $y"
+            }
+            let dash=if id==c.other && c.kind=="pick" {" stroke-dasharray='4 4'"} else {""}
+            svg.push("<path d='$path' fill='none' stroke='$tone' stroke-width='2'$dash/>")
+        }
+        points.push("<circle cx='$x' cy='$y' r='8' fill='$tone'/>")
+        if c.other>0 || c.kind=="HIGHLIGHT" {points.push("<circle cx='$x' cy='$y' r='4' fill='#eeeeee'/>")}
+        if c.kind=="REVERSE" {
+            points.push("<path d='M${x-4} ${y-4} l8 8 m-8 0 l8 -8' stroke='#eeeeee' stroke-width='2'/>")
+        }
+        points.push(diagram_label(x,y+25,c.id,12))
+        if !c.tag.is_empty() {points.push(diagram_label(x,y-17,c.tag,13))}
+    }
+    svg.push(points)
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+test "git graph traces named commits, branches, merges, picks and tags" {
+    let svg=planning_svg("gitGraph\n commit id:\"first\"\n branch topic\n commit id:\"Draft & review\"\n checkout main\n merge topic tag:\"v1\"") ?? ""
+    assert svg.contains("topic") && svg.contains("Draft &amp; review") && svg.contains("v1")
+    let vertical=planning_svg("gitGraph BT:\n commit\n branch feature\n commit id:\"work\"\n checkout main\n cherry-pick id:\"work\"") ?? ""
+    assert vertical.contains("feature") && vertical.contains("work")
+    assert planning_svg("gitGraph\n checkout missing") is .None
+}

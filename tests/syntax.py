@@ -1,0 +1,77 @@
+import ctypes as c, json, os
+lib=c.CDLL('.build/libfullbleed_syntax.dylib')
+ref=c.CDLL(os.getenv('FULLBLEED_REFERENCE','.build/extras/release/examples/libreference.dylib'))
+lib.fb_syntax.argtypes=[c.c_char_p,c.c_size_t,c.c_char_p,c.c_size_t]
+lib.fb_syntax.restype=c.c_void_p
+ref.fb_extra.argtypes=[c.c_char_p,c.c_char_p,c.c_bool]
+ref.fb_extra.restype=c.c_void_p
+ref.fb_release.argtypes=[c.c_void_p]
+free=c.CDLL(None).free
+free.argtypes=[c.c_void_p]
+def run(lang,s,r=False):
+ k=lang.encode(); b=s.encode()
+ p=ref.fb_extra(k,b,False) if r else lib.fb_syntax(k,len(k),b,len(b))
+ if not p:return None
+ data=c.string_at(p)
+ (ref.fb_release if r else free)(p)
+ return json.loads(data)
+
+def colors(lang,s,reference=False):
+    spans=run(lang,s,reference)
+    assert spans is not None,lang
+    result=[None]*(len(s.encode('utf-16-le'))//2)
+    end=0
+    for a,n,role in spans:
+        assert a>=end and n>0 and a+n<=len(result),(lang,a,n)
+        assert role in ('violet','blue','gold','muted','green','accent')
+        result[a:a+n]=[role]*n
+        end=a+n
+    return result
+
+if __name__=='__main__':
+    baseline=run(':languages','',True)
+    catalog=run(':languages','')
+    assert set(dict(baseline))<=set(dict(catalog))
+    tags={a.lower() for _,aliases in baseline+catalog for a in aliases}
+    sample='let value = "🩸"; // Hello\n# note\n/* test */\nreturn 42\n'
+    old_tags={a.lower() for _,aliases in baseline for a in aliases}
+    for tag in sorted(tags):
+        current=colors(tag,sample)
+        if tag in old_tags and tag not in ('diff','patch'):
+            assert current==colors(tag,sample,True),tag
+    print(len(baseline),'old languages,',len(catalog),'current,',len(tags),'unique tags',flush=True)
+    diff=[]
+    for title,aliases in baseline:
+        if title=='Diff':continue
+        if colors(title,sample)!=colors(title,sample,True):diff.append(title)
+    assert not diff,diff
+    for title,aliases in catalog:
+        assert aliases and run(aliases[0],sample)!=None
+    cases={
+        'python':'def greet(user):\n    return f"Hi {user}" # 👋\n',
+        'ruby':'puts <<~EOF\ntext\nEOF\n# after\n',
+        'js':'const x = `Hello ${user.name}`; // test\n',
+        'ts':'type Example = { field: string };\nconst x: number = 2;',
+        'css':'body { color: #abc; } /* comment */',
+        'html':'<!-- note -->\n<script>const x = 42;</script>\n<style>a { color: red; }</style>',
+        'php':'<?php function greet($user) { return "Hi $user"; }',
+        'markdown':'# Header\n<!-- note -->\n```python\nprint(42)\n```\n',
+        'rust':'pub fn main() { /* one /* two */ end */ let n = 42; }',
+        'json':'{"key": "🩸", "foo": [true, false, null]}',
+        'sql':"SELECT * FROM example WHERE key = 'hi'; -- note",
+        'sh':'echo "$HOME" # user\n',
+        'xml':'<doc id="2"><!-- hidden --></doc>',
+        'toml':'[package]\nname = "FullBleed" # note',
+        'yaml':'name: FullBleed\nexample: 123\n',
+        'swift':'let s = "test \\(user)" // 🩸',
+        'go':'package main\nfunc main() { println("hello") }',
+        'c++':'#include <iostream>\nint main() { return 0; }',
+    }
+    for k,t in cases.items():
+        a,b=colors(k,t),colors(k,t,True)
+        assert a==b,(k,[(i,x,y) for i,(x,y) in enumerate(zip(a,b)) if x!=y][:6])
+    print('PASS — shared grammar color comparisons and',len(cases),'focused examples')
+    for key in ['blood','mermaid','ps1','hlsl','metal','vlang','scheme','jsx','tsx']:
+        assert run(key,'let a = "Hello"; 42 // test\n'),key
+    assert run('unknown-grammar','x') is None
+    assert run('js','a'*250001) is None

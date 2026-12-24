@@ -1,0 +1,99 @@
+# FullBleed
+
+A macOS Markdown editor and viewer. Open **FullBleed.app** or use `make run`. FullBleed starts in dark split view with an editable guide. Choose Help → Welcome to FullBleed to open it again.
+
+## Working with documents
+
+In Finder, choose **Open With → FullBleed** for `.md`, `.markdown`, `.mdown` and `.mkd` files. Select several files to open them in separate tabs. To request FullBleed as your default for the Markdown type used by `.md` and `.markdown`, choose **Settings → General → Make Default**. macOS may ask for confirmation.
+
+| Default keys | Action |
+| --- | --- |
+| ⌘, | Settings |
+| ⌘N / ⌘O | New / Open |
+| ⌘S / ⇧⌘S | Save / Save As |
+| ⌘T / ⌘W / ⇧⌘T | New tab / Close / Reopen closed tab |
+| ⇧⌘[ / ⇧⌘] | Previous / Next tab |
+| ⌘1 / ⌘2 / ⌘3 | Source / Split / Preview |
+| ⌘4 | Visual editing |
+| ⇧⌘R / ⇧⌘P | Swap panes / Pop out preview |
+| ⇧⌘B / ⇧⌘F | Sidebar / Formatting toolbar |
+| ⌘/ | Show word count, reading time and cursor position |
+| ⌘F | Find and replace |
+| ⌘B / ⌘I / ⇧⌘X | Bold / Italic / Strikethrough |
+| ⌘K / ⌘E | Link / Inline code |
+| ⇧⌘L | Insert a code block or change the current one |
+| ⇧⌘A | Insert a Note callout |
+| ⇧⌘E / ⌘P | Export HTML / Print or save PDF |
+
+Choose **Edit**, **Split** or **Preview** in the bottom bar. In Edit, use the adjacent control to flip between Source and Visual. The gear or ⌘, opens Settings. Set **Start in** and **Default editor** under Editor. Source and Visual edit the same Markdown. Use **Aa** to show formatting controls. Visual hides syntax and lets you type into the rendered document. Switch to Source to edit markup directly. In Visual, type three backticks at the beginning of a line to create a paired code fence. Type a language tag such as `php` if desired, then press Return to enter the first code line. Use the rounded task checkboxes, click a code block’s language to filter by name or alias, or click the return arrow to leave a code block. The Blood highlighter includes over 200 languages, including Git diffs. Use ⌘F for find and replace with case-sensitive and regular expression options.
+
+Type a slash at the beginning of a line to open a searchable insertion menu. Slash commands are on by default and can be disabled under **Settings → Editor**. For example, type `/table` and press Return to choose dimensions in the menu. Click a cell or use arrows and Return. The size excludes the header. Escape backs out. Try `/note`, `/mermaid`, `/code` or `/task` too.
+
+GitHub-style Markdown includes task lists, tables with column alignment, strikethrough, links, emoji and Note, Tip, Important, Warning and Caution callouts. Choose Format → Callout to wrap selected text. Click a Mermaid figure to zoom, or use Edit to change its source. Math uses dollar delimiters. Use `==highlight==` or `<mark>` to highlight text. The theme supplies the highlight color, even with a data-color attribute. Preview hides HTML comments and recognizes selected HTML such as colored spans, nested details and summary sections, and img tags.
+
+The native parser covers a subset of GFM. FullBleed implements its own diagram and equation layout. Complex Mermaid directives, custom TeX macros and arbitrary HTML/CSS have limited support. Try the [playground](examples/Playground.md), [formatting](examples/Formatting.md), [figures](examples/Figures.md), [highlighting](examples/Highlighting.md) and [reading](examples/Reading.md) examples.
+
+Add folders to Locations in the left sidebar. Customize a folder’s icon and color or right-click to remove a location from the sidebar while keeping the files. The outline on the right jumps to headings. Drag the inner edges to resize either sidebar.
+
+Open and save UTF-8 files. Save checks for changes on disk and uses atomic writes. The preview works offline. Use absolute image paths or paths relative to the saved document. Click a remote image placeholder to load it, or enable **Settings → General → Load remote images automatically**. Click a loaded image to zoom.
+
+## Settings
+
+- **General** has the default application button, remote image preferences and local agent access. The CLI path and MCP configuration can be copied here.
+- **Appearance** has System, Light and Dark. To create a theme, pick a base, change the color wells, enter a unique name and click Save Theme. Open Folder reveals `~/Library/Application Support/FullBleed/Themes`. Copy a JSON palette from [themes](themes) into that directory, change its name and colors, then click Reload. Use six-digit sRGB colors and a Boolean `dark` value. JSON includes extra controls for borders, syntax and background colors.
+- **Editor** controls text size, wrapping, independent source and code-block line numbers, slash commands, current line highlighting, startup view and opening documents in tabs. With tabs off, New and Open replace the active document. Explicit New Tab still opens a tab. Drag a tab to reorder it or middle-click to close it. The last 20 closed tabs are held in memory until quit. Save important drafts to disk.
+- **Panes** controls orientation, order and scroll sync. Drag the dotted grip to an edge to put Preview there or outside the window to pop it out. Click the grip for more options. Drag the divider line to resize and double-click it to balance. Pop either side into a resizable window. Close the extra window to dock it again. The orientation, order and split ratio persist. Pop-outs are session-only.
+- **Shortcuts** lets you search FullBleed commands and click a binding to record a new one. Use ⌘ or ⌃ with a key, optionally adding ⇧ or ⌥, or use F1–F19. Press Delete to clear or Escape to cancel. Changes save immediately. Use the reset arrow for one command or Restore Defaults for all commands. If a combination is in use, clear or change its existing assignment first. Standard macOS commands like Copy and Quit stay reserved.
+
+## Working with agents
+
+The CLI and MCP server use Python 3.9+ with the standard library. Run `bin/fullbleed` in this checkout or copy the bundled command path from Settings. The examples below assume the command is on your PATH.
+
+**Settings → General → CLI and MCP access** starts at **Off**. **Read Only** lets local programs running under your macOS account list open tabs and read the active document, including unsaved text and the current selection. **Read & Edit** also lets them create or switch tabs, replace a unique passage, and append Markdown. This permission applies to all processes running as you. Turn it off when finished. The app uses a local Unix socket and checks the connecting user.
+
+```sh
+fullbleed open README.md
+fullbleed list
+fullbleed read
+fullbleed new
+```
+
+`open` is a CLI-only Finder action that works even when agent access is off. The other commands require a running app. Use `fullbleed activate 2` with an ID from `list`. IDs stay with tabs as they move. These examples use the revision returned by the latest read.
+
+```sh
+revision=$(fullbleed read | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+printf '\n## Notes\n' | fullbleed append --revision "$revision" --stdin
+revision=$(fullbleed read | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+fullbleed replace --revision "$revision" --find '## Notes' --text '## Meeting notes'
+```
+
+Each edit is one undo step. Edits stay in the draft until you save. Typing, undo, or switching tabs invalidates outstanding revisions. Read again and review any changes before retrying. Requests are limited to 4 MiB. Selection offsets use UTF-16 code units.
+
+### MCP
+
+Choose **Copy MCP Config** for clients that accept an `mcpServers` JSON object. The copied configuration includes `--edit` only when Read & Edit is selected. For Codex, register the server with the following command.
+
+```sh
+codex mcp add fullbleed -- "$(command -v fullbleed)" mcp
+```
+
+The stdio server offers `fullbleed_list` and `fullbleed_read` by default. Add `--edit` after `mcp` to expose `fullbleed_new`, `fullbleed_activate`, `fullbleed_replace` and `fullbleed_append`. The app also checks the access setting on every request. Agents cannot save, close documents or run shell commands through this server.
+
+## Build and test
+
+Use Apple silicon macOS with Blood 0.0.21, Xcode 26 or newer with `actool`, Rust and Cargo for build tools, Python 3.9+, ImageMagick 7 and Oniguruma (`brew install imagemagick oniguruma`). Run `make` to build the release, compress the supplied artwork into a native macOS icon catalog, package and ad hoc sign the app. Cargo uses the locked dependencies in [extras](extras). The icon map is prebuilt from Material Icon Theme 5.41.0. To regenerate it, pass an extracted package directory to `python3 icons/languages.py`. Its license is in [icons](icons/LICENSE-Material.txt).
+
+- `make test` runs Blood checks, unit tests and lint. The compiler also emits advisory lint messages.
+- `make smoke` builds a separate executable with UI test callbacks and runs isolated signed copies in a graphical macOS session, with temporary documents and themes. It captures only the test windows under `.build` and checks CLI and MCP access end to end.
+- `python3 tests/scroll.py` steps through one and twelve copies of the playground in a separate offscreen app. It checks scroll offsets and reports full viewport redraw times with synchronized scrolling off and on.
+- `make finder-test` registers the local app with Launch Services and opens four temporary Markdown files in a separate test instance. It leaves default app preferences alone.
+
+[Blood](blood) owns document and tab state, the main UI, commands, layout and the [Markdown display list](blood/markdown.blood). AppKit and TextKit provide native text input, drawing, table layout, menus, dialogs, preferences, file I/O and extra windows. Blood also implements [syntax highlighting](blood/grammar.blood), [emoji](blood/emoji.blood), [math](blood/math.blood) and [diagrams](blood/diagrams.blood). The highlighter and Oniguruma regex engine link into the main executable. Only the comparison tests build a separate syntax library. Cargo tools export two-face grammar data and notices and supply a comparison highlighter during tests. The app runs without Rust, a web view or JavaScript. Third-party notices are in `Contents/Resources/Licenses.zip`.
+
+The bundle ID is `app.fullbleed`. The first launch imports previous FullBleed preferences, including agent access, while retaining settings already saved under the new ID.
+
+## Landing page
+
+- Run `make download` to package the signed app in `site/downloads` and update both installed-size labels using the bundle’s total file size in decimal MB. The archive stays out of Git. This development build is ad hoc signed and has not been notarized.
+- Run `make screenshots` from a graphical session to capture all four modes in dark and light. Each capture waits for the correct view and resets both scroll positions. Supply `SHOT_ARGS="--themes dark --modes split preview"` for a subset. Use `python3 tests/screenshots.py --themes /path/to/Theme.json --output .build/shots` to try a custom palette with an existing build.
+- Run `python3 -m http.server 4182 --bind 127.0.0.1 --directory site` to preview [the site](http://127.0.0.1:4182/). Click the pages to riffle them, or pull and release the dot in the nib. Space launches it while the illustration has keyboard focus.

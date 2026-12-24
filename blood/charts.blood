@@ -1,0 +1,564 @@
+namespace fullbleed
+
+// Only parsed numbers determine geometry. Labels are escaped SVG text.
+priv fn chart_color(i:u64) -> str {
+    let shades=["#0000ff","#ff0000","#00ff00","#ffff00","#ff00ff","#777777"]
+    shades[i%shades.len()].clone()
+}
+
+priv fn chart_px(v:f64) -> u64 {(std.num.clamp(v,0.0,10000.0)+0.5).to_u64()}
+priv fn chart_number(s:str) -> Option<f64> {
+    let v=std.num.parse_f64(s.trim()) ?? return .None
+    if !std.f64.is_finite(v) || v>1e14 || v< -1e14 {return .None}
+    .Some(v)
+}
+
+priv fn chart_caption(x:u64,y:u64,text:str) -> str {
+    "<text x='$x' y='$y' fill='#111111' font-family='Helvetica' font-size='14'>${xml_label(text)}</text>"
+}
+priv fn chart_start(w:u64,h:u64,title:str) -> str {
+    let svg=svg_start(w,h)
+    if !title.is_empty() {svg.push(diagram_label(w/2,23,title,17))}
+    move svg
+}
+priv fn chart_parts(s:str) -> Vec<str> {
+    let parts:Vec<str> =[]
+    let start:u64=0
+    let quoted=false
+    for i in 0..s.len() {
+        if s.byte(i)==34 {quoted=!quoted}
+        if s.byte(i)==44 && !quoted {
+            parts.push(unquote_label(s[start..i].trim()))
+            start=i+1
+        }
+    }
+    parts.push(unquote_label(s[start..s.len()].trim()))
+    move parts
+}
+priv fn chart_point(turn:f64,r:f64) -> str {
+    let a=turn*6.283185307179586
+    let x=chart_px(178.0+r*std.f64.sin(a))
+    let y=chart_px(185.0-r*std.f64.cos(a))
+    "$x $y"
+}
+
+priv fn chart_svg(input:str) -> Option<str> {
+    if input.len()>40000 {return .None}
+    let rows=input.trim().split("\n")
+    if rows.len()<2 || rows.len()>130 {return .None}
+    let header=rows[0].trim()
+    let family=std.text.ascii_lower_str(header.split(" ")[0])
+    let title=""
+    let mark=header.find_from("title ",0) ?? header.len()
+    if mark<header.len() {title=unquote_label(header[mark+6..header.len()].trim())}
+    let lines:Vec<str> =[]
+    for i in 1..rows.len() {
+        let line=rows[i].trim()
+        if line.is_empty() || line.starts_with("%%") {continue}
+        if line.starts_with("title ") {title=unquote_label(line[6..line.len()].trim());continue}
+        lines.push(line.clone())
+    }
+    if lines.is_empty() {return .None}
+    if family=="pie" {return pie_chart(lines,title,header.contains("showData"))}
+    if family=="sankey" || family=="sankey-beta" {return sankey_chart(lines,title)}
+    if family=="treemap" || family=="treemap-beta" {return tree_chart(rows,title)}
+    if family=="xychart-beta" || family=="xychart" || family=="radar" || family=="radar-beta" {return data_chart(lines,title,family.starts_with("radar"),header.contains("horizontal"))}
+    if family=="packet" || family=="packet-beta" {return packet_chart(lines,title)}
+    if family=="quadrantchart" {return quadrant_chart(lines,title)}
+    .None
+}
+
+priv fn pie_chart(lines:Vec<str>,title:str,show:bool) -> Option<str> {
+    let values:Vec<f64> =[]
+    let names:Vec<str> =[]
+    let sum:f64=0.0
+    let w:u64=480
+    for ref_line in lines {
+        let line=ref_line.clone()
+        let parts=line.split(":")
+        if parts.len()<2 {return .None}
+        let raw=parts[parts.len()-1]
+        let .Some(v)=chart_number(raw) else {return .None}
+        if v<0.0 {return .None}
+        let name=unquote_label(line[0..line.len()-raw.len()-1].trim())
+        if name.is_empty() {return .None}
+        if show {name.push("   ${raw.trim()}")}
+        w=std.num.max(w,382+units(name)*9)
+        names.push(move name)
+        values.push(v)
+        sum+=v
+    }
+    if sum<=0.0 || w>1400 {return .None}
+    let h=std.num.max(350u64,60+26*values.len())
+    let svg=chart_start(w,h,title)
+    let offset:f64=0.0
+    for i in 0..values.len() {
+        let share=values[i]/sum
+        let color=chart_color(i)
+        let y=(h-26*values.len())/2+26*i+14
+        svg.push("<rect x='344' y='${y-9}' width='13' height='13' rx='3' fill='$color'/>")
+        svg.push(chart_caption(366,y+2,names[i]))
+        if share==0.0 {continue}
+        let from=chart_point(offset,136.0)
+        let to=chart_point(offset+share,136.0)
+        if share>=0.99999 {
+            svg.push("<circle cx='178' cy='185' r='136' fill='$color' fill-opacity='0.72'/>")
+        } else {
+            let large=if share>0.5 {"1"} else {"0"}
+            svg.push("<path d='M178 185 L$from A136 136 0 $large 1 $to Z' fill='$color' fill-opacity='0.72' stroke='#eeeeee' stroke-width='2'/>")
+        }
+        if share>0.055 {
+            let a=(offset+share*0.5)*6.283185307179586
+            svg.push(diagram_label(chart_px(178.0+89.0*std.f64.sin(a)),chart_px(190.0-89.0*std.f64.cos(a)),"${chart_px(share*100.0)}%",14))
+        }
+        offset+=share
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn packet_chart(lines:Vec<str>,title:str) -> Option<str> {
+    let body=""
+    let pos:u64=0
+    for ref_line in lines {
+        let line=ref_line.clone()
+        let colon=line.find_from(":",0) ?? return .None
+        let bits=line[0..colon].trim()
+        let name=unquote_label(line[colon+1..line.len()].trim())
+        let end=pos
+        if bits.starts_with("+") {
+            let n=std.num.parse_u64(bits[1..bits.len()].trim()) ?? return .None
+            if n<1 || n>2048 {return .None}
+            end+=n
+        } else {
+            let pair=bits.split("-")
+            if pair.len()>2 {return .None}
+            let from=std.num.parse_u64(pair[0].trim()) ?? return .None
+            let to=std.num.parse_u64(pair[pair.len()-1].trim()) ?? return .None
+            if from<pos || to<from || to>=2048 {return .None}
+            pos=from;end=to+1
+        }
+        if end>2048 {return .None}
+        while pos<end {
+            let right=std.num.min(end,32*(pos/32+1))
+            let x=12+(pos%32)*22
+            let y=58+(pos/32)*68
+            let width=(right-pos)*22
+            body.push("<rect x='$x' y='$y' width='${width-2}' height='42' rx='4' fill='#eeeeee' stroke='#777777'/>")
+            body.push(diagram_label(x+9,y-6,"$pos",11))
+            if width>22 {body.push(diagram_label(x+width-11,y-6,"${right-1}",11))}
+            let size=std.num.clamp((width-2)*3/(2*std.num.max(units(name),1u64)),8u64,14u64)
+            body.push(diagram_label(x+width/2,y+26,name,size))
+            pos=right
+        }
+    }
+    let svg=chart_start(728,46+((pos+31)/32)*68,title)
+    svg.push(body)
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv fn quadrant_chart(lines:Vec<str>,title:str) -> Option<str> {
+    let svg=chart_start(590,390,title)
+    svg.push("<rect x='55' y='44' width='480' height='300' fill='#eeeeee'/><path d='M295 44V344 M55 194H535' fill='none' stroke='#777777'/>")
+    let index:u64=0
+    for ref_line in lines {
+        let s=ref_line.clone()
+        if s.starts_with("x-axis ") || s.starts_with("y-axis ") {
+            let labels=s[7..s.len()].clone().split("-->")
+            for i in 0..std.num.min(2u64,labels.len()) {
+                let label=unquote_label(labels[i].trim())
+                if s.byte(0)==120 {svg.push(diagram_label(175+i*240,369,label,14))}
+                else {
+                    svg.push("<g transform='translate(23 344) rotate(-90)'>")
+                    svg.push(diagram_label(75+i*150,0,label,14))
+                    svg.push("</g>")
+                }
+            }
+        } else if s.starts_with("quadrant-") && s.len()>11 {
+            let q=s.byte(9)
+            if q<49 || q>52 || s.byte(10)!=32 {return .None}
+            svg.push(diagram_label(if q==49 || q==52 {415} else {175},if q<51 {63} else {334},unquote_label(s[11..s.len()].trim()),13))
+        } else {
+            let colon=s.find_from(":",0) ?? return .None
+            let arg=s[colon+1..s.len()].trim()
+            if !arg.starts_with("[") || !arg.ends_with("]") {return .None}
+            let pt=chart_parts(arg[1..arg.len()-1].clone())
+            if pt.len()!=2 {return .None}
+            let .Some(a)=chart_number(pt[0]) else {return .None}
+            let .Some(b)=chart_number(pt[1]) else {return .None}
+            if a<0.0 || b<0.0 || a>1.0 || b>1.0 {return .None}
+            let x=55+chart_px(a*480.0)
+            let y=344-chart_px(b*300.0)
+            svg.push("<circle cx='$x' cy='$y' r='5' fill='${chart_color(index)}'/>")
+            svg.push(diagram_label(x,y-10,unquote_label(s[0..colon].trim()),13))
+            index+=1
+        }
+    }
+    if index==0 {return .None}
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+test "pie, quadrant and packet chart geometry and escaping" {
+    let pie=chart_svg("pie showData\n title Pets\n\"Dogs & Cats\": 10\nBirds: 5") ?? ""
+    assert pie.contains("Dogs &amp; Cats") && pie.contains("67%") && pie.contains("A136")
+    let data=chart_svg("packet-beta\n0-7: Type\n+32: Value") ?? ""
+    assert data.contains("Value") && data.contains(">32<")
+    assert chart_svg("pie\nA: NaN") is .None
+    assert chart_svg("packet\n1-9999999: X") is .None
+    assert (chart_svg("quadrantChart\nA: [0.5,0.2]") ?? "").contains("cx='295' cy='284'")
+}
+
+priv struct ChartSeries {
+    name:str
+    bar:bool
+    data:Vec<f64> =[]
+}
+priv fn chart_axis_label(s:str) -> str {
+    let a=s.find_from("[",0) ?? s.len()
+    if a<s.len() && s.ends_with("]") {return unquote_label(s[a+1..s.len()-1].trim())}
+    unquote_label(s.trim())
+}
+
+priv fn data_chart(lines:Vec<str>,title:str,radar:bool,horizontal:bool) -> Option<str> {
+    let series:Vec<ChartSeries> =[]
+    let axis:Vec<str> =[]
+    let ylabel=""
+    let xlabel=""
+    let low:f64=0.0
+    let high:f64=0.0
+    let fixed=false
+    let count:u64=0
+    let bars:u64=0
+    for r in lines {
+        let line=r.clone()
+        if line.starts_with("axis ") || line.starts_with("x-axis ") {
+            let rest=line[if line.starts_with("axis ") {5u64} else {7u64}..line.len()].trim()
+            let a=rest.find_from("[",0) ?? rest.len()
+            if !radar && a<rest.len() && rest.ends_with("]") {
+                axis=chart_parts(rest[a+1..rest.len()-1].clone())
+                xlabel=unquote_label(rest[0..a].trim())
+            } else if radar || rest.contains(",") {axis=chart_parts(rest)}
+            else {xlabel=unquote_label(rest)}
+        } else if !radar && line.starts_with("y-axis ") {
+            let rest=line[7..line.len()].trim()
+            let ends=rest.split("-->")
+            if ends.len()==2 {
+                let words=ends[0].trim().split(" ")
+                let n=words[words.len()-1].len()
+                let .Some(lo)=chart_number(words[words.len()-1]) else {return .None}
+                let .Some(hi)=chart_number(ends[1]) else {return .None}
+                if hi<=lo {return .None}
+                fixed=true;low=lo;high=hi
+                let first=ends[0].trim()
+                ylabel=unquote_label(first[0..first.len()-n].trim())
+            } else {ylabel=unquote_label(rest)}
+        } else {
+            let bar=line.starts_with("bar")
+            if radar && !line.starts_with("curve") {return .None}
+            if !radar && !bar && !line.starts_with("line") {return .None}
+            if !radar && !line.contains("[") {
+                let off=if bar {3u64} else {4u64}
+                line="${line[0..off]}[${line[off..line.len()]}]"
+            }
+            let a=line.find_from(if radar {"{"} else {"["},0) ?? return .None
+            let b=line.find_from(if radar {"}"} else {"]"},a+1) ?? return .None
+            let start=if radar {5u64} else if bar {3u64} else {4u64}
+            if a<start {return .None}
+            let item=ChartSeries {name:chart_axis_label(line[start..a].trim()),bar}
+            let values=chart_parts(line[a+1..b].clone())
+            if values.is_empty() || values.len()>64 {return .None}
+            for raw in values {
+                let pair=raw.split(":")
+                let .Some(v)=chart_number(pair[pair.len()-1]) else {return .None}
+                if radar && v<0.0 {return .None}
+                if !fixed {low=std.num.min(v,low);high=std.num.max(v,high)}
+                item.data.push(v)
+            }
+            if bar {bars+=1}
+            if count!=0 && count!=values.len() {return .None}
+            count=values.len()
+            series.push(move item)
+        }
+    }
+    if count==0 || (!axis.is_empty() && axis.len()!=count) || series.len()>16 {return .None}
+    if high==low {high=low+1.0}
+    if radar {
+        if count<3 || axis.len()!=count {return .None}
+        let svg=chart_start(545,368,title)
+        for level in 1..6 {
+            let points=""
+            for i in 0..count {
+                points.push("${chart_point(i.to_f64()/count.to_f64(),24.0*level.to_f64())} ")
+            }
+            svg.push("<polygon points='$points' fill='none' stroke='#777777' stroke-opacity='0.45'/>")
+        }
+        for i in 0..count {
+            let turn=i.to_f64()/count.to_f64()
+            let a=turn*6.283185307179586
+            svg.push("<path d='M178 185 L${chart_point(turn,120.0)}' stroke='#777777'/>")
+            svg.push(diagram_label(chart_px(178.0+146.0*std.f64.sin(a)),chart_px(190.0-146.0*std.f64.cos(a)),chart_axis_label(axis[i]),13))
+        }
+        for j in 0..series.len() {
+            let points=""
+            for i in 0..count {
+                points.push("${chart_point(i.to_f64()/count.to_f64(),120.0*series[j].data[i]/high)} ")
+            }
+            let color=chart_color(j)
+            svg.push("<polygon points='$points' fill='$color' fill-opacity='0.16' stroke='$color' stroke-width='2'/>")
+            svg.push("<circle cx='366' cy='${50+j*20}' r='5' fill='$color'/>")
+            svg.push(chart_caption(379,55+j*20,series[j].name))
+        }
+        svg.push("</svg>")
+        return .Some(move svg)
+    }
+    let step=std.num.max(40u64,(if horizontal {250u64} else {510u64})/count)
+    let width=step*count
+    let named:u64=0
+    for item in series {if !item.name.is_empty() {named+=1}}
+    let page_width=if horizontal {602u64} else {width+108}
+    let page_height=if horizontal {width+122} else {372u64}
+    let svg=chart_start(page_width,page_height+27*((named+2)/3),title)
+    let legend:u64=0
+    for j in 0..series.len() {
+        if series[j].name.is_empty() {continue}
+        let x=82+legend%3*((page_width-108)/3)
+        let y=page_height+5+27*(legend/3)
+        svg.push("<circle cx='$x' cy='$y' r='5' fill='${chart_color(j)}'/>")
+        svg.push(chart_caption(x+12,y+4,series[j].name))
+        legend+=1
+    }
+    if horizontal {
+        svg.push(diagram_label(339,width+106,ylabel,13))
+        svg.push("<g transform='translate(16 ${52+width/2}) rotate(-90)'>")
+        svg.push(diagram_label(0,0,xlabel,13))
+        svg.push("</g>")
+        for j in 0..6 {
+            let value=std.f64.round((low+(high-low)*j.to_f64()/5.0)*100.0)/100.0
+            svg.push(diagram_label(114+j*90,width+74,"$value",12))
+        }
+        for i in 0..count {
+            let name=if axis.is_empty() {"${i+1}"} else {axis[i].clone()}
+            svg.push(diagram_label(70,56+i*step+step/2,name,12))
+        }
+        // Rotate only the graph geometry. Axis labels remain upright.
+        svg.push("<g transform='matrix(0 1 -1.8 0 657.6 -30)'>")
+    } else {
+        svg.push(diagram_label(82+width/2,356,xlabel,13))
+        svg.push("<g transform='translate(16 176) rotate(-90)'>")
+        svg.push(diagram_label(0,0,ylabel,13))
+        svg.push("</g>")
+    }
+    for j in 0..6 {
+        let y=302-50*j
+        let value=std.f64.round((low+(high-low)*j.to_f64()/5.0)*100.0)/100.0
+        if !horizontal {svg.push(diagram_label(51,y+4,"$value",12))}
+        svg.push("<path d='M82 $y h$width' stroke='#777777' stroke-opacity='0.4'/>")
+    }
+    for i in 0..count {
+        let name=if axis.is_empty() {"${i+1}"} else {axis[i].clone()}
+        if !horizontal {svg.push(diagram_label(82+i*step+step/2,324,name,12))}
+    }
+    let base=52+chart_px(std.num.clamp(high/(high-low),0.0,1.0)*250.0)
+    let index:u64=0
+    for j in 0..series.len() {
+        let points=""
+        let color=chart_color(j)
+        for i in 0..count {
+            let y=52+chart_px(std.num.clamp((high-series[j].data[i])/(high-low),0.0,1.0)*250.0)
+            if series[j].bar {
+                let bw=step*3/(4*bars)
+                let x=82+i*step+step/8+index*bw
+                let top=std.num.min(base,y)
+                let h=std.num.max(base,y)-top
+                svg.push("<rect x='$x' y='$top' width='${bw-1}' height='$h' fill='$color' fill-opacity='0.7' rx='2'/>")
+            } else {points.push("${82+i*step+step/2},$y ")}
+        }
+        if series[j].bar {index+=1}
+        else {svg.push("<polyline points='$points' fill='none' stroke='$color' stroke-width='3'/>")}
+    }
+    if horizontal {svg.push("</g>")}
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+test "XY and radar charts share scale" {
+    let xy=chart_svg("xychart-beta\nx-axis [Q1, Q2]\ny-axis \"Profit\" -10 --> 20\nbar [10,-3]\nline [0, 10]") ?? ""
+    let named=chart_svg("xychart\nx-axis Q1, Q2\nbar 1, 2\nline \"Sales\" [4,5]") ?? ""
+    assert named.contains("Sales")
+    assert (chart_svg("xychart-beta horizontal\nbar [3,4]") ?? "").contains("matrix(")
+    assert xy.contains("Q2") && xy.contains("Profit") && xy.contains("polyline") && xy.contains("rect")
+    let radar=chart_svg("radar-beta\naxis A, B, C\ncurve Alpha {1,2,3}") ?? ""
+    assert radar.contains("polygon") && radar.contains("Alpha")
+}
+
+priv struct StreamNode {
+    name:str
+    rank:u64=0
+    input:f64=0.0
+    output:f64=0.0
+    x:u64=0
+    y:u64=0
+    used_in:u64=0
+    used_out:u64=0
+}
+priv struct StreamLink { a:u64,b:u64,v:f64 }
+priv fn stream_index(mut nodes:Vec<StreamNode>,name:str) -> u64 {
+    for i in 0..nodes.len() {if nodes[i].name==name {return i}}
+    nodes.push(StreamNode {name:name.clone()})
+    nodes.len()-1
+}
+
+priv fn sankey_chart(lines:Vec<str>,title:str) -> Option<str> {
+    let nodes:Vec<StreamNode> =[]
+    let edges:Vec<StreamLink> =[]
+    for line in lines {
+        let fields=chart_parts(line)
+        if fields.len()!=3 || fields[0].is_empty() || fields[1].is_empty() {return .None}
+        let .Some(v)=chart_number(fields[2]) else {return .None}
+        if v<=0.0 {return .None}
+        let a=stream_index(mut nodes,fields[0])
+        let b=stream_index(mut nodes,fields[1])
+        nodes[a].output+=v;nodes[b].input+=v
+        edges.push(StreamLink {a,b,v})
+    }
+    let max_rank:u64=0
+    for iter in 0..nodes.len() {
+        let changed=false
+        for e in edges {
+            let rank=nodes[e.a].rank+1
+            if rank>12 {return .None}
+            if nodes[e.b].rank<rank {
+                nodes[e.b].rank=rank
+                max_rank=std.num.max(max_rank,rank)
+                changed=true
+            }
+        }
+        if !changed {break}
+        if iter+1==nodes.len() {return .None}
+    }
+    let totals:Vec<f64> =Vec.filled(max_rank+1,0.0)
+    let counts:Vec<u64> =Vec.filled(max_rank+1,0)
+    let height:u64=0
+    let total:f64=0.0
+    for node in nodes {
+        counts[node.rank]+=1
+        totals[node.rank]+=std.num.max(node.input,node.output)
+        height=std.num.max(height,counts[node.rank])
+        total=std.num.max(total,totals[node.rank])
+    }
+    let step=std.num.max(180u64,420/max_rank)
+    let svg=chart_start(172+max_rank*step,314+height*36,title)
+    let next:Vec<u64> =Vec.filled(max_rank+1,59)
+    let boxes=""
+    for i in 0..nodes.len() {
+        let rank=nodes[i].rank
+        let x=78+rank*step
+        let y=next[rank]
+        let h=std.num.max(1u64,chart_px(std.num.max(nodes[i].input,nodes[i].output)/total*246.0))
+        nodes[i].x=x;nodes[i].y=y
+        next[rank]+=h+36
+        boxes.push("<rect x='$x' y='$y' width='14' height='$h' fill='${chart_color(i)}' rx='3'/>")
+        boxes.push(diagram_label(x+7,y-8,nodes[i].name,13))
+    }
+    for e in edges {
+        let h=std.num.max(1u64,chart_px(e.v/total*246.0))
+        let x=nodes[e.a].x+14
+        let y=nodes[e.a].y+nodes[e.a].used_out+h/2
+        let right=nodes[e.b].x
+        let bottom=nodes[e.b].y+nodes[e.b].used_in+h/2
+        let mid=(x+right)/2
+        nodes[e.a].used_out+=h
+        nodes[e.b].used_in+=h
+        svg.push("<path d='M$x $y C$mid $y $mid $bottom $right $bottom' fill='none' stroke='${chart_color(e.a)}' stroke-width='$h' stroke-opacity='0.36'/>")
+    }
+    svg.push(boxes)
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+priv struct TreeTile {
+    indent:u64
+    label:str
+    weight:f64
+    parent:u64
+    children:f64=0.0
+    used:f64=0.0
+    x:u64=0
+    y:u64=32
+    w:u64=620
+    h:u64=340
+}
+priv fn tree_chart(rows:Vec<str>,title:str) -> Option<str> {
+    let tiles:Vec<TreeTile> =[TreeTile {label:"",indent:0,parent:0,weight:0.0}]
+    for i in 1..rows.len() {
+        let row=rows[i]
+        let line=row.trim()
+        if line.is_empty() || line.starts_with("%%") || line.starts_with("title ") {continue}
+        let indent:u64=0
+        while indent<row.len() && row.byte(indent)<=32 {indent+=1}
+        let parent=tiles.len()-1
+        while parent!=0 && tiles[parent].indent>=indent {parent=tiles[parent].parent}
+        let parts=line.split(":")
+        let label=unquote_label(parts[0].trim())
+        let weight:f64=0.0
+        if parts.len()>1 && !parts[1].trim().is_empty() {
+            let .Some(v)=chart_number(parts[1]) else {return .None}
+            if v<0.0 {return .None}
+            weight=v
+        }
+        tiles.push(TreeTile {indent,label:move label,parent,weight})
+    }
+    let idx=tiles.len()
+    while idx>1 {
+        idx-=1
+        let parent=tiles[idx].parent
+        let weight=if tiles[idx].weight>0.0 {tiles[idx].weight} else if tiles[idx].children>0.0 {tiles[idx].children} else {1.0}
+        tiles[idx].weight=weight
+        tiles[parent].children+=weight
+    }
+    let svg=chart_start(620,378,title)
+    for i in 1..tiles.len() {
+        let p=tiles[i].parent
+        let width=tiles[p].w
+        let height=tiles[p].h
+        let from=tiles[p].used/tiles[p].children
+        let amount=tiles[i].weight
+        tiles[p].used+=amount
+        let to=tiles[p].used/tiles[p].children
+        let x=tiles[p].x
+        let y=tiles[p].y
+        if width>=height {
+            let start=chart_px(width.to_f64()*from)
+            x+=start
+            width=chart_px(width.to_f64()*to)-start
+        } else {
+            let start=chart_px(height.to_f64()*from)
+            y+=start
+            height=chart_px(height.to_f64()*to)-start
+        }
+        tiles[i].w=0;tiles[i].h=0
+        if width<6 || height<6 {continue}
+        let color=chart_color(i-1)
+        svg.push("<rect x='${x+1}' y='${y+1}' width='${width-2}' height='${height-2}' rx='5' fill='$color' fill-opacity='0.18' stroke='$color'/>")
+        if height<26 {continue}
+        let leaf=tiles[i].children==0.0
+        if units(tiles[i].label)*7+4<width {
+            svg.push(diagram_label(x+width/2,if leaf {y+height/2+4} else {y+18},tiles[i].label,14))
+            if leaf && height>54 {svg.push(diagram_label(x+width/2,y+height/2+21,"$amount",12))}
+        }
+        tiles[i].x=x+3;tiles[i].y=y+22
+        tiles[i].w=width-6;tiles[i].h=height-26
+    }
+    svg.push("</svg>")
+    .Some(move svg)
+}
+
+test "Sankey chart and weighted nested treemap" {
+    let flow=chart_svg("sankey-beta\nA,B,10\nB,C,5") ?? ""
+    assert flow.contains("stroke-width='123'") && flow.contains(">C<")
+    assert chart_svg("sankey\nA,B,1\nB,A,2") is .None
+    let tree=chart_svg("treemap-beta\nRoot\n   Cats: 5\n   Dogs: 4") ?? ""
+    assert tree.contains("Root") && tree.contains("Cats") && tree.contains("Dogs")
+}

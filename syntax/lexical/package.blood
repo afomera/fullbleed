@@ -1,0 +1,6 @@
+Package {
+    name: "blood_extras"
+    version: "0.1.0"
+    entry: "blood_extras.main"
+    toolchain: "0.0.21"
+}

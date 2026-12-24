@@ -1,0 +1,4 @@
+namespace blood_extras
+
+// Entry point for the standalone grammar comparison tests.
+pub fn main() -> u8 {0}
