@@ -93,10 +93,70 @@ priv fn gallery_sample(left:Theme,right:Theme) -> str {
     move svg
 }
 
+priv extern service Gallery {
+    @objc("URLByAppendingPathComponent:") fn child(url:Cocoa,path:Cocoa) -> Cocoa
+    @objc_class("NSData") fn data_class() -> Cocoa
+    @objc("dataWithContentsOfURL:") fn load(cls:Cocoa,url:Cocoa) -> Option<Cocoa>
+    @objc("decompressedDataUsingAlgorithm:error:") fn expand(data:Cocoa,algorithm:i64,error:u64) -> Option<Cocoa>
+    @objc_class("NSJSONSerialization") fn json_class() -> Cocoa
+    @objc("JSONObjectWithData:options:error:") fn parse(cls:Cocoa,data:Cocoa,options:u64,error:u64) -> Option<Cocoa>
+    @objc("attachedSheet") fn sheet(window:Cocoa) -> Option<Cocoa>
+    @objc_class("NSImageView") fn view_class() -> Cocoa
+    @objc("initWithFrame:") fn frame(view:Cocoa,move rect:CocoaRect) -> Cocoa
+    @objc_class("NSImage") fn image_class() -> Cocoa
+    @objc("dataUsingEncoding:") fn utf8(text:Cocoa,encoding:u64) -> Option<Cocoa>
+    @objc("initWithData:") fn image(obj:Cocoa,bytes:Cocoa) -> Option<Cocoa>
+    @objc("setImage:") fn set_image(view:Cocoa,image:Cocoa)
+    @objc("setWantsLayer:") fn wants_layer(view:Cocoa,enabled:bool)
+    @objc("layer") fn layer(view:Cocoa) -> Option<Cocoa>
+    @objc("setCornerRadius:") fn radius(layer:Cocoa,n:f64)
+    @objc("setMasksToBounds:") fn clip(layer:Cocoa,enabled:bool)
+    @objc("setAccessoryView:") fn accessory(alert:Cocoa,view:Cocoa)
+    fn present(alert:Cocoa,palettes:Cocoa) = "fullbleed_gallery_sheet"
+}
+
+@export("fullbleed_gallery_catalog")
+pub fn gallery_catalog(root:Cocoa) -> u64 {
+    provide {Gallery,Foundation} {
+        let packed=Gallery.load(Gallery.data_class(),Gallery.child(root,ns("Themes.xz"))) ?? return 0
+        let lzma=2i64
+        let decoded=Gallery.expand(packed,lzma,0) ?? return 0
+        let catalog=Gallery.parse(Gallery.json_class(),decoded,0,0) ?? return 0
+        catalog.raw
+    }
+}
+
+priv fn preview_sample(svg:str) -> Option<Cocoa> needs {Gallery,Foundation} {
+    let data=Gallery.utf8(ns(svg),4) ?? return .None
+    let image=Gallery.image(Foundation.alloc(Gallery.image_class()),data) ?? return .None
+    let box=CocoaRect {w:170.0,h:78.0}
+    let sample=Foundation.pool(Gallery.frame(Foundation.alloc(Gallery.view_class()),box))
+    Gallery.set_image(sample,Foundation.pool(image))
+    Gallery.wants_layer(sample,true)
+    if Gallery.layer(sample) is .Some(layer) {
+        Gallery.radius(layer,8.0)
+        Gallery.clip(layer,true)
+    }
+    .Some(sample)
+}
+
 @export("fullbleed_gallery_offer")
-pub fn offer_from_link(url:[u8],input:[u8]) -> u64 {
-    let catalog=std.json.decode_bytes<std.json.Value>(input) ?? return 0
-    let offer=gallery_offer(catalog.get("palettes") ?? return 0,catalog.get("families") ?? return 0,
-        std.text.from_utf8_slice(url) ?? return 0) ?? return 0
-    provide {Mac} {Mac.copy_json(std.json.encode(offer))}
+pub fn offer_from_link(url:Cocoa,input:u64,window:u64) -> u64 {
+    if input==0 {return 0}
+    provide {Gallery,Foundation} {
+        if window!=0 && Gallery.sheet(Cocoa {raw:window}).is_some() {return 0}
+        let text=cocoa_text(Foundation.json_text(Cocoa {raw:input}))
+        let catalog=std.json.decode<std.json.Value>(text) ?? return 0
+        let offer=gallery_offer(catalog.get("palettes") ?? return 0,catalog.get("families") ?? return 0,
+            cocoa_text(url)) ?? return 0
+        if window==0 {return Foundation.json_value(std.json.encode(offer)).raw}
+        let alert=temporary(Foundation.alert_class())
+        Foundation.message(alert,ns(offer.message))
+        Foundation.info(alert,ns(offer.info))
+        let _=Foundation.button(alert,ns(offer.button))
+        let _=Foundation.button(alert,ns("Cancel"))
+        if preview_sample(offer.image) is .Some(sample) {Gallery.accessory(alert,sample)}
+        Gallery.present(alert,Foundation.json_value(std.json.encode(offer.palettes)))
+        0
+    }
 }

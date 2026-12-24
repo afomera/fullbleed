@@ -1,0 +1,181 @@
+namespace fullbleed
+
+// NSScrollView owns each text view. Borrow the live, main-thread pair only
+// while handling a synchronous editor command.
+@repr(C) @derive(Copy)
+priv struct EditorSurfaces {
+    source:Cocoa
+    preview:Cocoa
+    editor:Cocoa
+    reader:Cocoa
+    window:Cocoa
+    tab:u64
+}
+
+priv extern service Editor {
+    fn place(side:Cocoa) = "fullbleed_editor_place"
+    @objc("setWantsLayer:") fn layered(view:Cocoa,yes:bool)
+    @objc("setAutomaticallyAdjustsContentInsets:") fn auto_insets(view:Cocoa,yes:bool)
+    @objc("setVerticalScroller:") fn scroller(view:Cocoa,bar:Cocoa)
+    @objc("setHasVerticalScroller:") fn vertical(view:Cocoa,yes:bool)
+    @objc("setHasHorizontalScroller:") fn horizontal(view:Cocoa,yes:bool)
+    @objc("setAutohidesScrollers:") fn auto_hide(view:Cocoa,yes:bool)
+    @objc("setBorderType:") fn border(view:Cocoa,kind:u64)
+    @objc("setDrawsBackground:") fn draws(view:Cocoa,yes:bool)
+    @objc("contentSize") fn size(scroll:Cocoa) -> CocoaSize
+    @objc("setFrameSize:") fn resize(view:Cocoa,move size:CocoaSize)
+    @objc("frame") fn frame(view:Cocoa) -> CocoaRect
+    @objc("setSource:") fn source(view:Cocoa,yes:bool)
+    @objc("setDelegate:") fn delegate(view:Cocoa,delegate:Cocoa)
+    @objc("setVerticallyResizable:") fn resize_y(view:Cocoa,yes:bool)
+    @objc("setHorizontallyResizable:") fn resize_x(view:Cocoa,yes:bool)
+    @objc("setMinSize:") fn minimum(view:Cocoa,move size:CocoaSize)
+    @objc("setMaxSize:") fn maximum(view:Cocoa,move size:CocoaSize)
+    @objc("setAutoresizingMask:") fn autoresize(view:Cocoa,mask:u64)
+    @objc("setContainerSize:") fn container_size(container:Cocoa,move size:CocoaSize)
+    @objc("setWidthTracksTextView:") fn track(container:Cocoa,yes:bool)
+    @objc("setLineFragmentPadding:") fn padding(container:Cocoa,width:f64)
+    @objc("setRichText:") fn rich(view:Cocoa,yes:bool)
+    @objc("setImportsGraphics:") fn graphics(view:Cocoa,yes:bool)
+    @objc("setAllowsUndo:") fn undo(view:Cocoa,yes:bool)
+    @objc("setAutomaticQuoteSubstitutionEnabled:") fn quotes(view:Cocoa,yes:bool)
+    @objc("setAutomaticDashSubstitutionEnabled:") fn dashes(view:Cocoa,yes:bool)
+    @objc("setAutomaticTextReplacementEnabled:") fn replacements(view:Cocoa,yes:bool)
+    @objc("setAutomaticSpellingCorrectionEnabled:") fn corrections(view:Cocoa,yes:bool)
+    @objc("setAutomaticLinkDetectionEnabled:") fn links(view:Cocoa,yes:bool)
+    @objc("setUsesFindBar:") fn find_bar(view:Cocoa,yes:bool)
+    @objc("setUsesFontPanel:") fn font_panel(view:Cocoa,yes:bool)
+    @objc("setDocumentView:") fn document(scroll:Cocoa,text:Cocoa)
+    @objc("contentView") fn content(scroll:Cocoa) -> Cocoa
+    @objc("setContentView:") fn set_content(window:Cocoa,view:Cocoa)
+    @objc("setPostsBoundsChangedNotifications:") fn observe(view:Cocoa,yes:bool)
+    @objc("isHidden") fn hidden(view:Cocoa) -> bool
+    @objc("setBackgroundColor:") fn background(view:Cocoa,color:Cocoa)
+    @objc("setInsertionPointColor:") fn caret(view:Cocoa,color:Cocoa)
+    @objc("setSelectedTextAttributes:") fn selected(view:Cocoa,attrs:Cocoa)
+    @objc("setTextColor:") fn text_color(view:Cocoa,color:Cocoa)
+    @objc("setEditable:") fn editable(view:Cocoa,yes:bool)
+    @objc("setSelectable:") fn selectable(view:Cocoa,yes:bool)
+    @objc("scrollToPoint:") fn scroll(clip:Cocoa,move pt:CocoaPoint)
+    @objc("setAllowsMagnification:") fn magnify(scroll:Cocoa,yes:bool)
+    @objc("setMinMagnification:") fn min_zoom(scroll:Cocoa,level:f64)
+    @objc("setMaxMagnification:") fn max_zoom(scroll:Cocoa,level:f64)
+    @objc("setMagnification:") fn zoom(scroll:Cocoa,level:f64)
+    @objc("setImageScaling:") fn scale(view:Cocoa,kind:u64)
+    @objc_class("NSImageView") fn image_view() -> Cocoa
+    @objc("imageViewWithImage:") fn image(cls:Cocoa,image:Cocoa) -> Cocoa
+    @objc("setTitle:") fn title(panel:Cocoa,text:Cocoa)
+    @objc("makeKeyAndOrderFront:") fn show(window:Cocoa,sender:u64)
+}
+
+priv const text_extent:f64=1.7976931348623157e308
+priv const width_sizable:u64=2
+
+priv fn scrolling(scroll:Cocoa,horizontal:bool) needs {Editor} {
+    Editor.vertical(scroll,true)
+    Editor.horizontal(scroll,horizontal)
+    Editor.auto_hide(scroll,true)
+}
+
+@export("fullbleed_setup_text")
+pub fn setup_text(scroll:Cocoa,text:Cocoa,scroller:Cocoa,delegate:Cocoa,source:bool) {
+    provide {Editor,Canvas} {
+        Editor.layered(scroll,true)
+        Editor.auto_insets(scroll,false)
+        Editor.scroller(scroll,scroller)
+        scrolling(scroll,false)
+        Editor.border(scroll,0)
+        Editor.draws(scroll,true)
+        let size=Editor.size(scroll)
+        Editor.resize(text,size)
+        Editor.source(text,source)
+        Editor.delegate(text,delegate)
+        Editor.resize_y(text,true)
+        Editor.resize_x(text,false)
+        Editor.minimum(text,CocoaSize {h:size.h})
+        Editor.maximum(text,CocoaSize {w:text_extent,h:text_extent})
+        Editor.autoresize(text,width_sizable)
+        let container=Canvas.container(text)
+        Editor.container_size(container,CocoaSize {w:size.w,h:text_extent})
+        Editor.track(container,true)
+        Editor.padding(container,0.0)
+        // The Markdown editor owns replacements and undo in both panes.
+        Editor.rich(text,false)
+        Editor.graphics(text,false)
+        Editor.undo(text,false)
+        Editor.quotes(text,false)
+        Editor.dashes(text,false)
+        Editor.replacements(text,false)
+        Editor.corrections(text,false)
+        Editor.links(text,false)
+        Editor.find_bar(text,true)
+        Editor.font_panel(text,false)
+        Editor.draws(text,true)
+        Editor.document(scroll,text)
+        Editor.observe(Editor.content(scroll),true)
+    }
+}
+
+priv fn clip_bounds(scroll:Cocoa) -> CocoaRect needs {Canvas,Editor} {
+    Canvas.bounds(Editor.content(scroll))
+}
+
+@export("fullbleed_configure_views")
+pub fn configure_views(prefs:Cocoa,detached:Cocoa,entering:bool,visual:bool,gutter:f64) {
+    provide {Mac,Canvas,Editor,Typesetter,Foundation} {
+        let e=Mac.views()
+        let hidden=Editor.hidden(e.editor)
+        let primary=if hidden {e.reader} else {e.editor}
+        let align=entering && flag_value(prefs,"sync") && clip_bounds(primary).y==0.0
+        let selected=text_attrs(Cocoa {},tone("ink"),tone("selected"),Cocoa {},Cocoa {},false,false,0)
+        for view in [e.source,e.editor] {Editor.background(view,tone("editor"))}
+        for view in [e.preview,e.reader] {Editor.background(view,tone("paper"))}
+        for text in [e.source,e.preview] {
+            Editor.caret(text,tone("accent"))
+            Editor.selected(text,selected)
+            Editor.text_color(text,tone("ink"))
+        }
+        Editor.editable(e.preview,visual)
+        Editor.selectable(e.preview,true)
+        let wrap=flag_value(prefs,"wrap")
+        Editor.horizontal(e.editor,!wrap)
+        Editor.resize_x(e.source,!wrap)
+        let width=Editor.size(e.editor).w
+        let container=Canvas.container(e.source)
+        let extent=if wrap {std.num.max(1.0f64,width-2.0*gutter)} else {text_extent}
+        Editor.container_size(container,CocoaSize {w:extent,h:text_extent})
+        Editor.track(container,wrap)
+        Editor.autoresize(e.source,if wrap {width_sizable} else {0})
+        Editor.resize(e.source,CocoaSize {w:width,h:Editor.frame(e.source).h})
+        Editor.place(detached)
+        // Restore the previously hidden pane's full margin after relayout.
+        if align {
+            let other=if hidden {e.editor} else {e.reader}
+            let offset=clip_bounds(other)
+            if offset.y!=0.0 {Editor.scroll(Editor.content(other),CocoaPoint {x:offset.x})}
+        }
+    }
+}
+
+@export("fullbleed_zoom_view")
+pub fn zoom_view(panel:Cocoa,scroll:Cocoa,image:Cocoa,title:Cocoa) {
+    provide {Canvas,Typesetter,Editor,Foundation} {
+        Editor.title(panel,title)
+        Editor.background(scroll,tone("code"))
+        scrolling(scroll,true)
+        let size=Typesetter.size(image)
+        let viewport=Editor.size(scroll)
+        let fit:Vec<f64> =Vec.filled(5,0.0)
+        fit_picture(mut fit,size.w,size.h,viewport.w,viewport.h)
+        Editor.magnify(scroll,true)
+        Editor.min_zoom(scroll,fit[2])
+        Editor.max_zoom(scroll,fit[3])
+        let view=Editor.image(Editor.image_view(),image)
+        Editor.resize(view,CocoaSize {w:fit[0],h:fit[1]})
+        Editor.scale(view,3)
+        Editor.document(scroll,view)
+        Editor.set_content(panel,scroll)
+        Editor.zoom(scroll,fit[4])
+        Editor.show(panel,0)
+    }
+}

@@ -13,8 +13,6 @@ static void exitBlock(NSDictionary *card){
     editorEvent(@"exit",[card[@"source"] rangeValue],nil,NSMakeRange([card[@"fence"] unsignedIntegerValue],0));
 }
 static void hit(NSDictionary *action){editorEvent(@"hit",caret,action,caret);}
-extern void fullbleed_remember_edit(NSUndoManager *,NSRange,NSString *,NSRange);
-static void rememberEdit(NSRange r,NSString *old,NSRange selection){fullbleed_remember_edit(history,r,old,selection);}
 void fullbleed_register_edit(NSRange r,NSString *old,NSRange selection){
     [history registerUndoWithTarget:sourceText handler:^(NativeText *target){edit(r,old,selection);}];
 }

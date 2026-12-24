@@ -25,12 +25,8 @@ static void resetDraft(void){
     visualDraft[CompletionPending]=0;
 }
 static NSColor *ink(NSString *key){return rgb(palette[key]?:@"#888888");}
-static NSImage *symbol(NSString *name,NSString *label){
+NSImage *fullbleed_icon(NSString *name,NSString *label,NSString *tone){
     return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:label]
-        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(@"muted")]]];
-}
-static NSImage *calloutSymbol(NSString *name,NSString *kind,NSString *tone){
-    return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:kind.capitalizedString]
         imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(tone)]]];
 }
 static NSFont *mono(CGFloat size){return [NSFont monospacedSystemFontOfSize:size*zoom weight:NSFontWeightRegular];}
@@ -52,30 +48,13 @@ static void showImage(NSImage *im,NSString *title){
         panel.releasedWhenClosed=NO;
         panel.minSize=NSMakeSize(300,240);[panel center];
     }
-    panel.title=title;
+    panel.appearance=window.appearance;
     NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:panel.contentView.bounds];
-    scroll.backgroundColor=ink(@"code");
-    scroll.hasVerticalScroller=YES;scroll.hasHorizontalScroller=YES;scroll.autohidesScrollers=YES;
-    extern void fullbleed_picture_zoom(double *,size_t,double,double,double,double);
-    double fit[5];
-    fullbleed_picture_zoom(fit,5,im.size.width,im.size.height,scroll.contentSize.width,scroll.contentSize.height);
-    scroll.allowsMagnification=YES;scroll.minMagnification=fit[2];scroll.maxMagnification=fit[3];
-    NSImageView *image=[[NSImageView alloc] initWithFrame:NSMakeRect(0,0,fit[0],fit[1])];
-    image.image=im;image.imageScaling=NSImageScaleProportionallyUpOrDown;
-    scroll.documentView=image;
-    panel.contentView=scroll;panel.appearance=window.appearance;
-    scroll.magnification=fit[4];
-    [panel makeKeyAndOrderFront:nil];
+    extern void fullbleed_zoom_view(NSPanel *,NSScrollView *,NSImage *,NSString *);
+    fullbleed_zoom_view(panel,scroll,im,title);
 }
-extern Key fullbleed_lines(const unichar *,size_t,Key *,size_t);
+extern NSData *fullbleed_index_lines(NSString *,NSString *,id);
 extern Key fullbleed_line_at(const Key *,size_t,Key);
-extern void fullbleed_edit_bounds(const unichar *,size_t,const unichar *,size_t,Key *,size_t);
-static void rememberEdit(NSRange,NSString *,NSRange);
-static NSData *textUnits(NSString *s){
-    NSMutableData *units=[NSMutableData dataWithLength:s.length*sizeof(unichar)];
-    if(s.length)[s getCharacters:units.mutableBytes range:NSMakeRange(0,s.length)];
-    return units;
-}
 static NSUInteger lineCount(NSData *lines){return lines.length/sizeof(Key);}
 static NSUInteger findLine(NSData *lines,NSUInteger pos){
     return lines.length?fullbleed_line_at(lines.bytes,lineCount(lines),pos):0;
@@ -84,29 +63,10 @@ static NSUInteger lineAt(NSUInteger pos){return findLine(sourceText.starts,pos);
 static NSUInteger startOfLine(NSData *lines,NSUInteger i){
     return i<lineCount(lines)?((const Key *)lines.bytes)[i]:0;
 }
-static NSData *lineOffsets(NSData *units){
-    NSUInteger length=units.length/sizeof(unichar);
-    NSMutableData *lines=[NSMutableData dataWithLength:(1+length/32)*sizeof(Key)];
-    if(!length)return lines;
-    Key count=fullbleed_lines(units.bytes,length,lines.mutableBytes,lineCount(lines));
-    BOOL retry=count>lineCount(lines);
-    lines.length=count*sizeof(Key);
-    if(retry)fullbleed_lines(units.bytes,length,lines.mutableBytes,count);
-    return lines;
-}
 static void indexLines(BOOL undo){
-    static NSData *previous;
     NSString *text=sourceText.string.copy;
-    NSData *units=textUnits(text);
-    if(undo){
-        Key bounds[3]={0};
-        fullbleed_edit_bounds(previous.bytes,lastSource.length,units.bytes,text.length,bounds,3);
-        NSRange old=NSMakeRange(bounds[0],bounds[1]-bounds[0]);
-        rememberEdit(NSMakeRange(bounds[0],bounds[2]-bounds[0]),[lastSource substringWithRange:old],NSMakeRange(bounds[1],0));
-    }
-    previous=units;
+    sourceText.starts=fullbleed_index_lines(text,undo?lastSource:nil,history);
     lastSource=text;
-    sourceText.starts=lineOffsets(units);
     [sourceText setNeedsDisplay:YES];
 }
 static CGFloat gutterWidth(void){
@@ -158,7 +118,7 @@ extern bool fullbleed_pointer(id,id,bool,bool);
 Key fullbleed_start_line(NSData *lines,Key index){return startOfLine(lines,index);}
 Key fullbleed_find_line(NSData *lines,Key pos){return findLine(lines,pos);}
 NSColor *fullbleed_ink(NSString *name){return ink(name);}
-NSImage *fullbleed_symbol(NSString *name,NSString *title){return symbol(name,title);}
+NSImage *fullbleed_symbol(NSString *name,NSString *title){return fullbleed_icon(name,title,@"muted");}
 NSFont *fullbleed_mono(double size){return mono(size);}
 NSDictionary *fullbleed_label(double size,bool fixed,NSColor *color,double kern){
     NSFont *font=fixed?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular]:[NSFont systemFontOfSize:size weight:NSFontWeightMedium];
@@ -219,11 +179,9 @@ static NSString *syntaxRuns(NSString *key,NSString *text){
     NSArray *idKey=@[key,text];
     NSString *found=[syntaxCache objectForKey:idKey];
     if(found)return found;
-    char *raw=(char *)fb_syntax(key.UTF8String,[key lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
-        text.UTF8String,[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+    char *raw=(char *)fb_syntax(FB_TEXT(key),FB_TEXT(text));
     if(!raw)return nil;
-    NSString *value=[NSString stringWithUTF8String:raw];
-    free(raw);
+    NSString *value=[[NSString alloc] initWithBytesNoCopy:raw length:strlen(raw) encoding:NSUTF8StringEncoding freeWhenDone:YES];
     if(value)[syntaxCache setObject:value forKey:idKey cost:(text.length+value.length)*2];
     return value;
 }
@@ -233,9 +191,8 @@ _Static_assert(sizeof(TextSpan)==4*sizeof(Key),"TextKit requires 64-bit ranges")
 #define DISPLAY_SPANS ranges.bytes,ranges.length/sizeof(Key),fences.bytes,fences.length/sizeof(Key)
 static NSRange mapped(NSRange r,BOOL toSource){
     extern void fullbleed_map_range(const Key *,size_t,const Key *,size_t,Key *,size_t,bool);
-    Key range[]={r.location,r.length};
-    fullbleed_map_range(DISPLAY_SPANS,range,2,toSource);
-    return NSMakeRange(range[0],range[1]);
+    fullbleed_map_range(DISPLAY_SPANS,(Key *)&r,2,toSource);
+    return r;
 }
 static NSRange safeRange(NSRange range,NSUInteger length){
     NSUInteger a=MIN(range.location,length);
@@ -248,26 +205,10 @@ static NSRange safeRange(NSRange range,NSUInteger length){
 #include "scroller.m"
 static NSScrollView *makeEditor(BOOL source){
     NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,600,700)];
-    scroll.wantsLayer=YES;
-    scroll.automaticallyAdjustsContentInsets=NO;
-    scroll.verticalScroller=[[EditorScroller alloc] initWithFrame:NSMakeRect(0,0,15,200)];
-    scroll.hasVerticalScroller=YES;scroll.autohidesScrollers=YES;
-    scroll.borderType=NSNoBorder;scroll.drawsBackground=YES;
-    NativeText *text=[[NativeText alloc] initWithFrame:NSMakeRect(0,0,scroll.contentSize.width,scroll.contentSize.height)];
-    text.source=source;text.delegate=editorDelegate;
-    text.verticallyResizable=YES;text.horizontallyResizable=NO;
-    text.minSize=NSMakeSize(0,scroll.contentSize.height);text.maxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
-    text.autoresizingMask=NSViewWidthSizable;
-    text.textContainer.containerSize=NSMakeSize(scroll.contentSize.width,CGFLOAT_MAX);
-    text.textContainer.widthTracksTextView=YES;
-    text.textContainer.lineFragmentPadding=0;
-    text.richText=NO;text.importsGraphics=NO;text.allowsUndo=NO;
-    text.automaticQuoteSubstitutionEnabled=NO;text.automaticDashSubstitutionEnabled=NO;
-    text.automaticTextReplacementEnabled=NO;text.automaticSpellingCorrectionEnabled=NO;
-    text.automaticLinkDetectionEnabled=NO;text.usesFindBar=YES;
-    text.usesFontPanel=NO;text.drawsBackground=YES;
-    scroll.documentView=text;
-    scroll.contentView.postsBoundsChangedNotifications=YES;
+    NativeText *text=[[NativeText alloc] initWithFrame:scroll.bounds];
+    EditorScroller *bar=[[EditorScroller alloc] initWithFrame:NSMakeRect(0,0,15,200)];
+    extern void fullbleed_setup_text(NSScrollView *,NativeText *,EditorScroller *,EditorDelegate *,bool);
+    fullbleed_setup_text(scroll,text,bar,editorDelegate,source);
     [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(scrolled:) name:NSViewBoundsDidChangeNotification object:scroll.contentView];
     if(source)sourceText=text;else pageText=text;
     return scroll;
@@ -286,58 +227,28 @@ static void focusEditor(void){
     NativeText *focus=sourceScroll.hidden?pageText:sourceText;
     [focus.window makeFirstResponder:focus];
 }
+typedef struct {void *source,*preview,*editor,*reader,*window;Key tab;} EditorViews;
+EditorViews fullbleed_views(void){
+    return (EditorViews){(__bridge void *)sourceText,(__bridge void *)pageText,
+        (__bridge void *)sourceScroll,(__bridge void *)pageScroll,(__bridge void *)window,generation.unsignedLongLongValue};
+}
+void fullbleed_editor_place(NSString *side){
+    setPane(side);
+    placePanes();
+    updating=NO;
+    drawPage();
+}
 static void configureEditor(NSDictionary *cmd){
     dismissQuick();closePicker();
-    NSScrollView *visiblePane=sourceScroll.hidden?pageScroll:sourceScroll;
-    BOOL enteringSplit=![mode isEqual:@"split"] && [cmd[@"mode"] isEqual:@"split"];
-    BOOL alignTop=enteringSplit && [preferences[@"sync"] boolValue] && visiblePane.contentView.bounds.origin.y==0;
+    BOOL entering=![mode isEqual:@"split"] && [cmd[@"mode"] isEqual:@"split"];
     updating=YES;
     figurePalette=nil;palette=cmd[@"theme"];mode=cmd[@"mode"];zoom=[preferences[@"zoom"] doubleValue]/100;
     ratio=[preferences[@"ratio"] doubleValue];stacked=[preferences[@"vertical"] boolValue];reverse=[preferences[@"reverse"] boolValue];
-    sourceScroll.backgroundColor=sourceText.backgroundColor=ink(@"editor");
-    pageScroll.backgroundColor=pageText.backgroundColor=ink(@"paper");
-    for(NativeText *v in @[sourceText,pageText]){
-        v.insertionPointColor=ink(@"accent");
-        v.selectedTextAttributes=@{NSBackgroundColorAttributeName:ink(@"selected"),NSForegroundColorAttributeName:ink(@"ink")};
-        v.textColor=ink(@"ink");
-    }
     if(!page)setEditorInsets(nil);
     if(!visual())resetDraft();
-    pageText.editable=visual();pageText.selectable=YES;
-    BOOL wrap=[preferences[@"wrap"] boolValue];
-    sourceScroll.hasHorizontalScroller=!wrap;sourceText.horizontallyResizable=!wrap;
-    sourceText.textContainer.containerSize=NSMakeSize(wrap?MAX(1,sourceScroll.contentSize.width-2*gutterWidth()):CGFLOAT_MAX,CGFLOAT_MAX);
-    sourceText.textContainer.widthTracksTextView=wrap;
-    sourceText.autoresizingMask=wrap?NSViewWidthSizable:NSViewNotSizable;
-    [sourceText setFrameSize:NSMakeSize(sourceScroll.contentSize.width,sourceText.frame.size.height)];
-    setPane(cmd[@"detached"]);placePanes();
-    updating=NO;
-    drawPage();
-    // The previously hidden pane may still have a scroll offset from Visual
-    // or Preview. Restore the full margin when entering Split from the top.
-    if(alignTop){
-        NSScrollView *other=visiblePane==pageScroll?sourceScroll:pageScroll;
-        NSPoint origin=other.contentView.bounds.origin;
-        if(origin.y!=0)[other.contentView scrollToPoint:NSMakePoint(origin.x,0)];
-    }
+    extern void fullbleed_configure_views(NSDictionary *,NSString *,bool,bool,double);
+    fullbleed_configure_views(preferences,cmd[@"detached"],entering,visual(),gutterWidth());
     focusEditor();
-}
-Key fullbleed_editor_position(Key *selection,size_t n,double *offsets,size_t count){
-    if(!generation || n!=2 || count!=4)return 0;
-    NSRange r=sourceText.selectedRange;
-    NSPoint a=sourceScroll.contentView.bounds.origin,b=pageScroll.contentView.bounds.origin;
-    selection[0]=r.location;selection[1]=r.length;
-    offsets[0]=a.x;offsets[1]=a.y;offsets[2]=b.x;offsets[3]=b.y;
-    return generation.unsignedLongLongValue;
-}
-void fullbleed_scroll_editor(double x,double y,double px,double py){
-    updating=YES;
-    [window.contentView layoutSubtreeIfNeeded];
-    [sourceText.layoutManager ensureLayoutForTextContainer:sourceText.textContainer];
-    [pageText.layoutManager ensureLayoutForTextContainer:pageText.textContainer];
-    [sourceScroll.contentView scrollToPoint:NSMakePoint(x,y)];
-    [pageScroll.contentView scrollToPoint:NSMakePoint(px,py)];
-    updating=NO;
 }
 void fullbleed_load_editor(Key tab,STR(body),STR(path),Key start,Key length){
     resetDraft();

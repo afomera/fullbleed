@@ -32,6 +32,10 @@ priv fn low_surrogate(c:u16) -> bool {c>=0xdc00 && c<=0xdfff}
 // can share either half of a surrogate pair. Undo must replace both.
 @export("fullbleed_edit_bounds")
 pub fn edit_bounds(before:[u16],after:[u16],mut bounds:[u64]) {
+    changed_units(before,after,mut bounds)
+}
+
+priv fn changed_units(before:[u16],after:[u16],mut bounds:[u64]) {
     if bounds.len()<3 {return}
     let first:u64=0
     let last=before.len()
@@ -113,4 +117,46 @@ test "fence mapping clamps empty code, excludes rendered diagrams and honors hea
     assert fence_position(spans,8,true).is_none()
     assert inside_fence(spans,12,true) && !inside_fence(spans,12,false)
     assert in_draft(spans,12,27) && !in_draft(spans,12,28)
+}
+
+priv extern service LineIndex {
+    @objc("getCharacters:range:") fn copy(text:Cocoa,@ptr mut out:[u16],move r:CocoaRange)
+    @objc_class("NSData") fn data_class() -> Cocoa
+    @objc("dataWithBytes:length:") fn data(cls:Cocoa,@ptr values:[u64],n:u64) -> Cocoa
+}
+
+priv fn characters16(text:Cocoa) -> Vec<u16> needs {LineIndex,Canvas} {
+    let n=Canvas.length(text)
+    let buf:Vec<u16> =Vec.filled(n,0)
+    if n>0 {LineIndex.copy(text,mut buf.slice_mut(0,n),CocoaRange {length:n})}
+    move buf
+}
+
+@export("fullbleed_index_lines")
+pub fn index_lines(text:Cocoa,previous:u64,manager:u64) -> Cocoa {
+    provide {LineIndex,Canvas,Typesetter,EditorKit} {
+        line_index(text,previous,manager)
+    }
+}
+
+priv fn line_index(text:Cocoa,previous:u64,manager:u64) -> Cocoa needs {LineIndex,Canvas,Typesetter,EditorKit} {
+    let units=characters16(text)
+    if previous!=0 {
+        let last=Cocoa {raw:previous}
+        let before=characters16(last)
+        let bounds:Vec<u64> =[0,0,0]
+        changed_units(before,units,mut bounds)
+        let old=CocoaRange {start:bounds[0],length:bounds[1]-bounds[0]}
+        let replacement=CocoaRange {start:bounds[0],length:bounds[2]-bounds[0]}
+        remember_edit(Cocoa {raw:manager},replacement,Typesetter.substring(last,old),CocoaRange {start:bounds[1]})
+    }
+    index_units(units)
+}
+
+priv fn index_units(units:[u16]) -> Cocoa needs {LineIndex} {
+    let starts:Vec<u64> =[0]
+    for i in 0..units.len() {
+        if units[i]==10 {starts.push(i+1)}
+    }
+    LineIndex.data(LineIndex.data_class(),starts,starts.len()*8)
 }

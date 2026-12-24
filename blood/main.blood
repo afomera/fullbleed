@@ -13,9 +13,17 @@ priv extern service Mac {
     fn editor_language() = "fullbleed_editor_language"
     fn export_page(name:[u8]) = "fullbleed_export_page"
     fn print_page() = "fullbleed_print_page"
-    fn editor_position(mut selection:[u64],mut offsets:[f64]) -> u64 = "fullbleed_editor_position"
+    fn views() -> EditorSurfaces = "fullbleed_views"
+    fn updating(value:bool) = "fullbleed_updating"
+    @objc("selectedRange") fn selection(view:Cocoa) -> CocoaRange
+    @objc("contentView") fn content(view:Cocoa) -> Cocoa
+    @objc("bounds") fn bounds(view:Cocoa) -> CocoaRect
+    @objc("layoutSubtreeIfNeeded") fn layout(view:Cocoa)
+    @objc("ensureLayoutForTextContainer:") fn ensure(layout:Cocoa,container:Cocoa)
+    @objc("layoutManager") fn manager(view:Cocoa) -> Cocoa
+    @objc("textContainer") fn container(view:Cocoa) -> Cocoa
+    @objc("scrollToPoint:") fn scroll(clip:Cocoa,move pt:CocoaPoint)
     fn load_editor(id:u64,body:[u8],path:[u8],start:u64,length:u64) = "fullbleed_load_editor"
-    fn scroll_editor(x:f64,y:f64,px:f64,py:f64) = "fullbleed_scroll_editor"
     fn find_focus(open:bool) -> u64 = "fullbleed_find_focus"
     fn find_begin(body:[u8]) -> u64 = "fullbleed_find_begin"
     fn find_current() -> bool = "fullbleed_find_current"
@@ -27,11 +35,14 @@ priv extern service Mac {
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
     fn agent_listener() -> i32 = "fullbleed_agent_listener"
     fn agent_epoch() -> u64 = "fullbleed_agent_epoch"
-    fn agent_selection(id:u64,body:[u8]) -> u64 = "fullbleed_agent_selection"
-    fn agent_apply(plan:[u8]) -> u64 = "fullbleed_agent_apply"
-    fn theme_snapshot() -> u64 = "fullbleed_theme_snapshot"
+    fn agent_draft() -> AgentDraft = "fullbleed_agent_draft"
+    fn agent_apply(move range:CocoaRange,text:Cocoa,move selected:CocoaRange) = "fullbleed_agent_apply"
+    fn local_themes() -> Cocoa = "fullbleed_local_themes"
+    fn gallery() -> u64 = "fullbleed_gallery"
+    fn dark() -> bool = "fullbleed_is_dark"
+    fn enqueue(event:Cocoa) = "fullbleed_enqueue"
+    @objc("allValues") fn all_values(dict:Cocoa) -> Cocoa
     fn theme_folder() -> u64 = "fullbleed_theme_folder"
-    fn theme_pair(day:[u8],night:[u8]) = "fullbleed_theme_pair"
     fn prepare() = "fullbleed_prepare"
     fn start(host:u64) = "fullbleed_start"
     fn picker_catalog() -> u64 = "fullbleed_picker_catalog"
@@ -297,7 +308,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     configure(mut s)
 }
 
-priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
+priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
     if e.op=="popover" {s.popup=move e.popup;return}
     if e.op=="pickerOpen" {s.languages.open=true;s.languages.raise=true;return}
     if e.op=="pickerClose" {s.languages.open=false;return}
@@ -412,7 +423,7 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+priv fn run() -> u8 needs {Mac,Foundation,EditorKit,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     Mac.prepare()
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
@@ -505,5 +516,5 @@ pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
+    provide {Mac,Foundation,EditorKit,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
 }

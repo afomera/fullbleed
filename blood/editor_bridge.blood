@@ -103,10 +103,6 @@ priv fn remember_edit(manager:Cocoa,range:CocoaRange,old:Cocoa,selection:CocoaRa
     if group {EditorKit.end(manager)}
 }
 
-@export("fullbleed_remember_edit")
-pub fn save_undo(manager:u64,move range:CocoaRange,old:Cocoa,move selection:CocoaRange) {
-    provide {EditorKit} {remember_edit(Cocoa {raw:manager},range,old,selection)}
-}
 
 priv fn edit_text(v:EditorViews,r:CocoaRange,input:Cocoa,selection:CocoaRange,mut draft:[u64]) needs {EditorKit,Foundation} {
     let current=EditorKit.string(v.source)

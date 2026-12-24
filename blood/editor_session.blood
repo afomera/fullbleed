@@ -21,10 +21,14 @@ priv fn remember_position(mut d:Document,id:u64,selection:[u64],offsets:[f64]) {
 // example, a save prompt for a background tab). Never borrow another tab's
 // selection when a delayed editor callback arrives.
 priv fn capture_position(mut d:Document) needs {Mac} {
-    let selection:Vec<u64> =[0,0]
-    let offsets:Vec<f64> =[0.0,0.0,0.0,0.0]
-    let id=Mac.editor_position(mut selection.slice_mut(0,2),mut offsets.slice_mut(0,4))
-    remember_position(mut d,id,selection,offsets)
+    let e=Mac.views()
+    if e.tab==0 || e.tab!=d.generation {return}
+    let r=Mac.selection(e.source)
+    let a=Mac.bounds(Mac.content(e.editor))
+    let b=Mac.bounds(Mac.content(e.reader))
+    let selection:Vec<u64> =[r.start,r.length]
+    let offsets:Vec<f64> =[a.x,a.y,b.x,b.y]
+    remember_position(mut d,e.tab,selection,offsets)
 }
 
 priv fn present_editor(mut d:Document) needs {Mac} {
@@ -32,7 +36,13 @@ priv fn present_editor(mut d:Document) needs {Mac} {
     Mac.load_editor(d.generation,d.source,d.path,pos.start,pos.length)
     // Drawing must establish the final TextKit geometry before scrolling.
     paint_document(mut d,true)
-    Mac.scroll_editor(pos.source_x,pos.source_y,pos.page_x,pos.page_y)
+    let e=Mac.views()
+    Mac.updating(true)
+    Mac.layout(Mac.content(e.window))
+    for text in [e.source,e.preview] {Mac.ensure(Mac.manager(text),Mac.container(text))}
+    Mac.scroll(Mac.content(e.editor),CocoaPoint {x:pos.source_x,y:pos.source_y})
+    Mac.scroll(Mac.content(e.reader),CocoaPoint {x:pos.page_x,y:pos.page_y})
+    Mac.updating(false)
 }
 
 test "editor positions follow tabs through reorder, close, reopen and replacement" {

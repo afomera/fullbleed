@@ -32,11 +32,17 @@ priv fn bind_listener(lock:std.os.Fd,path:str,uid:u32) -> std.os.Fd needs {std.o
     move fd
 }
 
+priv extern service AgentHome {
+    fn directory() -> Cocoa = "NSHomeDirectory"
+}
+
 @export("fullbleed_agent_access")
-pub fn agent_access(mut pair:[i32],raw:[u8],enabled:bool) -> bool {
+pub fn agent_access(mut pair:[i32],testing:bool,enabled:bool) -> bool {
     if pair.len()!=2 {return false}
-    let path=std.text.from_utf8_slice(raw) ?? return false
-    provide {std.os.Libc} {
+    provide {std.os.Libc,AgentHome,Foundation,std.sys.SystemEnv} {
+        let path=if testing {std.sys.Env.var("FULLBLEED_SOCKET") ?? ""}
+            else {std.path.join(cocoa_text(AgentHome.directory()),"Library/Caches/app.fullbleed/agent.sock")}
+        if path.is_empty() {return !enabled}
         if enabled {return pair[0]>=0 || start_listener(mut pair,path)}
         if pair[0]>=0 {
             std.os.unlink_quiet(path)

@@ -27,8 +27,29 @@ priv fn tab_for_id(s:State,id:u64) -> Option<u64> {
     .None
 }
 
-@derive(std.Json)
+// Synchronous borrowed pointers. Read the selection from the live TextKit
+// view only after verifying that the published draft still matches.
+@repr(C) @derive(Copy)
+priv struct AgentDraft {tab:u64,source:Cocoa,shown:Cocoa,version:Cocoa}
 priv struct AgentSelection {revision:str,from:u64,to:u64,text:str}
+
+priv fn agent_selection(d:Document) -> Option<AgentSelection> needs {Mac,Foundation,EditorKit} {
+    let draft=Mac.agent_draft()
+    if draft.tab!=d.generation || draft.source.raw==0 || draft.shown.raw==0 || draft.version.raw==0 {return .None}
+    if EditorKit.marked(draft.source) || EditorKit.marked(draft.shown) {return .None}
+    let text=EditorKit.string(draft.source)
+    if !EditorKit.equal(text,ns(d.source)) {return .None}
+    let selected=EditorKit.selected(draft.source)
+    let fragment=EditorKit.substring(text,selected)
+    .Some(AgentSelection {revision:cocoa_text(draft.version),from:selected.start,
+        to:selected.start+selected.length,text:cocoa_text(fragment)})
+}
+
+priv fn agent_change(change:Change) -> str needs {Mac,Foundation} {
+    Mac.agent_apply(CocoaRange {start:change.start,length:change.length},ns(change.text),
+        CocoaRange {start:change.caret,length:change.selected})
+    cocoa_text(Mac.agent_draft().version)
+}
 
 // Every socket caller, including clients that bypass the CLI, goes through
 // the same command table before it can activate tabs, edit or install themes.
@@ -44,7 +65,7 @@ priv fn request_error(req:std.json.Value,access:u64) -> str {
     ""
 }
 
-priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,std.sys.Fs,std.sys.Random} {
+priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
     if s.channel.client<0 || s.channel.serial!=index || !s.channel.waiting {return}
     if s.channel.epoch!=Mac.agent_epoch() {
         agent_reply(mut s.channel,problem("Access changed."))
@@ -57,7 +78,7 @@ priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,std.sys.Fs,std
     agent_reply(mut s.channel,move result)
 }
 
-priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
+priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
     let op=field_text(req,"op")
     if op.starts_with("theme") {return agent_theme(s,req)}
     if op=="new" {file_action(mut s,"newTab","")}
@@ -77,7 +98,7 @@ priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,std.sys
     }
     let d=s.doc
     let id=d.generation
-    let sel=std.json.decode<AgentSelection>(read(Mac.agent_selection(id,d.source))) ?? return problem("Editor changed or busy. Read again.")
+    let sel=agent_selection(d) ?? return problem("Editor changed or busy. Read again.")
     if op=="read" || op=="new" || op=="activate" {
         let result="{\"id\":$id,\"name\":${quote_json(d.name)},\"path\":${quote_json(d.path)},\"dirty\":${std.json.encode(d.dirty)},\"revision\":${quote_json(sel.revision)}"
         if op=="read" {
@@ -89,7 +110,7 @@ priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,std.sys
     let plan=agent_plan(d.source,sel.revision,req,sel.from,sel.to-sel.from)
     let change=std.json.decode<Change>(plan) ?? return plan
     let length=units(d.source)-change.length+units(change.text)
-    let version=read(Mac.agent_apply(plan))
+    let version=agent_change(change)
     "{\"id\":$id,\"revision\":${quote_json(version)},\"length\":$length}"
 }
 
@@ -155,8 +176,8 @@ priv struct ThemeInfo {name:str,dark:bool,installed:bool}
 @derive(std.Json)
 priv struct ThemeListing {themes:Vec<ThemeInfo>,appearance:str,active:str,light:str,dark:str}
 
-priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
-    let state=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return problem("Cannot read theme library.")
+priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
+    let state=theme_snapshot() ?? return problem("Cannot read theme library.")
     let active=s.themes[s.theme].name.clone()
     let appearance=if s.system {"System"} else {active.clone()}
     let op=field_text(req,"op")
@@ -177,7 +198,7 @@ priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std
         let install:Vec<Theme> = [day,night]
         let plan=install_themes(state.local,install)
         if !plan.error.is_empty() {return problem(plan.error)}
-        Mac.theme_pair(plan.names[0],plan.names[1])
+        set_theme_pair(plan.names[0],plan.names[1])
         return "{\"appearance\":\"System\",\"light\":${quote_json(plan.names[0])},\"dark\":${quote_json(plan.names[1])}}"
     }
     let name=field_text(req,"name")

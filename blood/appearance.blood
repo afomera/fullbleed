@@ -56,7 +56,7 @@ priv fn edit_theme_field(mut s:State,a:Action) {
     }
 }
 
-priv fn appearance_action(mut s:State,a:Action) needs {Mac,std.sys.Fs,std.sys.Random} {
+priv fn appearance_action(mut s:State,a:Action) needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
     let selection=appearance_selection(s) ?? return
     let op=a.op
     if op=="appearance:name" || op=="appearance:hex" {edit_theme_field(mut s,a);return}
@@ -106,7 +106,7 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,std.sys.Fs,std.sys.Ra
         let model=appearance_preview(base,s.builder.values,s.rules) ?? return
         if !model.valid {return}
         let name=s.builder.name.trim().clone()
-        let snapshot=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return
+        let snapshot=theme_snapshot() ?? return
         s.builder.error=save_palette(theme_library(snapshot.local,snapshot.stock),model.draft,name)
         if !s.builder.error.is_empty() {return}
         if appearance_assign(s.builder,s.system) {choose_variant(s,name,model.draft.dark)}

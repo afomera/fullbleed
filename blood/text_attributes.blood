@@ -1,0 +1,96 @@
+namespace fullbleed
+
+// Borrow AppKit's exported attribute keys. Never depend on the private
+// spelling of the underlying NSString constants.
+@repr(C) @derive(Copy)
+priv struct AttributeKeys {
+    font:Cocoa
+    foreground:Cocoa
+    background:Cocoa
+    paragraph:Cocoa
+    tooltip:Cocoa
+    underline:Cocoa
+    strike:Cocoa
+    script:Cocoa
+}
+
+priv fn text_attrs(font:Cocoa,ink:Cocoa,background:Cocoa,style:Cocoa,tip:Cocoa,under:bool,strike:bool,script:i64) -> Cocoa needs {Typesetter} {
+    let attrs=Typesetter.dictionary(Typesetter.dictionaries())
+    let keys=Typesetter.keys()
+    if !no_object(font) {Typesetter.set(attrs,font,keys.font)}
+    if !no_object(ink) {Typesetter.set(attrs,ink,keys.foreground)}
+    if !no_object(background) {Typesetter.set(attrs,background,keys.background)}
+    if !no_object(style) {Typesetter.set(attrs,style,keys.paragraph)}
+    if !no_object(tip) {Typesetter.set(attrs,tip,keys.tooltip)}
+    if under {Typesetter.set(attrs,Typesetter.number(Typesetter.numbers(),1),keys.underline)}
+    if strike {Typesetter.set(attrs,Typesetter.number(Typesetter.numbers(),1),keys.strike)}
+    if script!=0 {Typesetter.set(attrs,Typesetter.number(Typesetter.numbers(),script),keys.script)}
+    attrs
+}
+
+priv fn syntax_span(target:Cocoa,r:CocoaRange,lang:str) needs {Typesetter,Canvas,Foundation} {
+    if r.length==0 || r.length>250000 || lang.starts_with(":") {return}
+    let tag=std.text.ascii_lower_str(lang)
+    let diff=tag=="diff" || tag=="patch" || tag=="git-diff"
+    let text=Typesetter.substring(Canvas.string(target),r)
+    let tokens=Cocoa {raw:Typesetter.tokens(ns(lang),text)}
+    if no_object(tokens) {return}
+    let keys=Typesetter.keys()
+    let green=ns("green")
+    let accent=ns("accent")
+    for i in 0..Canvas.count(tokens) {
+        let token=Canvas.at(tokens,i)
+        let start=Typesetter.integer(Canvas.at(token,0))
+        let length=Typesetter.integer(Canvas.at(token,1))
+        if start>r.length || length>r.length-start {continue}
+        let role=Canvas.at(token,2)
+        let ink=Canvas.tone(role)
+        let part=CocoaRange {start:r.start+start,length}
+        Typesetter.attribute(target,keys.foreground,ink,part)
+        if diff && (Canvas.same(role,green) || Canvas.same(role,accent)) {
+            Typesetter.attribute(target,keys.background,Canvas.alpha(ink,0.13),part)
+        }
+    }
+}
+
+priv fn cell_style(table:Cocoa,cell:TableCell,z:f64) -> Cocoa needs {Typesetter,Canvas,Foundation} {
+    if cell.row==0 && cell.col==0 {
+        Typesetter.columns(table,cell.columns)
+        Typesetter.collapse(table,true)
+        Typesetter.width(table,100.0,1)
+    }
+    let block=Typesetter.block(table,cell.row,cell.col)
+    let padding:i64=-1
+    let border:i64=0
+    Typesetter.layer(block,8.0*z,0,padding)
+    Typesetter.layer(block,1.0,0,border)
+    Typesetter.border_color(block,tone("line"))
+    Typesetter.fill_color(block,tone(cell.tone))
+    let style=Typesetter.paragraph()
+    Typesetter.blocks(style,Typesetter.singleton(Typesetter.arrays(),block))
+    style
+}
+
+priv fn object_range(r:CocoaRange) -> Cocoa needs {Typesetter} {
+    Typesetter.range(Typesetter.values(),r)
+}
+
+priv fn install_card(cards:Cocoa,record:BlockCard,range:CocoaRange,source:CocoaRange,body:CocoaRange,code:Cocoa,opening:bool) needs {Typesetter,Foundation,LineIndex,Canvas} {
+    let card=Typesetter.record(std.json.encode(record))
+    Typesetter.set(card,object_range(range),ns("range"))
+    if record.alert.is_empty() {
+        Typesetter.remove(card,ns("alert"))
+    } else {
+        let label=Typesetter.capitalized(ns(record.alert))
+        let icon=Cocoa {raw:Typesetter.icon(ns(record.symbol),label,ns(record.tone))}
+        if !no_object(icon) {Typesetter.set(card,icon,ns("icon"))}
+    }
+    if record.code {
+        Typesetter.set(card,code,ns("copy"))
+        Typesetter.set(card,index_units(characters16(code)),ns("lines"))
+        Typesetter.set(card,object_range(source),ns("source"))
+        Typesetter.set(card,object_range(body),ns("body"))
+        Typesetter.set(card,Typesetter.number(Typesetter.numbers(),if opening {1} else {0}),ns("opening"))
+    } else {Typesetter.remove(card,ns("fence"))}
+    Typesetter.add(cards,card)
+}

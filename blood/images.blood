@@ -225,6 +225,10 @@ pub fn image_plan(slot:u64,key:Cocoa,title:Cocoa,document:u64,auto_load:bool,cli
 // image attachments and rendered diagrams, even in a resized zoom window.
 @export("fullbleed_picture_zoom")
 pub fn picture_zoom(mut fit:[f64],width:f64,height:f64,view_w:f64,view_h:f64) {
+    fit_picture(mut fit,width,height,view_w,view_h)
+}
+
+priv fn fit_picture(mut fit:[f64],width:f64,height:f64,view_w:f64,view_h:f64) {
     if fit.len()!=5 {return}
     let w=std.num.max(width+40.0,view_w)
     let h=std.num.max(height+40.0,view_h)

@@ -1,43 +1,18 @@
-// Deep links only select keys in the bundled gallery. No URL supplies file paths or colors.
-static NSDictionary *galleryCatalog(void) {
+extern NSDictionary *fullbleed_gallery_catalog(NSURL *);
+extern NSDictionary *fullbleed_gallery_offer(NSString *,NSDictionary *,NSWindow *);
+static NSDictionary *galleryCatalog(void){
     static NSDictionary *catalog;
-    if(!catalog){
-        NSData *packed=[NSData dataWithContentsOfURL:[resources URLByAppendingPathComponent:@"Themes.xz"]];
-        catalog=json([packed decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZMA error:nil]);
-    }
+    if(!catalog)catalog=fullbleed_gallery_catalog(resources);
     return catalog;
 }
-Key fullbleed_copy_json(STR(bytes)){return (Key)strndup(bytes,bytesLen);}
-extern Key fullbleed_gallery_offer(STR(url),const void *,size_t);
-static NSDictionary *galleryOffer(NSString *url){
-    NSData *raw=[NSJSONSerialization dataWithJSONObject:galleryCatalog() options:0 error:nil];
-    return bloodJSON(fullbleed_gallery_offer(FB_TEXT(url),raw.bytes,raw.length));
-}
-Key fullbleed_theme_snapshot(void){
-    NSDictionary *catalog=galleryCatalog();
-    buffer=[NSJSONSerialization dataWithJSONObject:@{@"local":themes(),@"stock":[catalog[@"palettes"] allValues]?:@[],
-        @"rules":catalog[@"contrast"]?:@[]} options:0 error:nil];
-    return buffer.length;
-}
-void fullbleed_theme_pair(STR(day),STR(night)){
-    enqueue(@{@"op":@"pair",@"text":@"System",@"prefs":@{@"light_theme":READ(day),@"dark_theme":READ(night)},
-              @"themes":themes(),@"dark":@(dark())});
-}
-static void offerTheme(NSString *url){
-    if(window.attachedSheet)return;
-    NSDictionary *offer=galleryOffer(url);
-    if(!offer)return;
-    NSAlert *alert=[NSAlert new];
-    alert.messageText=offer[@"message"];
-    alert.informativeText=offer[@"info"];
-    [alert addButtonWithTitle:offer[@"button"]];
-    [alert addButtonWithTitle:@"Cancel"];
-    NSImageView *sample=[[NSImageView alloc] initWithFrame:NSMakeRect(0,0,170,78)];
-    sample.image=[[NSImage alloc] initWithData:data(offer[@"image"])];
-    sample.wantsLayer=YES;sample.layer.cornerRadius=8;sample.layer.masksToBounds=YES;
-    alert.accessoryView=sample;
+static NSDictionary *galleryOffer(NSString *url){return fullbleed_gallery_offer(url,galleryCatalog(),nil);}
+static void offerTheme(NSString *url){fullbleed_gallery_offer(url,galleryCatalog(),window);}
+void fullbleed_gallery_sheet(NSAlert *alert,NSArray *palettes){
     [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response){
-        if(response!=NSAlertFirstButtonReturn)return;
-        enqueue(@{@"op":@"installThemes",@"themes":offer[@"palettes"]});
+        if(response==NSAlertFirstButtonReturn)enqueue(@{@"op":@"installThemes",@"themes":palettes});
     }];
 }
+Key fullbleed_copy_json(STR(bytes)){return (Key)strndup(bytes,bytesLen);}
+NSArray *fullbleed_local_themes(void){return themes();}
+NSDictionary *fullbleed_gallery(void){return galleryCatalog();}
+bool fullbleed_is_dark(void){return dark();}
