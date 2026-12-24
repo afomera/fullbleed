@@ -5,7 +5,7 @@ import re
 import shutil
 import struct
 import subprocess
-import zlib
+import lzma
 
 root = Path(__file__).resolve().parents[1]
 out = root / '.build/syntax'
@@ -164,11 +164,16 @@ for pattern in regexes:
     raw.extend(pattern.encode())
     raw.append(0)
 offsets.append(len(raw))
-blob = zlib.compress(raw,9)
+# Place the regex index after the patterns on a uint32 boundary.
+raw.extend(bytes(-len(raw) % 4))
+index_start = len(raw) // 4
+raw.extend(struct.pack('<%dI' % len(offsets), *offsets))
+blob = lzma.compress(raw)
+assert lzma.decompress(blob) == raw
 with (out/'rules.h').open('w') as f:
     print('#define RAW_SIZE',len(raw),file=f)
     print('#define RX_COUNT',len(regexes),file=f)
-    print('static const uint32_t offsets[] = {',','.join(map(str,offsets)),'};',file=f)
+    print('#define INDEX_START',index_start,file=f)
     print('static const unsigned char packed[] = {',file=f)
     for i in range(0,len(blob),32):
         print(','.join(map(str,blob[i:i+32]))+',',file=f)

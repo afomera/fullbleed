@@ -1,0 +1,60 @@
+namespace fullbleed
+
+// WCAG 2.2, solid sRGB. Compare before formatting the displayed ratios.
+priv fn linear_channel(channel:u32) -> f64 {
+    let c=channel.to_f64()/255.0
+    if c<=0.04045 {c/12.92} else {std.f64.pow((c+0.055)/1.055,2.4)}
+}
+priv fn luminance(color:u32) -> f64 {
+    0.2126*linear_channel(color/65536)+0.7152*linear_channel((color/256)%256)+0.0722*linear_channel(color%256)
+}
+priv fn contrast_ratio(a:u32,b:u32) -> f64 {
+    let x=luminance(a)+0.05
+    let y=luminance(b)+0.05
+    if x>=y {x/y} else {y/x}
+}
+
+@derive(std.Json)
+priv struct ContrastRule {kind:str,on:Vec<str>,colors:Vec<str>}
+@derive(std.Json)
+priv struct ContrastCheck {
+    foreground:str
+    background:str
+    kind:str
+    ratio:f64
+    aa:bool
+    aaa:Option<bool>
+}
+
+@export("fullbleed_theme_hex")
+pub fn theme_hex(raw:[u8]) -> bool {
+    hex(std.text.from_utf8_slice(raw) ?? "")<=0xffffff
+}
+
+@export("fullbleed_contrast")
+pub fn contrast(input:[u8],groups:[u8]) -> u64 {
+    let palette=std.json.Cursor.new(input)
+    let rules=std.json.decode_bytes<Vec<ContrastRule>>(groups) ?? return 0
+    let checks:Vec<ContrastCheck> =[]
+    for rule in rules {
+        let icon=rule.kind=="icon"
+        for bg in rule.on {
+            let b=hex(palette.str_or(bg,"") ?? "")
+            for fg in rule.colors {
+                let a=hex(palette.str_or(fg,"") ?? "")
+                if a>0xffffff || b>0xffffff {return 0}
+                let ratio=contrast_ratio(a,b)
+                checks.push(ContrastCheck {foreground:fg.clone(),background:bg.clone(),kind:rule.kind.clone(),ratio,
+                    aa:if icon {ratio>=3.0} else {ratio>=4.5},aaa:if icon {.None} else {.Some(ratio>=7.0)}})
+            }
+        }
+    }
+    provide {Mac} {Mac.copy_json(std.json.encode(checks))}
+}
+
+test "WCAG contrast uses linear sRGB and unrounded thresholds" {
+    assert contrast_ratio(0,0xffffff)==21.0
+    assert contrast_ratio(0x777777,0xffffff)<4.5
+    assert contrast_ratio(0x767676,0xffffff)>4.5
+    assert contrast_ratio(0x123456,0x123456)==1.0
+}

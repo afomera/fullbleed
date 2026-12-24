@@ -15,44 +15,69 @@ static NSString *hexColor(NSColor *c) {
 - (BOOL)isFlipped {return YES;}
 @end
 
+#include "settingsform.m"
 #include "shortcuts.m"
+#include "settingsnav.m"
+
+static NSDictionary *galleryCatalog(void);
+static NSArray *installPalettes(NSArray *);
+static void useThemePair(NSString *,NSString *);
+
+#include "themebuilder.m"
 
 @interface Sample : NSButton
 @property NSDictionary *palette;
+@property NSArray *pair;
 @end
 @implementation Sample
 - (void)drawRect:(NSRect)r {
-    NSRect area=NSInsetRect(self.bounds,3,3);
-    NSBezierPath *clip=[NSBezierPath bezierPathWithRoundedRect:area xRadius:9 yRadius:9];
+    NSRect area=NSInsetRect(self.bounds,4,4);
+    NSBezierPath *clip=[NSBezierPath bezierPathWithRoundedRect:area xRadius:8 yRadius:8];
     [NSGraphicsContext saveGraphicsState];
     [clip addClip];
-    for (int i=0;i<2;i++) {
-        BOOL system=[self.title isEqual:@"System"];
-        NSDictionary *t=system?self.palette[@(i)]:self.palette;
+    CGFloat half=NSWidth(area)/2;
+    for(int i=0;i<2;i++){
+        NSDictionary *t=self.pair?self.pair[i]:self.palette;
+        CGFloat x=NSMinX(area)+i*half,y=NSMinY(area);
         [rgb(t[i?@"paper":@"editor"]) setFill];
-        NSRectFill(NSMakeRect(i*75,0,75,80));
-        [rgb(t[@"bar"]) setFill];NSRectFill(NSMakeRect(i*75,0,75,17));
-        for (int k=0;k<4;k++){
-            [[rgb(t[k?@"muted":@"accent"]) colorWithAlphaComponent:k?.52:1] setFill];
-            CGFloat width=k==0?35:k==3?39:53;
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(13+i*72,25+k*10,width,k?3:5) xRadius:1.5 yRadius:1.5] fill];
+        NSRectFill(NSMakeRect(x,y,half,NSHeight(area)));
+        [rgb(t[@"bar"]) setFill];NSRectFill(NSMakeRect(x,y,half,16));
+        [rgb(t[@"line"]) setFill];NSRectFill(NSMakeRect(x,y+15,half,1));
+        NSRectFill(NSMakeRect(NSMidX(area),y+16,1,NSHeight(area)-16));
+        NSArray *colors=i?@[@"accent",@"muted",@"muted",@"muted"]:@[@"accent",@"violet",@"blue",@"green"];
+        for(int k=0;k<4;k++){
+            CGFloat width=(half-18)*(k==0?.68:k==3?.58:k==2?.92:1);
+            [[rgb(t[colors[k]]) colorWithAlphaComponent:k==0?1:i?.45:.78] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x+9,y+24+k*10,width,k?3:5) xRadius:1.5 yRadius:1.5] fill];
         }
     }
-    for(int i=0;i<3;i++) {
+    for(int i=0;i<3;i++){
         [@[NSColor.systemRedColor,NSColor.systemYellowColor,NSColor.systemGreenColor][i] setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(11+6*i,8,4,4)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(12+6*i,10,4,4)] fill];
     }
     [NSGraphicsContext restoreGraphicsState];
-    BOOL selected=[self.title isEqual:appearance];
-    [(selected?NSColor.controlAccentColor:NSColor.separatorColor) setStroke];
-    clip.lineWidth=selected?3:1;[clip stroke];
+    [NSColor.separatorColor setStroke];[clip stroke];
+    if([self.title isEqual:appearance] || self.highlighted){
+        [NSColor.controlAccentColor setStroke];
+        NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1.5,1.5) xRadius:10 yRadius:10];
+        ring.lineWidth=2.5;[ring stroke];
+    }
 }
 @end
 
-@interface Settings : NSWindowController <NSToolbarDelegate>
+@interface Settings : NSWindowController
+@property SettingsNavigation *nav;
+@property NSView *content;
 @property NSString *page;
+@property SettingsForm *form;
+@property NSSegmentedControl *position, *separate;
+@property NSSlider *ratioSlider;
+@property NSTextField *ratioLabel, *ratioValue;
+@property NSButton *balance;
 @property NSPopUpButton *themeList;
-@property NSMutableDictionary *wells;
+@property NSArray<NSPopUpButton *> *pairPickers;
+@property NSArray *pair;
+@property ThemeBuilder *builder;
 @property NSTextField *nameField;
 @property NSMutableDictionary *controls;
 @property NSArray *catalog;
@@ -60,45 +85,11 @@ static NSString *hexColor(NSColor *c) {
 @end
 static Settings *settings;
 @implementation Settings
-- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)t {return pages();}
-- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)t {return pages();}
-- (NSArray *)toolbarSelectableItemIdentifiers:(NSToolbar *)t {return pages();}
-- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSString *)key willBeInsertedIntoToolbar:(BOOL)insert {
-    NSToolbarItem *item=[[NSToolbarItem alloc] initWithItemIdentifier:key];
-    item.label=key;
-    item.target=self;item.action=@selector(tab:);
-    NSString *sym=@[@"gearshape",@"paintpalette",@"square.and.pencil",@"rectangle.split.2x1",@"keyboard"][[pages() indexOfObject:key]];
-    item.image=[NSImage imageWithSystemSymbolName:sym accessibilityDescription:key];
-    return item;
-}
-- (void)tab:(NSToolbarItem *)item {[self select:item.itemIdentifier];}
-- (void)add:(NSView *)v rect:(NSRect)r {
-    v.frame=r;
-    [self.window.contentView addSubview:v];
-}
-- (NSTextField *)label:(NSString *)text x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width strong:(BOOL)strong {
-    NSTextField *label=[NSTextField labelWithString:text];
-    label.font=[NSFont systemFontOfSize:13 weight:strong?NSFontWeightSemibold:NSFontWeightRegular];
-    [self add:label rect:NSMakeRect(x,y,width,21)];
-    return label;
-}
-- (void)group:(NSString *)title y:(CGFloat)y h:(CGFloat)h {
-    [self label:title x:26 y:y width:400 strong:YES];
-    NSBox *box=[NSBox new];box.boxType=NSBoxCustom;box.cornerRadius=10;
-    box.fillColor=[NSColor.labelColor colorWithAlphaComponent:0.032];
-    box.borderColor=[NSColor.labelColor colorWithAlphaComponent:0.09];box.borderWidth=1;
-    [self add:box rect:NSMakeRect(24,y+24,482,h)];
-}
-- (NSButton *)button:(NSString *)name action:(SEL)action x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w {
-    NSButton *b=[NSButton buttonWithTitle:name target:self action:action];
-    [self add:b rect:NSMakeRect(x,y,w,30)];
-    return b;
-}
-- (void)toggle:(NSString *)key title:(NSString *)title y:(CGFloat)y {
-    [self label:title x:40 y:y+4 width:348 strong:NO];
-    NSSwitch *sw=[NSSwitch new];sw.target=self;sw.action=@selector(change:);sw.identifier=key;sw.accessibilityLabel=title;
+- (void)toggle:(NSString *)key title:(NSString *)title {
+    NSSwitch *sw=[NSSwitch new];sw.controlSize=NSControlSizeSmall;
+    sw.target=self;sw.action=@selector(change:);sw.identifier=key;
     sw.state=[preferences[key] boolValue]?NSControlStateValueOn:NSControlStateValueOff;
-    [self add:sw rect:NSMakeRect(448,y,42,26)];
+    [self.form setting:title help:nil control:sw width:0];
     self.controls[key]=sw;
 }
 - (void)change:(NSControl *)sender {
@@ -110,10 +101,35 @@ static Settings *settings;
     preferences=p;
     enqueue(@{@"op":@"prefs",@"prefs":p});
 }
-- (void)layoutAction:(NSButton *)b {
-    enqueue(@{@"op":b.identifier});
+- (void)positionChanged:(NSSegmentedControl *)sender {
+    NSInteger n=sender.selectedSegment;
+    if([mode isEqual:@"start"]){
+        NSMutableDictionary *p=preferences.mutableCopy;
+        p[@"vertical"]=@(n>=2);p[@"reverse"]=@(n==0 || n==2);
+        enqueue(@{@"op":@"prefs",@"prefs":p});
+    }else enqueue(@{@"op":@[@"left",@"right",@"top",@"bottom"][n]});
+}
+- (void)separateChanged:(NSSegmentedControl *)sender {
+    enqueue(@{@"op":@[@"dock",@"detachWrite",@"detachRead"][sender.selectedSegment]});
+}
+- (void)resizePanes:(NSControl *)sender {
+    NSInteger value=sender==self.balance?50:sender.integerValue;
+    self.ratioValue.stringValue=[NSString stringWithFormat:@"%ld%%",(long)value];
+    enqueue(@{@"op":@"ratio",@"line":@(value)});
+}
+- (void)refreshPanes {
+    self.ratioLabel.stringValue=[preferences[@"vertical"] boolValue]?@"Editor height":@"Editor width";
+    self.ratioSlider.accessibilityLabel=self.ratioLabel.stringValue;
+    self.position.selectedSegment=([preferences[@"vertical"] boolValue]?2:0)+([preferences[@"reverse"] boolValue]?0:1);
+    self.separate.selectedSegment=[detached isEqual:@"write"]?1:[detached isEqual:@"read"]?2:0;
+    self.separate.enabled=![mode isEqual:@"start"];
+    NSInteger value=[preferences[@"ratio"] integerValue];
+    self.ratioSlider.integerValue=value;
+    self.ratioValue.stringValue=[NSString stringWithFormat:@"%ld%%",(long)value];
+    self.balance.enabled=value!=50;
 }
 - (void)openFolder:(id)sender {[NSWorkspace.sharedWorkspace openURL:themeFolder];}
+- (void)browseThemes:(id)sender {external([NSURL URLWithString:@"https://fullbleed.app/themes/"]);}
 - (void)choose:(NSControl *)control {
     NSString *name=control ? ([control isKindOfClass:Sample.class]?[(Sample *)control title]:self.themeList.titleOfSelectedItem) : appearance;
     if(!name) name=appearance;
@@ -123,72 +139,137 @@ static Settings *settings;
     enqueue(@{@"op":@"theme",@"text":name,@"themes":list,@"dark":@(dark())});
     [self select:@"Appearance"];
 }
+- (NSDictionary *)systemTheme:(BOOL)night {
+    NSString *name=preferences[night?@"dark_theme":@"light_theme"];
+    for(NSDictionary *theme in self.catalog)
+        if([name isEqual:theme[@"name"]] && [theme[@"dark"] boolValue]==night)return theme;
+    return self.catalog[night?1:0];
+}
 - (NSDictionary *)active {
-    NSString *name=[appearance isEqual:@"System"]?(dark()?@"Dark":@"Light"):appearance;
-    for (NSDictionary *t in self.catalog) if([name isEqual:t[@"name"]]) return t;
+    if([appearance isEqual:@"System"])return self.pair[dark()?1:0];
+    for (NSDictionary *t in self.catalog) if([appearance isEqual:t[@"name"]]) return t;
     return self.catalog[1];
+}
+- (void)chooseVariant:(NSPopUpButton *)sender {
+    NSDictionary *choice=sender.selectedItem.representedObject;
+    if(!choice)return;
+    NSString *name=choice[@"name"];
+    if(![self.catalog containsObject:choice]){
+        name=installPalettes(@[choice]).firstObject;
+        if(!name){[self select:@"Appearance"];return;}
+    }
+    useThemePair(sender.tag?self.pair[0][@"name"]:name,sender.tag?name:self.pair[1][@"name"]);
+}
+- (NSPopUpButton *)variantPicker:(BOOL)night {
+    NSPopUpButton *picker=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    picker.tag=night;picker.target=self;picker.action=@selector(chooseVariant:);
+    NSDictionary *palettes=galleryCatalog()[@"palettes"];
+    NSDictionary *partner=nil;
+    for(NSDictionary *family in [galleryCatalog()[@"families"] allValues]){
+        if([palettes[family[night?@"light":@"dark"]] isEqual:self.pair[!night]]){
+            partner=palettes[family[night?@"dark":@"light"]];break;
+        }
+    }
+    NSMutableArray *choices=[NSMutableArray array];
+    for(NSDictionary *t in self.catalog)if([t[@"dark"] boolValue]==night)[choices addObject:t];
+    NSArray *stock=[palettes.allValues sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES]]];
+    for(NSDictionary *t in stock)if([t[@"dark"] boolValue]==night && ![choices containsObject:t])[choices addObject:t];
+    if(partner && [choices containsObject:partner]){
+        [choices removeObject:partner];[choices insertObject:partner atIndex:0];
+        [picker.menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Matching theme"]];
+    }else partner=nil;
+    for(NSDictionary *t in choices){
+        NSString *title=t[@"name"];
+        if(![self.catalog containsObject:t] && [[self.catalog valueForKey:@"name"] containsObject:title])
+            title=[title stringByAppendingString:@" (Gallery)"];
+        NSMenuItem *item=[picker.menu addItemWithTitle:title action:nil keyEquivalent:@""];
+        item.representedObject=t;
+        if([t isEqual:self.pair[night]])[picker selectItem:item];
+        if(t==partner)[picker.menu addItem:NSMenuItem.separatorItem];
+    }
+    [self.form setting:night?@"Dark mode":@"Light mode" help:nil control:picker width:228];
+    return picker;
 }
 - (void)create:(id)sender {
     NSString *name=[self.nameField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if(!name.length || [name isEqual:@"System"] || [[[themes() valueForKey:@"name"] valueForKey:@"lowercaseString"] containsObject:name.lowercaseString]){
-        self.feedback.stringValue=@"Give this theme a unique name.";return;
+    if(!self.builder.save.enabled)return;
+    NSDictionary *draft=self.builder.preview.colors;
+    NSString *problem=saveTheme(draft,name);
+    if(problem){self.feedback.stringValue=problem;return;}
+    if(self.builder.pairToggle.state==NSControlStateValueOn){
+        BOOL night=[draft[@"dark"] boolValue];
+        useThemePair(night?self.pair[0][@"name"]:name,night?name:self.pair[1][@"name"]);
+    }else{
+        appearance=name;
+        [self choose:nil];
     }
-    NSMutableDictionary *theme=[self.active mutableCopy];
-    theme[@"name"]=name;
-    for (NSString *key in self.wells) theme[key]=hexColor([(NSColorWell *)self.wells[key] color]);
-    theme[@"dark"]=([rgb(theme[@"paper"]) colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].whiteComponent<0.55)?@YES:@NO;
-    NSURL *target=[themeFolder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".json"]];
-    NSError *err=nil;
-    NSData *bytes=[NSJSONSerialization dataWithJSONObject:theme options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&err];
-    if(![bytes writeToURL:target options:NSDataWritingAtomic error:&err]){
-        self.feedback.stringValue=err.localizedDescription;return;
-    }
-    appearance=name;
-    [self choose:nil];
 }
 - (void)appearancePage {
     self.catalog=themes();
-    self.wells=[NSMutableDictionary dictionary];
-    int x=27;
-    for(NSString *name in @[@"System",@"Light",@"Dark"]){
-        Sample *b=[Sample buttonWithTitle:name target:self action:@selector(choose:)];
-        b.bordered=NO;b.palette=[name isEqual:@"System"]?@{@0:self.catalog[0],@1:self.catalog[1]}:self.catalog[[name isEqual:@"Dark"]?1:0];
-        [self add:b rect:NSMakeRect(x,14,150,76)];
-        NSTextField *l=[self label:name x:x y:94 width:150 strong:[name isEqual:appearance]];
-        l.alignment=NSTextAlignmentCenter;
-        x+=163;
+    self.pair=@[[self systemTheme:NO],[self systemTheme:YES]];
+    self.pairPickers=nil;
+    NSArray *names=@[@"System",@"Light",@"Dark"];
+    if(![names containsObject:appearance])names=[names arrayByAddingObject:appearance];
+    CGFloat gap=10,width=floor((settingsWidth-2*margin+gap)/names.count)-gap;
+    CGFloat x=(settingsWidth-(width+gap)*names.count+gap)/2;
+    for(NSString *name in names){
+        Sample *sample=[Sample buttonWithTitle:name target:self action:@selector(choose:)];
+        sample.bordered=NO;
+        if([name isEqual:@"System"])sample.pair=self.pair;
+        else sample.palette=[name isEqual:@"Light"]?self.catalog[0]:[name isEqual:@"Dark"]?self.catalog[1]:self.active;
+        sample.frame=NSMakeRect(x,self.form.cursor,width,78);
+        sample.autoresizingMask=NSViewMinXMargin|NSViewMaxXMargin;
+        sample.accessibilityLabel=name;
+        sample.accessibilityValue=[name isEqual:appearance]?@"Selected":@"";
+        sample.toolTip=name;
+        [self.form addSubview:sample];
+        NSTextField *label=formLabel(name,[name isEqual:appearance]);
+        label.alignment=NSTextAlignmentCenter;label.lineBreakMode=NSLineBreakByTruncatingTail;
+        placeControl(self.form,label,x,self.form.cursor+91,width);
+        label.autoresizingMask=sample.autoresizingMask;
+        x+=width+gap;
     }
-    [self group:@"Theme library" y:130 h:52];
+    self.form.cursor+=119;
+    [self.form section:@"Theme library"];
     self.themeList=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [self.themeList addItemWithTitle:@"System"];
     [self.themeList addItemsWithTitles:[self.catalog valueForKey:@"name"]];
     [self.themeList selectItemWithTitle:appearance];
     self.themeList.target=self;self.themeList.action=@selector(choose:);
-    [self add:self.themeList rect:NSMakeRect(36,166,225,29)];
-    [self button:@"Open Folder…" action:@selector(openFolder:) x:274 y:165 w:130];
-    NSButton *reload=[self button:@"Reload" action:@selector(choose:) x:404 y:165 w:90];
-    reload.toolTip=@"Reload JSON themes from disk";
-    [self group:@"Create a theme from the current palette" y:228 h:138];
-    NSArray *keys=@[@"editor",@"paper",@"ink",@"accent",@"violet",@"green"];
-    NSArray *labels=@[@"Editor",@"Preview",@"Text",@"Accent",@"Keyword",@"String"];
-    int i=0;
-    for(NSString *key in keys){
-        NSColorWell *well=[NSColorWell new];
-        well.color=rgb(self.active[key]);
-        well.toolTip=labels[i];
-        [self add:well rect:NSMakeRect(51+i*77,267,45,27)];
-        NSTextField *label=[self label:labels[i] x:36+i*77 y:299 width:75 strong:NO];
-        label.font=[NSFont systemFontOfSize:11];label.alignment=NSTextAlignmentCenter;
-        label.textColor=NSColor.secondaryLabelColor;
-        self.wells[key]=well;i++;
+    self.themeList.autoresizingMask=NSViewWidthSizable;
+    self.themeList.accessibilityLabel=@"Current theme";
+    Form *row=[self.form row:52];
+    NSButton *browse=[NSButton buttonWithTitle:@"Browse Themes" target:self action:@selector(browseThemes:)];
+    browse.image=[NSImage imageWithSystemSymbolName:@"arrow.up.right" accessibilityDescription:nil];
+    browse.imagePosition=NSImageTrailing;
+    NSButton *folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:@"Open Themes Folder"] target:self action:@selector(openFolder:)];
+    NSButton *reload=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"arrow.clockwise" accessibilityDescription:@"Reload Themes"] target:self action:@selector(choose:)];
+    folder.toolTip=@"Show themes in Finder";reload.toolTip=@"Reload themes from disk";
+    CGFloat edge=trailing(row,reload,NSWidth(row.bounds),34);
+    edge=trailing(row,folder,edge,34);
+    edge=trailing(row,browse,edge,0);
+    placeControl(row,self.themeList,0,NSMidY(row.bounds),edge-3);
+    if([appearance isEqual:@"System"]){
+        self.pairPickers=@[[self variantPicker:NO],[self variantPicker:YES]];
+        [self.form note:@"FullBleed switches themes when macOS changes appearance."];
     }
+
+    [self.form section:@"Theme builder"];
+    row=[self.form row:354];
+    self.builder=[[ThemeBuilder alloc] initWithWidth:NSWidth(row.bounds) themes:availableThemes(self.catalog) active:self.active];
+    [row addSubview:self.builder];
+    row=[self.form row:52];
     self.nameField=[NSTextField new];self.nameField.placeholderString=@"New theme name";
+    self.nameField.autoresizingMask=NSViewWidthSizable;
+    self.nameField.accessibilityLabel=@"New theme name";
+    self.nameField.target=self;self.nameField.action=@selector(create:);
     self.nameField.bezelStyle=NSTextFieldRoundedBezel;
-    [self add:self.nameField rect:NSMakeRect(40,340,318,26)];
-    [self button:@"Save Theme" action:@selector(create:) x:365 y:337 w:126];
-    self.feedback=[self label:@"All colors are available in the theme’s JSON file." x:27 y:402 width:480 strong:NO];
-    self.feedback.textColor=NSColor.secondaryLabelColor;
-    self.feedback.font=[NSFont systemFontOfSize:12];
+    NSButton *save=[NSButton buttonWithTitle:@"Save Theme" target:self action:@selector(create:)];
+    self.builder.save=save;
+    edge=trailing(row,save,NSWidth(row.bounds),0);
+    edge=trailing(row,self.builder.pairToggle,edge,160);
+    placeControl(row,self.nameField,0,NSMidY(row.bounds),edge-3);
+    self.feedback=[self.form note:@"Save a new copy. The original theme stays unchanged."];
 }
 - (UTType *)markdownType {
     UTType *type=[UTType typeWithFilenameExtension:@"md"];
@@ -231,47 +312,33 @@ static Settings *settings;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{sender.title=label;});
 }
 - (void)generalPage {
-    [self group:@"Markdown files" y:20 h:100];
+    [self.form section:@"Documents"];
+    [self toggle:@"start_screen" title:@"Show start screen on launch"];
+    [self toggle:@"remote_images" title:@"Load remote images automatically"];
     UTType *type=self.markdownType;
     NSURL *app=type?[NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type]:nil;
     BOOL ours=[app.URLByResolvingSymlinksInPath isEqual:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath];
-    [self label:@"Default Markdown editor" x:40 y:66 width:257 strong:NO];
-    NSButton *b=[self button:ours?@"Default Editor":@"Make Default…" action:@selector(makeDefault:) x:333 y:58 w:160];
-    b.enabled=!ours && type!=nil;
-    [self label:@"Open .md, .markdown, .mdown and .mkd files from Finder." x:40 y:105 width:453 strong:NO].textColor=NSColor.secondaryLabelColor;
-    [self toggle:@"remote_images" title:@"Load remote images automatically" y:135];
-    [self group:@"Local agents" y:175 h:211];
-    [self label:@"CLI and MCP access" x:40 y:217 width:241 strong:NO];
+    NSButton *button=[NSButton buttonWithTitle:ours?@"Default Editor":@"Make Default…" target:self action:@selector(makeDefault:)];
+    button.enabled=!ours && type!=nil;
+    [self.form setting:@"Default Markdown editor" help:@"Open Markdown files from Finder in FullBleed." control:button width:0];
+
+    [self.form section:@"Local agents"];
     NSPopUpButton *access=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [access addItemsWithTitles:@[@"Off",@"Read Only",@"Read & Edit"]];
     [access selectItemAtIndex:agentAccess];access.target=self;access.action=@selector(access:);
-    [self add:access rect:NSMakeRect(333,208,160,30)];
-    NSTextField *help=[NSTextField wrappingLabelWithString:@"When enabled, programs running as you can list tabs and read the active draft, including unsaved text. Editing also lets them switch tabs and change text. You decide when to save."];
-    help.textColor=NSColor.secondaryLabelColor;
-    [self add:help rect:NSMakeRect(40,257,437,76)];
-    [self button:@"Copy MCP Config" action:@selector(copyCommand:) x:36 y:348 w:174].tag=1;
-    [self button:@"Copy CLI Path" action:@selector(copyCommand:) x:333 y:348 w:160];
+    [self.form setting:@"CLI and MCP access" help:nil control:access width:154];
+    for(int i=0;i<2;i++){
+        NSButton *copy=[NSButton buttonWithTitle:i?@"Copy Path":@"Copy Config" target:self action:@selector(copyCommand:)];
+        copy.image=[NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:nil];
+        copy.imagePosition=NSImageLeading;copy.tag=i?0:1;
+        [self.form setting:i?@"Command-line tool":@"MCP server" help:nil control:copy width:132];
+    }
+    [self.form note:@"Local tools with access can list tabs and read the active draft, including unsaved text. Read & Edit also lets them switch tabs, change drafts, and save or apply themes. You control when documents are saved."];
 }
 - (void)editorPage {
-    [self group:@"Writing" y:16 h:215];
-    [self label:@"Text size" x:40 y:56 width:200 strong:NO];
-    NSPopUpButton *scale=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    for(int n=70;n<=180;n+=10){
-        [scale addItemWithTitle:[NSString stringWithFormat:@"%d%%",n]];scale.lastItem.tag=n;
-    }
-    [scale selectItemWithTag:[preferences[@"zoom"] integerValue]];
-    scale.identifier=@"zoom";scale.target=self;scale.action=@selector(change:);
-    [self add:scale rect:NSMakeRect(359,49,134,30)];
-    [self toggle:@"numbers" title:@"Show line numbers in source" y:88];
-    [self toggle:@"code_numbers" title:@"Show line numbers in code blocks" y:121];
-    [self toggle:@"wrap" title:@"Wrap long lines" y:154];
-    [self toggle:@"current" title:@"Highlight the current line" y:187];
-    [self toggle:@"slash" title:@"Enable / commands in Source and Visual" y:220];
-    [self group:@"Documents" y:266 h:136];
+    [self.form section:@"Documents"];
     for(NSString *key in @[@"initial",@"editor"]){
         BOOL layout=[key isEqual:@"initial"];
-        CGFloat y=layout?298:338;
-        [self label:layout?@"Start in":@"Default editor" x:40 y:y+7 width:234 strong:NO];
         NSPopUpButton *picker=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
         NSArray *titles=layout?@[@"Edit",@"Split",@"Preview"]:@[@"Source",@"Visual"];
         NSArray *values=layout?@[@"edit",@"split",@"read"]:@[@"write",@"visual"];
@@ -281,80 +348,141 @@ static Settings *settings;
             if([preferences[key] isEqual:values[i]])[picker selectItemAtIndex:i];
         }
         picker.identifier=key;picker.target=self;picker.action=@selector(change:);
-        [self add:picker rect:NSMakeRect(335,y,158,30)];
+        [self.form setting:layout?@"Open documents in":@"Default editor" help:nil control:picker width:154];
     }
-    [self toggle:@"tabs" title:@"Open documents in tabs" y:383];
+    [self toggle:@"tabs" title:@"Open documents in tabs"];
+
+    [self.form section:@"Writing"];
+    NSPopUpButton *scale=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    for(int n=70;n<=180;n+=10){
+        [scale addItemWithTitle:[NSString stringWithFormat:@"%d%%",n]];scale.lastItem.tag=n;
+    }
+    [scale selectItemWithTag:[preferences[@"zoom"] integerValue]];
+    scale.identifier=@"zoom";scale.target=self;scale.action=@selector(change:);
+    self.controls[@"zoom"]=scale;
+    [self.form setting:@"Text size" help:nil control:scale width:154];
+    [self toggle:@"numbers" title:@"Show line numbers in Source"];
+    [self toggle:@"code_numbers" title:@"Show line numbers in code blocks"];
+    [self toggle:@"wrap" title:@"Wrap long lines"];
+    [self toggle:@"current" title:@"Highlight the current line"];
+    [self toggle:@"slash" title:@"Enable slash commands in Source and Visual"];
 }
 - (void)panesPage {
-    [self group:@"Preview position" y:22 h:160];
-    int n=0;
-    for(NSString *op in @[@"left",@"right",@"top",@"bottom"]){
-        NSButton *b=[self button:op.capitalizedString action:@selector(layoutAction:) x:35+n*116 y:63 w:111];
-        b.identifier=op;
-        b.image=[NSImage imageWithSystemSymbolName:[@"rectangle." stringByAppendingFormat:@"%@half.filled",op] accessibilityDescription:op];
-        b.imagePosition=NSImageLeading;
-        if([op isEqual:[preferences[@"vertical"] boolValue]?([preferences[@"reverse"] boolValue]?@"top":@"bottom"):([preferences[@"reverse"] boolValue]?@"left":@"right")])b.bezelColor=NSColor.controlAccentColor;
-        n++;
+    [self.form section:@"Split view"];
+    self.position=[NSSegmentedControl segmentedControlWithLabels:@[@"Left",@"Right",@"Top",@"Bottom"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(positionChanged:)];
+    for(int i=0;i<4;i++){
+        NSString *sym=[NSString stringWithFormat:@"rectangle.%@half.filled",[[self.position labelForSegment:i] lowercaseString]];
+        [self.position setImage:[NSImage imageWithSystemSymbolName:sym accessibilityDescription:nil] forSegment:i];
+        [self.position setImageScaling:NSImageScaleProportionallyDown forSegment:i];
     }
-    [self label:@"Drag the dotted grip in Split to move Preview to any edge." x:40 y:111 width:456 strong:NO];
-    [self toggle:@"sync" title:@"Synchronize scrolling" y:163];
-    [self group:@"Windows" y:235 h:111];
-    int i=0;
-    for(NSString *op in @[@"detachWrite",@"detachRead",@"dock",@"balance"]){
-        NSString *name=@[@"Pop Out Editor",@"Pop Out Preview",@"Dock Panes",@"Balance Panes"][i];
-        [self button:name action:@selector(layoutAction:) x:35+i%2*231 y:272+i/2*47 w:227].identifier=op;i++;
-    }
-    NSTextField *help=[self label:@"Drag the divider to resize. Double-click the line to balance." x:27 y:389 width:480 strong:NO];
-    help.textColor=NSColor.secondaryLabelColor;help.font=[NSFont systemFontOfSize:12];
+    self.position.segmentDistribution=NSSegmentDistributionFillEqually;
+    [self.form setting:@"Preview position" help:nil control:self.position width:340];
+    Form *row=[self.form row:46];
+    self.ratioLabel=formLabel(@"Editor width",NO);
+    placeControl(row,self.ratioLabel,0,NSMidY(row.bounds),120);
+    self.balance=[NSButton buttonWithTitle:@"Balance" target:self action:@selector(resizePanes:)];
+    CGFloat right=trailing(row,self.balance,NSWidth(row.bounds),0);
+    self.ratioValue=formLabel(@"50%",NO);
+    self.ratioValue.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+    self.ratioValue.textColor=NSColor.secondaryLabelColor;
+    self.ratioValue.alignment=NSTextAlignmentRight;
+    right=trailing(row,self.ratioValue,right,38);
+    self.ratioSlider=[NSSlider sliderWithValue:50 minValue:20 maxValue:80 target:self action:@selector(resizePanes:)];
+    self.ratioSlider.autoresizingMask=NSViewWidthSizable;
+    self.ratioSlider.continuous=YES;
+    placeControl(row,self.ratioSlider,146,NSMidY(row.bounds),right-146);
+    [self toggle:@"sync" title:@"Synchronize scrolling"];
+    [self.form note:@"Drag the grip to move Preview. Double-click the divider to balance the panes."];
+    [self.form section:@"Windows"];
+    self.separate=[NSSegmentedControl segmentedControlWithLabels:@[@"None",@"Editor",@"Preview"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(separateChanged:)];
+    self.separate.segmentDistribution=NSSegmentDistributionFillEqually;
+    [self.form setting:@"Open in a separate window" help:nil control:self.separate width:243];
+    [self.form note:[mode isEqual:@"start"]?@"Open a document to move a pane to a separate window.":
+        @"Close the separate window to bring the panes back together."];
+    [self refreshPanes];
 }
 - (void)select:(NSString *)page {
     self.page=page;
     self.window.title=page;
-    self.window.toolbar.selectedItemIdentifier=page;
-    self.window.contentView=[[Form alloc] initWithFrame:NSMakeRect(0,0,530,440)];
+    [self.nav highlight:page];
     self.controls=[NSMutableDictionary dictionary];
+    self.form=[SettingsForm new];
+    NSView *content=self.form;
     if ([page isEqual:@"Appearance"]) [self appearancePage];
     else if ([page isEqual:@"General"]) [self generalPage];
     else if ([page isEqual:@"Editor"]) [self editorPage];
-    else if ([page isEqual:@"Shortcuts"]) self.window.contentView=[[ShortcutPane alloc] initWithFrame:NSMakeRect(0,0,530,440)];
+    else if ([page isEqual:@"Shortcuts"]) content=[[ShortcutPane alloc] initWithFrame:NSMakeRect(0,0,settingsWidth,480)];
     else [self panesPage];
+    if(content==self.form)[content setFrameSize:NSMakeSize(settingsWidth,self.form.cursor+22)];
+
+    NSScrollView *scroll=self.nav.detail;
+    self.content=content;
+    BOOL shortcuts=[content isKindOfClass:ShortcutPane.class];
+    SettingsDocument *doc=[[SettingsDocument alloc] initWithFrame:NSMakeRect(0,0,scroll.contentSize.width,shortcuts?scroll.contentSize.height:NSHeight(content.frame))];
+    doc.page=content;
+    [doc addSubview:content];
+    doc.autoresizingMask=NSViewWidthSizable|(shortcuts?NSViewHeightSizable:0);
+    scroll.documentView=doc;
+    [doc scrollPoint:NSZeroPoint];
+    doc.needsLayout=YES;
+    [self.window recalculateKeyViewLoop];
+    if(shortcuts && self.window.firstResponder!=self.nav.table)[self.window makeFirstResponder:((ShortcutPane *)content).search];
+
 }
 @end
 
 static void updateSettings(void) {
     if(!settings.window.isVisible) return;
-    settings.window.appearance=window.appearance;
-    if ([settings.page isEqual:@"Panes"]) [settings select:@"Panes"];
-    else if ([settings.page isEqual:@"Appearance"]) {
-        if(![settings.themeList.titleOfSelectedItem isEqual:appearance]) [settings select:@"Appearance"];
-    } else {
-        for (NSString *key in settings.controls) [(NSSwitch *)settings.controls[key] setState:[preferences[key] boolValue]?NSControlStateValueOn:NSControlStateValueOff];
+    if ([settings.page isEqual:@"Panes"]) {
+        if(settings.separate.enabled==[mode isEqual:@"start"])[settings select:@"Panes"];
+        else [settings refreshPanes];
+    } else if ([settings.page isEqual:@"Appearance"]) {
+        if(![settings.themeList.titleOfSelectedItem isEqual:appearance] ||
+           ([appearance isEqual:@"System"] && (![settings.pair[0][@"name"] isEqual:preferences[@"light_theme"]] ||
+                                               ![settings.pair[1][@"name"] isEqual:preferences[@"dark_theme"]])))
+            [settings select:@"Appearance"];
+    }
+    for (NSString *key in settings.controls){
+        NSControl *control=settings.controls[key];
+        if([control isKindOfClass:NSPopUpButton.class])[(NSPopUpButton *)control selectItemWithTag:[preferences[key] integerValue]];
+        else [(NSSwitch *)control setState:[preferences[key] boolValue]?NSControlStateValueOn:NSControlStateValueOff];
     }
 }
 static void showSettings(void) {
     if (!settings) {
-        NSWindow *w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,530,440)
-            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+        NSWindow *w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,784,510)
+            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
         w.releasedWhenClosed=NO;
         settings=[[Settings alloc] initWithWindow:w];
-        NSToolbar *bar=[[NSToolbar alloc] initWithIdentifier:@"FullBleedSettings"];
-        bar.delegate=settings;bar.displayMode=NSToolbarDisplayModeIconAndLabel;
-        w.toolbarStyle=NSWindowToolbarStylePreference;
-        w.toolbar=bar;
-        [w setContentSize:NSMakeSize(530,440)];
+        settings.page=@"General";
+        settings.nav=[SettingsNavigation new];
+        settings.nav.onSelect=^(NSString *page){if(![settings.page isEqual:page])[settings select:page];};
+        [settings.nav install:w];
         [w center];
         if (testing) [w setFrameOrigin:NSMakePoint(-5000,-3000)];
+        else [w setFrameAutosaveName:@"FullBleedSettingsWindow"];
     }
     settings.window.appearance=window.appearance;
-    [settings select:settings.page?:@"Appearance"];
+    if(!settings.window.visible){
+        settings.nav.search.stringValue=@"";
+        [settings.nav filter];
+        [settings select:settings.page];
+    }
     [settings showWindow:nil];
 }
 static BOOL closeSettings(void) {
     if(!settings.window.isKeyWindow) return NO;
     [settings close];return YES;
 }
+static BOOL searchSettings(void) {
+    if(!settings.window.isKeyWindow) return NO;
+    [settings.nav.search selectText:nil];
+    return YES;
+}
 static void testBindings(NSString *op) {
-    ShortcutPane *pane=(ShortcutPane *)settings.window.contentView;
+    ShortcutPane *pane=(ShortcutPane *)settings.content;
     NSButton *button=pane.buttons[@"read"];
     if (!button) {fprintf(stderr,"TEST FAIL Shortcut list missing Preview\n");return;}
     if ([op isEqual:@"checkBindings"]) {
@@ -394,7 +522,8 @@ static void testSettings(NSString *op) {
     } else if ([op isEqual:@"close"]) [settings close];
     else if ([op isEqual:@"custom"]) {
         settings.nameField.stringValue=@"Test theme";
-        [(NSColorWell *)settings.wells[@"accent"] setColor:rgb(@"#5080ff")];
+        NSColorWell *well=settings.builder.wells[@"accent"];
+        well.color=rgb(@"#5080ff");[settings.builder changed:well];
         [settings create:nil];
     } else if ([op isEqual:@"numbers"] || [op isEqual:@"code_numbers"] || [op isEqual:@"slash"] || [op isEqual:@"tabs"]) {
         NSSwitch *sw=settings.controls[op];sw.state=!sw.state;

@@ -15,6 +15,7 @@ function update() {
   theme.title = light ? 'Use dark mode' : 'Use light mode'
   theme.setAttribute('aria-label', theme.title)
   document.querySelector('meta[name=theme-color]').content = light ? '#faf8f3' : '#0e0d0e'
+  if (!shot) return
   for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
   document.querySelector('#shortcut').textContent = views[mode][0]
   document.querySelector('#caption').textContent = views[mode][1]
@@ -245,4 +246,4 @@ function pinball(button, reduced) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) reset() })
   return {ball, launch}
 }
-paperStack(document.querySelector('.art'))
+if (document.querySelector('.art')) paperStack(document.querySelector('.art'))

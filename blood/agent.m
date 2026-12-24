@@ -7,6 +7,37 @@
 #import <unistd.h>
 #import <fcntl.h>
 
+// Blood's socket address currently represents IP endpoints. Return an owned
+// descriptor for a Darwin Unix-domain connection and let Blood handle all I/O.
+int fullbleed_cli_connect(STR(path)){
+    struct sockaddr_un addr={.sun_family=AF_UNIX,.sun_len=sizeof(addr)};
+    if(!pathLen || pathLen>=sizeof(addr.sun_path) || memchr(path,0,pathLen))return -1;
+    memcpy(addr.sun_path,path,pathLen);
+    int fd=socket(AF_UNIX,SOCK_STREAM,0);
+    if(fd<0)return -1;
+    int one=1;
+    struct timeval timeout={10,0};
+    setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+    if(connect(fd,(struct sockaddr *)&addr,sizeof(addr))<0){close(fd);return -1;}
+    return fd;
+}
+bool fullbleed_cli_open(STR(files)){
+    @autoreleasepool {
+        NSMutableArray *args=[NSMutableArray arrayWithObjects:@"-a",NSBundle.mainBundle.bundlePath,nil];
+        for(NSString *file in json(data(READ(files)))){
+            NSURL *url=[NSURL fileURLWithPath:file].URLByResolvingSymlinksInPath;
+            NSNumber *regular=nil;
+            [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
+            if(!regular.boolValue)return false;
+            [args addObject:url.path];
+        }
+        NSTask *task=[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/open"] arguments:args error:nil terminationHandler:nil];
+        [task waitUntilExit];return task && task.terminationStatus==0;
+    }
+}
+
 static dispatch_source_t listener;
 
 static NSUInteger agentSerial;
@@ -47,16 +78,66 @@ static void agentResponse(NSDictionary *cmd) {
     for (NSDictionary *tab in cmd[@"tabs"]) if ([tab[@"id"] isEqual:cmd[@"active"]]) active=tab;
     answer(serial,nativeAgent(agentRequest,active));
 }
+static NSDictionary *themeAgent(NSDictionary *request) {
+    NSArray *local=themes(),*library=availableThemes(local);
+    NSString *op=request[@"op"];
+    if([op isEqual:@"themes"]){
+        NSMutableArray *items=[NSMutableArray array];
+        for(NSDictionary *t in library)
+            [items addObject:@{@"name":t[@"name"],@"dark":t[@"dark"],@"installed":@([local containsObject:t])}];
+        return @{@"themes":items,@"appearance":appearance,@"active":palette[@"name"]?:@"",
+                 @"light":preferences[@"light_theme"]?:@"Light",@"dark":preferences[@"dark_theme"]?:@"Dark"};
+    }
+    if([op isEqual:@"theme_pair"]){
+        NSDictionary *day=namedTheme(library,request[@"light"]),*night=namedTheme(library,request[@"dark"]);
+        if(!day || !night || [day[@"dark"] boolValue] || ![night[@"dark"] boolValue])
+            return failure(@"Choose one light theme and one dark theme from themes.");
+        NSArray *names=installPalettes(@[day,night]);
+        if(!names)return failure(@"Could not install the pair.");
+        useThemePair(names[0],names[1]);
+        return @{@"appearance":@"System",@"light":names[0],@"dark":names[1]};
+    }
+    NSString *name=request[@"name"];
+    if([op isEqual:@"theme_use"]){
+        if(![@"System" isEqual:name]){
+            NSDictionary *theme=namedTheme(library,name);
+            if(!theme)return failure(@"Unknown theme. Use themes to list names.");
+            name=installPalettes(@[theme]).firstObject;
+            if(!name)return failure(@"Could not install the theme.");
+        }
+        enqueue(@{@"op":@"theme",@"text":name,@"themes":themes(),@"dark":@(dark())});
+        return @{@"appearance":name};
+    }
+    NSMutableDictionary *draft=[namedTheme(library,request[@"base"]) mutableCopy];
+    if(!draft)return failure(@"Choose a base from themes.");
+    NSDictionary *colors=request[@"colors"];
+    if(![colors isKindOfClass:NSDictionary.class])return failure(@"Expected color overrides.");
+    for(NSString *key in colors){
+        if(!draft[key] || [key isEqual:@"name"] || [key isEqual:@"dark"] || !themeHex(colors[key]))
+            return failure(@"Use palette color keys and #RRGGBB values.");
+        draft[key]=colors[key];
+    }
+    if([op isEqual:@"theme_create"]){
+        if(![name isKindOfClass:NSString.class])return failure(@"Expected a theme name.");
+        name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *problem=saveTheme(draft,name);
+        if(problem)return failure(problem);
+        draft[@"name"]=name;
+        enqueue(@{@"op":@"theme",@"text":appearance,@"themes":themes(),@"dark":@(dark())});
+    }
+    return @{@"palette":draft,@"contrast":themeContrast(draft)};
+}
+extern Key fullbleed_command_access(const char *,size_t);
 static void processAgent(NSUInteger serial,id request) {
     if (!currentAgent(serial)) return;
     if (![request isKindOfClass:NSDictionary.class]) {answer(serial,failure(@"Invalid request."));return;}
     NSString *op=request[@"op"];
-    if (![@[@"list",@"read",@"activate",@"new",@"append",@"replace"] containsObject:op]) {
-        answer(serial,failure(@"Unknown command."));return;
-    }
-    if (agentAccess!=2 && ![op isEqual:@"list"] && ![op isEqual:@"read"]) {
+    Key required=[op isKindOfClass:NSString.class]?fullbleed_command_access(op.UTF8String,[op lengthOfBytesUsingEncoding:NSUTF8StringEncoding]):0;
+    if(!required){answer(serial,failure(@"Unknown command."));return;}
+    if(agentAccess<required){
         answer(serial,failure(@"Read only. Choose Read & Edit in Settings → General."));return;
     }
+    if([op hasPrefix:@"theme"]){answer(serial,themeAgent(request));return;}
     NSNumber *target=request[@"id"]?:@0;
     if (![target isKindOfClass:NSNumber.class] || target.doubleValue!=target.unsignedIntValue) {
         answer(serial,failure(@"Invalid tab ID."));return;

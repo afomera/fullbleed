@@ -50,12 +50,15 @@ priv struct Heading { level:u64, line:u64, title:str }
 
 @derive(std.Json)
 priv struct Preferences {
+    light_theme:str="Light"
+    dark_theme:str="Dark"
+    start_screen:bool=true
     zoom:u64=100
     sync:bool=true
     numbers:bool=true
     code_numbers:bool=true
     slash:bool=true
-    remote_images:bool=false
+    remote_images:bool=true
     wrap:bool=true
     current:bool=true
     vertical:bool=false
@@ -72,6 +75,7 @@ priv struct FileEntry { path:str, depth:u64, folder:bool=false, expanded:bool=fa
 @derive(std.Json)
 priv struct Event {
     op:str
+    keys:Vec<str> = []
     entries:Vec<FileEntry> = []
     prefs:Preferences=Preferences {}
     text:str=""
@@ -117,9 +121,9 @@ priv fn file_name(path:str) -> str {
     parts[parts.len()-1].clone()
 }
 
-priv fn load_document(mut d:Document,path:str,body:str,sample:bool) {
+priv fn load_document(mut d:Document,path:str,body:str) {
     let source=body.replace("\r\n","\n").replace("\r","\n")
-    let name=if sample {"Welcome.md"} else if path.is_empty() {"Untitled.md"} else {file_name(path)}
+    let name=if path.is_empty() {"Untitled.md"} else {file_name(path)}
     let count=word_count(source)
     let generation=d.generation+1
     d=Document {name:move name,path:path.clone(),crlf:body.contains("\r\n"),words:count,
@@ -148,6 +152,9 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    starting:bool=false
+    start_keys:Vec<str> = []
+    logo:ui.ImageId=ui.ImageId.none()
     doc:Document=Document {}
     others:Vec<Document> = []
     closed:Vec<Document> = []
@@ -192,10 +199,16 @@ priv fn remember(mut s:State,path:str) {
 }
 
 priv fn choose_theme(mut s:State,name:str,dark:bool) {
-    s.system=true
     for i in 0..s.themes.len() {
         if s.themes[i].name==name {s.theme=i;s.system=false;return}
     }
+    // System remains the selected mode even when it resolves to a named theme.
+    s.system=true
+    let preferred=if dark {s.prefs.dark_theme.clone()} else {s.prefs.light_theme.clone()}
+    for i in 0..s.themes.len() {
+        if s.themes[i].dark==dark && s.themes[i].name==preferred {s.theme=i;return}
+    }
+    // A removed or reclassified theme only affects its own side of the pair.
     s.theme=if dark {1} else {0}
 }
 
@@ -207,13 +220,14 @@ test "theme colors accept precisely six digits" {
 
 test "switching documents isolates stale changes and undo returns to clean" {
     let d=Document {}
-    load_document(mut d,"/tmp/你好.md","one\r\ntwo",false)
+    load_document(mut d,"/tmp/你好.md","one\r\ntwo")
     assert d.name=="你好.md" && d.crlf && d.words==2
     update_document(mut d,Event {op:"change",generation:1,text:"# One\ntwo more",headings:[Heading {level:1,line:1,title:"One"}]})
     assert d.dirty && d.words==3 && current_heading(d)==1
     update_document(mut d,Event {op:"change",generation:1,text:"one\ntwo"})
     assert !d.dirty
-    load_document(mut d,"","",false)
+    load_document(mut d,"","")
+    assert d.name=="Untitled.md" && !d.dirty && d.path.is_empty()
     update_document(mut d,Event {op:"change",generation:1,text:"late"})
     assert d.source.is_empty() && d.generation==2
 }
@@ -226,6 +240,28 @@ priv fn start_layout(mut s:State) {
     }
     s.editor=if s.prefs.editor=="visual" {"visual"} else {"write"}
     s.mode=if s.prefs.initial=="edit" {s.editor.clone()} else {s.prefs.initial.clone()}
+}
+
+// Decide once, after processing files delivered by macOS during launch.
+priv fn start_document(mut s:State) {
+    s.starting=s.prefs.start_screen && s.doc.path.is_empty() && !s.doc.dirty
+    if !s.starting && s.doc.path.is_empty() && s.mode=="read" {layout(mut s,"edit")}
+}
+
+test "startup respects old preferences, explicit files and blank drafts" {
+    let s=State {prefs:std.json.decode<Preferences>("{}") ?? Preferences {start_screen:false}}
+    start_document(mut s)
+    assert s.starting && s.prefs.remote_images
+    s.prefs.initial="read"
+    s.prefs.editor="visual"
+    start_layout(mut s)
+    load_document(mut s.doc,"/tmp/Open.md","")
+    start_document(mut s)
+    assert !s.starting && s.mode=="read"
+    load_document(mut s.doc,"","")
+    s.prefs.start_screen=false
+    start_document(mut s)
+    assert !s.starting && s.mode=="visual" && s.prefs.initial=="read"
 }
 
 priv fn layout(mut s:State,op:str) {

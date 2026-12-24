@@ -1,0 +1,9 @@
+[
+  {"kind":"text","on":["editor","paper","code"],"colors":["ink","muted","accent","violet","blue","green","gold"]},
+  {"kind":"text","on":["bar","panel"],"colors":["ink","muted"]},
+  {"kind":"text","on":["hover"],"colors":["ink"]},
+  {"kind":"text","on":["selected"],"colors":["accent"]},
+  {"kind":"text","on":["button"],"colors":["buttonText"]},
+  {"kind":"icon","on":["bar","hover"],"colors":["ink","muted"]},
+  {"kind":"icon","on":["panel"],"colors":["accent","muted"]}
+]

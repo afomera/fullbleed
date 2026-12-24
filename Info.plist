@@ -7,7 +7,11 @@
 <key>CFBundleIconName</key><string>FullBleed</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>app.fullbleed.theme</string>
+<key>CFBundleURLSchemes</key><array><string>fullbleed</string></array>
+</dict></array>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDocumentTypes</key><array><dict>
 <key>CFBundleTypeName</key><string>Markdown</string>

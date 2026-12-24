@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <zlib.h>
+#include <compression.h>
 #include "rules.h"
 
 typedef uint64_t U;
@@ -19,6 +19,7 @@ typedef struct {
 static Cached cache[RX_COUNT];
 static U generation;
 static uint32_t table[RAW_SIZE/4+1];
+static const uint32_t *const offsets=table+INDEX_START;
 static OnigRegion *selected, *candidate;
 static OnigMatchParam *limits;
 static int ready;
@@ -26,8 +27,8 @@ static int ready;
 // Called serially by the main-thread TextKit renderer.
 static int prepare(void) {
     if(ready)return 1;
-    unsigned long size=RAW_SIZE;
-    if(uncompress((Bytef*)table,&size,packed,sizeof packed)!=Z_OK || size!=RAW_SIZE)return 0;
+    if(compression_decode_buffer((uint8_t *)table,sizeof table,packed,sizeof packed,
+                                 NULL,COMPRESSION_LZMA)!=RAW_SIZE)return 0;
     OnigEncoding encoding=ONIG_ENCODING_UTF8;
     if(onig_initialize(&encoding,1)!=ONIG_NORMAL)return 0;
     selected=onig_region_new();

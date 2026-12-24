@@ -27,7 +27,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Images) as server:
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         env = dict(os.environ, FULLBLEED_IMAGE_TEST=f'http://127.0.0.1:{server.server_port}')
-        subprocess.run([sys.executable, 'tests/smoke.py'], env=env, check=True)
-        assert sorted(requests) == ['/image.png', '/missing.png'], requests
+        for manual in (False, True):
+            requests.clear()
+            if manual:
+                env['FULLBLEED_MANUAL_IMAGES'] = '1'
+            subprocess.run([sys.executable, 'tests/smoke.py'], env=env, check=True)
+            assert sorted(requests) == ['/image.png', '/missing.png'], requests
     finally:
         server.shutdown()

@@ -66,6 +66,11 @@ static void attachScroll(NSScrollView *scroll,NSWindow *parent,NSRect rect,BOOL 
 }
 static void placePanes(void){
     if(!sourceScroll)return;
+    if([mode isEqual:@"start"]){
+        sourceScroll.hidden=pageScroll.hidden=YES;
+        sidebarEdge.hidden=outlineEdge.hidden=lineDivider.hidden=grip.hidden=YES;
+        return;
+    }
     NSSize size=window.contentView.bounds.size;
     slot=NSMakeRect(leftInset,bottomInset,MAX(1,size.width-leftInset-rightInset),MAX(1,size.height-topInset-bottomInset));
     if(searchBar.superview){

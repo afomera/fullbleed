@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Themes · FullBleed</title>
+<meta name="description" content="Preview light and dark themes for FullBleed. Install a theme family to follow macOS appearance, or mix and match your favorites.">
+<meta name="theme-color" content="#0e0d0e">
+<link rel="icon" href="../assets/app.png">
+<link rel="preload" href="../fonts/AtlasSans-Variable.ttf" as="font" type="font/ttf" crossorigin>
+<script>
+  try {
+    if (localStorage.getItem('fullbleed-theme') === 'light') document.documentElement.dataset.theme = 'light'
+  } catch {}
+</script>
+<link rel="stylesheet" href="../style.css">
+<script defer src="../site.js"></script>
+<link rel="stylesheet" href="gallery.css">
+<script defer src="gallery.js"></script>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="../#top"><img src="../assets/app.png" width="32" height="32" alt="">FullBleed</a>
+  <nav aria-label="Main navigation">
+    <a href="../#editor">Editor</a><a href="../#features">Features</a><a href="../#faq">FAQ</a><a aria-current="page" href="./">Themes</a>
+    <button class="theme" type="button" aria-label="Use light mode" title="Use light mode">
+      <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" fill="none" aria-hidden="true">
+        <g class="sun"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></g>
+        <path class="moon" d="M21.6 14.5A10 10 0 0 1 9.5 2.4a10 10 0 1 0 12.1 12.1Z"/>
+      </svg>
+    </button>
+    <a class="nav-download" href="../#download">Download <span aria-hidden="true">↓</span></a>
+  </nav>
+</header>
+<main id="top">
+  <section class="gallery-title wrap">
+    <div>
+      <h1>Themes<span>.</span></h1>
+      <p>Pick a theme, or install a light and dark pair<br> that switches with your Mac.</p>
+    </div>
+    <div class="fan" aria-hidden="true"></div>
+  </section>
+  <section class="wrap" aria-label="Theme gallery">
+    <div class="tools">
+      <div class="modes" role="group" aria-label="Filter themes">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-filter="light" aria-pressed="false">Light</button>
+        <button type="button" data-filter="families" aria-pressed="false">Families</button>
+      </div>
+      <label class="search"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" aria-label="Search themes" placeholder="Search themes" autocomplete="off">
+      </label>
+    </div>
+    <div id="gallery"></div>
+    <p id="status" role="status">Loading themes…</p>
+    <noscript>Enable JavaScript to preview themes or <a href="palettes.json">view all palettes as JSON</a>.</noscript>
+    <details class="help">
+      <summary>How do I install a theme?</summary>
+      <p>Choose <strong>Open in FullBleed</strong> for one fixed theme. Choose <strong>Install family</strong> and confirm <strong>Use Family</strong> to install both variants and follow your Mac’s appearance.</p>
+      <p>Want a different combination? In <strong>Settings → Appearance → System</strong>, choose a light mode theme and a dark mode theme independently. FullBleed remembers your pair even when you switch to a fixed theme.</p>
+      <p>If the link doesn’t open, <a href="../#download">get the latest FullBleed</a> or download a theme’s JSON file. In Settings → Appearance, choose Open Folder, move the file there, then click Reload and select the new theme.</p>
+    </details>
+  </section>
+</main>
+<template id="card">
+  <article class="palette">
+    <button class="sample" type="button">
+      <span class="sample-bar"><i></i><i></i><i></i><span>Field Notes.md</span><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3H3v5m9-5h5v5M3 12v5h5m9-5v5h-5"/></svg></span>
+      <span class="source" aria-hidden="true"></span>
+    </button>
+    <div class="title-row"><h2></h2><span class="swatches" aria-hidden="true"></span></div>
+    <div class="links"><a class="open">Open in FullBleed ↗</a><a class="pair" hidden>Install family ↗</a><a class="json">JSON ↓</a></div>
+  </article>
+</template>
+<dialog aria-labelledby="preview-title">
+  <div class="title-row"><h2 id="preview-title"></h2><button class="close" aria-label="Close preview">×</button></div>
+  <div class="spread">
+    <div class="source"></div>
+    <div class="rendered">
+      <h3>Field notes</h3>
+      <p>A <strong>quiet</strong> afternoon.</p>
+      <pre><b>const</b> sky = <i>'rose'</i>
+<b>let</b> light = <u>42</u>
+<em>paint</em>(sky, light)</pre>
+      <p><span>✓</span> <s>Save the sketch</s></p>
+    </div>
+  </div>
+  <div class="duo" hidden></div>
+  <details class="contrast">
+    <summary>Check WCAG contrast</summary>
+    <p>Solid palette colors only. <a href="https://www.w3.org/TR/WCAG22/#contrast-minimum">WCAG 2.2</a> requires 4.5:1 for normal text at AA, 7:1 at AAA, and 3:1 for meaningful icons at AA.</p>
+    <div class="reports"></div>
+  </details>
+  <div class="links"><a class="open">Open in FullBleed ↗</a><a class="pair" hidden>Install family ↗</a><a class="json">Download JSON ↓</a></div>
+</dialog>
+<footer class="wrap"><span>FullBleed by <a href="https://afomera.dev/">Andrea Fomera ↗</a></span><span>Set in <a href="https://afomera.dev/fonts">Atlas ↗</a></span></footer>
+</body>
+</html>

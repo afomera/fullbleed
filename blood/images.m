@@ -1,5 +1,5 @@
 // Resolve local files relative to the Markdown document. Network requests
-// only start on a click or when the user enables automatic remote images.
+// start automatically unless the user selects click-to-load in Settings.
 #import <ImageIO/ImageIO.h>
 
 static const NSUInteger imageLimit=24*1024*1024;

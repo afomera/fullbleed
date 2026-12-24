@@ -118,7 +118,7 @@ from pathlib import Path
 def words(path: Path) -> int:
     return len(path.read_text().split())
 
-print(words(Path("Welcome.md")))
+print(words(Path("Playground.md")))
 ```
 
 ```ruby

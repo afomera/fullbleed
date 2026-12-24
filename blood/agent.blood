@@ -34,6 +34,7 @@ priv fn agent_action(mut s:State,op:str,index:u64) needs {Mac} {
     if op=="activate" {
         let .Some(i)=tab_for_id(s,s.action_target) else {send("agentMissing","",index);return}
         activate(mut s,i)
+        enter_editor(mut s)
         display(mut s)
     }
     let tabs:Vec<TabInfo> = []

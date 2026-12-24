@@ -53,6 +53,14 @@ static void collectCommands(NSMenu *menu) {
         } else if (item.keyEquivalent.length) [reserved addObject:item];
     }
 }
+static void startKeys(void) {
+    NSMutableArray *keys=[NSMutableArray array];
+    for(NSString *op in @[@"new",@"open",@"openFolder"]){
+        NSArray *pair=customKeys[op]?:factoryKeys[op];
+        [keys addObject:[pair[0] length]?keyLabel(pair):@""];
+    }
+    enqueue(@{@"op":@"startKeys",@"keys":keys});
+}
 static void loadBindings(void) {
     customKeys=[NSMutableDictionary dictionary];
     NSDictionary *stored=[shortcutStore dictionaryForKey:shortcutKey];
@@ -64,6 +72,7 @@ static void loadBindings(void) {
             customKeys[key]=pair;
         assignKey(item,customKeys[key]?:factoryKeys[key]);
     }
+    startKeys();
 }
 static void installShortcuts(void) {
     commands=[NSMutableArray array];reserved=[NSMutableArray array];
@@ -87,20 +96,31 @@ static void installShortcuts(void) {
 @implementation ShortcutPane
 - (instancetype)initWithFrame:(NSRect)rect {
     if (!(self=[super initWithFrame:rect])) return nil;
-    _search=[[NSSearchField alloc] initWithFrame:NSMakeRect(24,16,482,28)];
+    CGFloat width=NSWidth(rect)-margin*2;
+    _search=[[NSSearchField alloc] initWithFrame:NSMakeRect(margin,18,width,28)];
+    _search.autoresizingMask=NSViewWidthSizable;
     _search.placeholderString=@"Search commands";_search.delegate=self;
+    _search.accessibilityLabel=@"Search commands";
     [self addSubview:_search];
-    _scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(24,56,482,320)];
-    _scroll.hasVerticalScroller=YES;_scroll.autohidesScrollers=YES;
+    NSBox *box=formBox();
+    box.frame=NSMakeRect(margin,58,width,NSHeight(rect)-119);
+    box.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    [self addSubview:box];
+    _scroll=[[NSScrollView alloc] initWithFrame:NSInsetRect(box.frame,1,1)];
+    _scroll.autoresizingMask=box.autoresizingMask;
+    _scroll.hasVerticalScroller=YES;
+    _scroll.verticalScroller.controlSize=NSControlSizeSmall;
     _scroll.drawsBackground=NO;
-    _scroll.wantsLayer=YES;_scroll.layer.cornerRadius=10;_scroll.layer.masksToBounds=YES;
-    _scroll.layer.backgroundColor=[NSColor.labelColor colorWithAlphaComponent:.035].CGColor;
+    _scroll.wantsLayer=YES;_scroll.layer.cornerRadius=9;_scroll.layer.masksToBounds=YES;
     [self addSubview:_scroll];
-    _hint=[NSTextField wrappingLabelWithString:@""];
-    _hint.frame=NSMakeRect(26,389,325,43);
-    _hint.font=[NSFont systemFontOfSize:12];[self addSubview:_hint];
-    _reset=[NSButton buttonWithTitle:@"Restore Defaults" target:self action:@selector(resetAll:)];
-    _reset.frame=NSMakeRect(355,390,153,30);[self addSubview:_reset];
+    _reset=[NSButton buttonWithTitle:@"Restore Defaults…" target:self action:@selector(resetAll:)];
+    CGFloat right=NSWidth(rect)-margin-ceil(_reset.fittingSize.width);
+    placeControl(self,_reset,right,NSHeight(rect)-32,_reset.fittingSize.width);
+    _reset.autoresizingMask=NSViewMinXMargin|NSViewMinYMargin;
+    _hint=caption(@"");
+    _hint.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin;
+    _hint.frame=NSMakeRect(margin+2,NSHeight(rect)-41,right-margin-14,38);
+    [self addSubview:_hint];
     [self rebuild:NO];
     return self;
 }
@@ -115,9 +135,10 @@ static void installShortcuts(void) {
         NSMenuItem *item=commands[self.recording.tag];
         self.recording.title=keyLabel(currentKey(item));
         self.recording.bezelColor=nil;
+        [self sizeKey:self.recording];
         self.recording=nil;
     }
-    [self message:@"Click a shortcut to change it. Changes save automatically." error:NO];
+    [self message:@"Click a shortcut to record new keys." error:NO];
 }
 - (void)viewWillMoveToWindow:(NSWindow *)next {
     if (self.window) [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -127,12 +148,20 @@ static void installShortcuts(void) {
 }
 - (void)resign:(NSNotification *)note {[self stop];}
 - (void)controlTextDidChange:(NSNotification *)note {[self rebuild:NO];}
+- (void)sizeKey:(NSButton *)button {
+    CGFloat width=MAX(54,ceil(button.fittingSize.width)+6);
+    CGFloat right=NSWidth(button.superview.bounds)-inset;
+    [button setFrameSize:NSMakeSize(width,24)];
+    [button setFrameOrigin:NSMakePoint(right-width,NSMinY(button.frame))];
+}
 - (void)rebuild:(BOOL)keepScroll {
     [self stop];
     self.reset.enabled=customKeys.count>0;
     self.buttons=[NSMutableDictionary dictionary];
     CGFloat oldY=keepScroll?self.scroll.contentView.bounds.origin.y:0;
-    Form *list=[[Form alloc] initWithFrame:NSMakeRect(0,0,466,320)];
+    NSSize viewport=self.scroll.contentSize;
+    Form *list=[[Form alloc] initWithFrame:NSMakeRect(0,0,viewport.width,viewport.height)];
+    list.autoresizingMask=NSViewWidthSizable;
     NSString *query=[self.search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     CGFloat y=0;
     NSString *last=nil;
@@ -143,35 +172,39 @@ static void installShortcuts(void) {
         NSString *label=keyLabel(currentKey(item));
         if (query.length && ![[NSString stringWithFormat:@"%@ %@ %@",group,name,label] localizedCaseInsensitiveContainsString:query]) continue;
         if (![last isEqual:group]) {
-            NSTextField *header=[NSTextField labelWithString:group.uppercaseString];
-            header.font=[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+            if(last)y+=5;
+            NSTextField *header=formLabel(group,YES);
+            header.font=[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
             header.textColor=NSColor.secondaryLabelColor;
-            header.frame=NSMakeRect(15,y+10,320,18);[list addSubview:header];
-            last=group;y+=30;
-        }
-        NSTextField *title=[NSTextField labelWithString:name];
-        title.frame=NSMakeRect(15,y+7,260,20);
-        [list addSubview:title];
+            placeControl(list,header,inset,y+18,viewport.width-2*inset);
+            last=group;y+=31;
+        }else rule(list,inset,y,viewport.width-2*inset);
+        placeControl(list,formLabel(name,NO),inset,y+18,viewport.width-188);
         NSButton *record=[NSButton buttonWithTitle:label target:self action:@selector(begin:)];
-        record.tag=i;record.frame=NSMakeRect(282,y+1,138,30);
+        record.controlSize=NSControlSizeSmall;
+        record.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        record.autoresizingMask=NSViewMinXMargin;
+        record.tag=i;record.frame=NSMakeRect(0,y+6,60,24);
         record.accessibilityLabel=[@"Shortcut for " stringByAppendingString:name];
         record.toolTip=@"Click to record. Press Delete to clear or Escape to cancel.";
         [list addSubview:record];
+        [self sizeKey:record];
         self.buttons[commandID(item)]=record;
         if (customKeys[commandID(item)]) {
             NSImage *image=[NSImage imageWithSystemSymbolName:@"arrow.counterclockwise" accessibilityDescription:@"Reset shortcut"];
             NSButton *restore=[NSButton buttonWithImage:image target:self action:@selector(resetOne:)];
-            restore.tag=i;restore.bordered=NO;restore.frame=NSMakeRect(427,y+2,28,28);
+            restore.autoresizingMask=NSViewMinXMargin;
+            restore.tag=i;restore.bordered=NO;restore.frame=NSMakeRect(viewport.width-166,y+4,28,28);
             restore.toolTip=@"Restore default shortcut";[list addSubview:restore];
         }
-        y+=33;
+        y+=36;
     }
     if (!y) {
-        NSTextField *empty=[NSTextField labelWithString:@"No matching commands"];
-        empty.frame=NSMakeRect(0,144,466,24);empty.alignment=NSTextAlignmentCenter;
-        empty.textColor=NSColor.secondaryLabelColor;[list addSubview:empty];
+        NSTextField *empty=formLabel(@"No matching commands",NO);empty.alignment=NSTextAlignmentCenter;
+        empty.textColor=NSColor.secondaryLabelColor;
+        placeControl(list,empty,0,viewport.height/2,viewport.width);
     }
-    [list setFrameSize:NSMakeSize(466,MAX(320,y+10))];
+    [list setFrameSize:NSMakeSize(viewport.width,MAX(viewport.height,y+8))];
     self.scroll.documentView=list;
     [list scrollPoint:NSMakePoint(0,oldY)];
 }
@@ -188,6 +221,7 @@ static void installShortcuts(void) {
     if ([factoryKeys[key] isEqual:pair]) [customKeys removeObjectForKey:key];
     else customKeys[key]=pair;
     assignKey(item,pair);
+    startKeys();
     [shortcutStore setObject:customKeys forKey:shortcutKey];
     [self rebuild:YES];
 }
@@ -230,7 +264,7 @@ static void installShortcuts(void) {
     [self stop];if (cancel) return;
     [self.window makeFirstResponder:nil];
     self.recording=sender;
-    sender.title=@"Press keys…";sender.bezelColor=NSColor.controlAccentColor;
+    sender.title=@"Press keys…";[self sizeKey:sender];sender.bezelColor=NSColor.controlAccentColor;
     [self message:@"Press a shortcut. Delete clears it. Esc cancels." error:NO];
     __weak ShortcutPane *weakSelf=self;
     self.monitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown|NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event){

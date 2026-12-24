@@ -6,12 +6,13 @@ RES := $(APP)/Contents/Resources
 .PHONY: build run test smoke finder-test
 build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .build/ThirdParty.txt
 	mkdir -p $(APP)/Contents/MacOS $(RES)
+	$(RM) $(RES)/Languages.deflate $(RES)/Welcome.md
 	cp Info.plist $(APP)/Contents/
 	cp .build/fullbleed $(APP)/Contents/MacOS/FullBleed.new
 	mv $(APP)/Contents/MacOS/FullBleed.new $(APP)/Contents/MacOS/FullBleed
 	python3 extras/pack.py
-	cp Welcome.md .build/Licenses.zip .build/Languages.deflate .build/icon-output/Assets.car themes/*.json $(RES)/
-	install -m 755 bin/fullbleed $(RES)/fullbleed
+	cp .build/Licenses.zip .build/Languages.xz .build/Themes.xz .build/icon-output/Assets.car themes/*.json $(RES)/
+	ln -sfn ../MacOS/FullBleed $(RES)/fullbleed
 	codesign --force --sign - $(APP)
 	codesign --verify --strict $(APP)
 
@@ -59,9 +60,15 @@ run: build
 	open $(APP)
 
 test: syntax-test
+	python3 tests/gallery.py
 	cd blood && $(BLOOD) check && $(BLOOD) test && $(BLOOD) lint
 
 smoke: build
+	FULLBLEED_START_TEST=new python3 tests/smoke.py
+	FULLBLEED_START_TEST=recent FULLBLEED_SITE_THEME=Light python3 tests/smoke.py
+	FULLBLEED_START_TEST=skip python3 tests/smoke.py
+	FULLBLEED_GALLERY_TEST=1 python3 tests/smoke.py
+	FULLBLEED_SETTINGS_TEST=1 python3 tests/smoke.py
 	python3 tests/smoke.py
 	FULLBLEED_SYNTAX_TEST=1 python3 tests/smoke.py
 	FULLBLEED_READING_TEST=1 python3 tests/smoke.py

@@ -1,0 +1,66 @@
+namespace fullbleed
+
+priv fn start_action(mut v:ui.View<Action>,t:Theme,op:str,symbol:str,title:str,shortcut:str,x:f32,y:f32) {
+    let primary=op=="new"
+    let c=if primary {t.buttonText} else {t.ink}
+    let bg=if primary {t.button} else {t.hover}
+    let st=v.style(ui.Style {radius:10.0,bg:.Some(color(bg)),
+        hover_bg:.Some(if primary {ui.Color.from_rgb(hex(bg),0.88)} else {color(t.line)}),
+        pressed_bg:.Some(ui.Color.from_rgb(hex(bg),0.75))})
+    v.stack(op,at(x,y,272.0,42.0)) {mut v =>
+        v.stack("action",ui.Box {h:.Fill,style:st}) {mut v =>
+            v.on_click(Action {op:op.clone()})
+            icon(mut v,"symbol",symbol,15.0,11.0,20.0,c)
+            label(mut v,"title",title,46.0,0.0,136.0,42.0,14.0,c,ui.FACE_MEDIUM)
+            if !shortcut.is_empty() {
+                let width=v.measure_text(shortcut,ui.Font.sized(12.5,ui.FACE_MEDIUM))
+                label(mut v,"key",shortcut,256.0-width,0.0,width+3.0,42.0,12.5,if primary {c} else {t.muted},ui.FACE_MEDIUM)
+            }
+        }
+    }
+}
+
+priv fn start_recents(mut v:ui.View<Action>,s:State,t:Theme,x:f32,y:f32) {
+    let count=std.num.min(6u64,s.recent.len())
+    let top=y+(6.0-count.to_f32())*26.0
+    fill(mut v,"separator",x-38.0,y,1.0,346.0,t.line,0.0)
+    label(mut v,"recent","Recent Documents",x+12.0,top,290.0,26.0,15.0,t.ink,ui.FACE_SEMIBOLD)
+    let st=v.style(ui.Style {radius:9.0,hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.selected))})
+    for i in 0..count {
+        let parts=s.recent[i].split("/")
+        let folder=if parts.len()>1 {parts[parts.len()-2].clone()} else {""}
+        v.stack("file-$i",at(x,top+34.0+i.to_f32()*52.0,310.0,50.0)) {mut v =>
+            v.stack("target",ui.Box {h:.Fill,style:st}) {mut v =>
+                v.on_click(Action {op:"recent",index:i})
+                icon(mut v,"doc","doc.text",10.0,13.0,24.0,t.muted)
+                label(mut v,"name",file_name(s.recent[i]),46.0,5.0,253.0,21.0,13.5,t.ink,ui.FACE_MEDIUM)
+                label(mut v,"folder",folder,46.0,26.0,253.0,18.0,12.0,t.muted,ui.FACE_REGULAR)
+            }
+        }
+    }
+}
+
+priv fn start_screen(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32) {
+    let st=v.style(ui.Style {bg:.Some(color(t.bar))})
+    let recent=!s.recent.is_empty()
+    let x=w*0.5-if recent {330.0} else {136.0}
+    let y=h*0.5-185.0
+    v.stack("start",ui.Box {h:.Fill,style:st}) {mut v =>
+        v.stack("app",at(x+80.0,y,112.0,112.0)) {mut v =>
+            v.image("logo",ui.Size {w:112.0,h:112.0},s.logo)
+        }
+        let width=v.measure_text("FullBleed",ui.Font.sized(32.0,ui.FACE_SEMIBOLD))
+        label(mut v,"name","FullBleed",x+(272.0-width)*0.5,y+112.0,width+4.0,42.0,32.0,t.ink,ui.FACE_SEMIBOLD)
+        let ops=["new","open","openFolder"]
+        let symbols=["square.and.pencil","doc","folder"]
+        let titles=["New Document","Open File…","Open Folder…"]
+        for i in 0..3 {
+            let key=if i<s.start_keys.len() {s.start_keys[i].clone()} else {""}
+            start_action(mut v,t,ops[i],symbols[i],titles[i],key,x,y+180.0+i.to_f32()*50.0)
+        }
+        if recent {start_recents(mut v,s,t,x+358.0,y+4.0)}
+        button(mut v,t,"settings","gearshape","Settings",14.0,h-44.0,96.0,false)
+        button(mut v,t,"toggleStart",if s.prefs.start_screen {"square"} else {"checkmark.square.fill"},
+            "Don’t show again",w-170.0,h-44.0,156.0,!s.prefs.start_screen)
+    }
+}

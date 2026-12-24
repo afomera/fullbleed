@@ -5,7 +5,7 @@ import sys
 
 app = Path(sys.argv[1])
 page = Path('site/index.html')
-size = sum(f.stat().st_size for f in app.rglob('*') if f.is_file())
+size = sum(f.lstat().st_size for f in app.rglob('*') if f.is_symlink() or f.is_file())
 label = f'{size / 1_000_000:.1f} MB'
 html, count = re.subn(r'(?<=<span data-size="app">)[\d.]+ MB(?=</span>)', label, page.read_text())
 if not size or not count:

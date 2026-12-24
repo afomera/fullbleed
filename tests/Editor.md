@@ -1,10 +1,10 @@
-# Welcome to FullBleed
+# Editor test
 
 A little space for **big ideas**. Write on the left and watch your Markdown come to life on the right.
 
 ## Your first draft
 
-- [x] Open the welcome guide
+- [x] Open this sample
 - [ ] Check a box in the preview
 - [ ] Save your first note with `⌘ S`
 

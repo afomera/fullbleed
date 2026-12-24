@@ -1,16 +1,26 @@
 """Exercise an isolated copy with an offscreen window and a disposable document."""
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
 
-def test_app(root):
-    subprocess.run(['make', '-s', '.build/fullbleed-test'], check=True)
+def test_app(root, callbacks=True):
+    if callbacks:
+        subprocess.run(['make', '-s', '.build/fullbleed-test'], check=True)
     app=root/'FullBleed.app'
-    shutil.copytree(os.getenv('APP','FullBleed.app'),app)
-    shutil.copy('.build/fullbleed-test',app/'Contents/MacOS/FullBleed')
+    # Never let Launch Services send real theme links or files to a disposable app.
+    source=Path(os.getenv('APP','FullBleed.app'))
+    shutil.copytree(source,app,symlinks=True,ignore=shutil.ignore_patterns('Info.plist'))
+    info=plistlib.loads((source/'Contents/Info.plist').read_bytes())
+    info['CFBundleIdentifier']='app.fullbleed.tests'
+    for key in ('CFBundleURLTypes','CFBundleDocumentTypes','UTExportedTypeDeclarations','UTImportedTypeDeclarations'):
+        info.pop(key,None)
+    (app/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+    if callbacks:
+        shutil.copy('.build/fullbleed-test',app/'Contents/MacOS/FullBleed')
     subprocess.run(['codesign','--force','--sign','-',app], check=True)
     return app
 
@@ -19,9 +29,9 @@ def run():
     with tempfile.TemporaryDirectory(dir='.build') as tmp:
         root=Path(tmp).resolve()
         app=test_app(root)
-        fixture=root/'Welcome.md'
+        fixture=root/'Editor.md'
         shutil.copy('site/assets/app.png',root/'local.png')
-        src=Path('Welcome.md').read_text()+'\n![local](local.png)\n\n<script>alert(1)</script>\n'
+        src=Path('tests/Editor.md').read_text()+'\n![local](local.png)\n\n<script>alert(1)</script>\n'
         if os.getenv("FULLBLEED_SITE"):
             fixture=root/'Field Notes.md'
             src=Path('tests/Field Notes.md').read_text()
@@ -51,9 +61,20 @@ def run():
                 file.parent.mkdir(parents=True,exist_ok=True)
                 file.write_text("# "+file.stem+"\n")
         log=root/'result'
+        args=[app/'Contents/MacOS/FullBleed']
+        env={**os.environ,'FULLBLEED_ACK':str(root),'FULLBLEED_TEST':'1','FULLBLEED_SMOKE':'1'}
+        if os.getenv('FULLBLEED_START_TEST'):
+            paths=[]
+            for name in ('Writing/Field Notes.md','Projects/FullBleed Playground.md','Journal/December.md','Projects/Release checklist.md','Writing/Outline.md'):
+                path=root/name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(src)
+                paths.append(str(path))
+            env['FULLBLEED_RECENTS']='\n'.join(paths)
+        else:
+            args.append(fixture)
         with log.open('w') as out:
-            proc=subprocess.Popen([app/'Contents/MacOS/FullBleed',fixture],
-                env={**os.environ,'FULLBLEED_ACK':str(root),'FULLBLEED_TEST':'1','FULLBLEED_SMOKE':'1'},stderr=out)
+            proc=subprocess.Popen(args,env=env,stderr=out)
             try:
                 start=time.monotonic()
                 done=set()
@@ -72,7 +93,7 @@ def run():
                                     (root/name).touch()
                                     done.add(line)
                                     continue
-                            capture=picker if name=="native-picker" else settings if name in ['settings','editor','panes','shortcuts','general'] else pane if name.endswith('Window') else window
+                            capture=picker if name=="native-picker" else settings if name.startswith('settings') or name in ['editor','panes','shortcuts','general'] else pane if name.endswith('Window') else window
                             time.sleep(.15)
                             shot=Path(os.getenv('FULLBLEED_CAPTURE_DIR','.build'))/(name+'.png')
                             subprocess.run(['screencapture','-x','-o','-l'+capture,shot],check=True)
@@ -92,6 +113,15 @@ def run():
                                 assert float(contrast)>.3, f"missing toolbar actions in {name}"
                             done.add(line)
                     if 'TEST PASS' in text:
+                        if os.getenv('FULLBLEED_SETTINGS_TEST'):
+                            print('PASS — Settings, split controls, shortcuts, theme editing and appearance')
+                            return
+                        if os.getenv('FULLBLEED_GALLERY_TEST'):
+                            print('PASS — theme and family links, cancellation, collisions, System switching, mixed pairs and fallback')
+                            return
+                        if os.getenv('FULLBLEED_START_TEST'):
+                            print('PASS — startup',os.environ['FULLBLEED_START_TEST'])
+                            return
                         if os.getenv('FULLBLEED_RENDER_TEST'):
                             print('PASS — 23 diagram families and display equations in TextKit')
                             return

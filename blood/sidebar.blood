@@ -39,7 +39,9 @@ priv fn sidebar(mut v:ui.View<Action>,s:State,t:Theme,side:f32,h:f32) {
     let n=s.entries.len()
     let count=std.num.min(6u64,s.recent.len())
     let bottom=if n==0 {48.0} else {n.to_f32()*31.0}
-    let height=h-107.0
+    let height=h-141.0
+    fill(mut v,"settingsRule",0.0,h-42.0,side-1.0,1.0,t.line,0.0)
+    button(mut v,t,"settings","gearshape","Settings",8.0,h-36.0,96.0,false)
     v.stack("navigation",at(10.0,99.0,w,height)) {mut v =>
         v.scroll("files",ui.Box.fill()) {mut v =>
             v.stack("content",ui.Box.fixed(w,std.num.max(height,bottom+54.0+count.to_f32()*30.0))) {mut v =>

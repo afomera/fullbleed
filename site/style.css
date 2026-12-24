@@ -115,3 +115,7 @@ footer{padding:28px 0 40px}
  .ball:active{cursor:grabbing}
 }
 @media(prefers-reduced-motion:reduce){.art:is(:hover,:focus-visible) .cover{filter:brightness(1.08)}.art:active .cover{filter:brightness(1.24)}}
+nav [aria-current=page]{color:var(--ink);text-decoration:underline;text-decoration-color:var(--red);text-underline-offset:6px}
+.features a{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:580px){nav a:first-child{display:none}}
+@media(max-width:380px){nav .nav-download{display:none}}

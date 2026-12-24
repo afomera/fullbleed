@@ -9,7 +9,7 @@
 static NativeText *sourceText,*pageText;
 static NSScrollView *sourceScroll,*pageScroll;
 static NSDictionary *palette,*page;
-static NSString *mode=@"split", *revision, *pathForImages, *lastSource;
+static NSString *revision, *pathForImages, *lastSource;
 static NSNumber *generation;
 static BOOL updating,syncing;
 static NSMutableDictionary *sessions;
@@ -416,8 +416,8 @@ static NSScrollView *makeEditor(BOOL source){
 }
 static void startEditor(void){
     syntaxCache=[NSCache new];syntaxCache.totalCostLimit=8*1024*1024;syntaxCache.countLimit=256;
-    NSData *packed=[NSData dataWithContentsOfURL:[resources URLByAppendingPathComponent:@"Languages.deflate"]];
-    NSData *badges=[packed decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmZlib error:nil];
+    NSData *packed=[NSData dataWithContentsOfURL:[resources URLByAppendingPathComponent:@"Languages.xz"]];
+    NSData *badges=[packed decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZMA error:nil];
     icons=badges?[NSPropertyListSerialization propertyListWithData:badges options:0 format:nil error:nil]:nil;
     sessions=[NSMutableDictionary dictionary];editorDelegate=[EditorDelegate new];
     outlineEdge=[SidebarEdge new];outlineEdge.right=YES;
@@ -430,6 +430,11 @@ static void startEditor(void){
     grip.accessibilityLabel=@"Move Preview";
     [window.contentView addSubview:grip];
     [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(resized:) name:NSWindowDidResizeNotification object:nil];
+}
+static void focusEditor(void){
+    if([mode isEqual:@"start"]){[window makeFirstResponder:nil];return;}
+    NativeText *focus=sourceScroll.hidden?pageText:sourceText;
+    [focus.window makeFirstResponder:focus];
 }
 static void configureEditor(NSDictionary *cmd){
     dismissQuick();closePicker();
@@ -467,8 +472,7 @@ static void configureEditor(NSDictionary *cmd){
         NSPoint origin=other.contentView.bounds.origin;
         if(origin.y!=0)[other.contentView scrollToPoint:NSMakePoint(origin.x,0)];
     }
-    NativeText *focus=sourceScroll.hidden?pageText:sourceText;
-    [focus.window makeFirstResponder:focus];
+    focusEditor();
 }
 static NSPoint restoreSource,restorePage;
 static BOOL restoring;
@@ -492,8 +496,7 @@ static void loadEditor(NSDictionary *cmd){
     sourceText.selectedRange=safeRange([saved[@"selection"] rangeValue],lastSource.length);
     restoreSource=[saved[@"source"] pointValue];restorePage=[saved[@"page"] pointValue];restoring=YES;
     updating=NO;
-    NativeText *focus=sourceScroll.hidden?pageText:sourceText;
-    [focus.window makeFirstResponder:focus];
+    focusEditor();
 }
 static void editorCommand(NSDictionary *cmd){
     NSString *op=cmd[@"op"];

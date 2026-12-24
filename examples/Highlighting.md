@@ -1,6 +1,6 @@
 # Syntax playground
 
-Try **Split** with `⌘2`. The gear in the toolbar opens Settings.
+Try **Split** with `⌘2`. The gear at the bottom of the sidebar opens Settings.
 
 <!-- A private note, visible only in Source.
 This second line contains **Markdown** and 🩸. -->

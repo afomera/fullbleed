@@ -1,0 +1,9 @@
+{
+  "github": { "name": "GitHub", "light": "github-light", "dark": "github-dark" },
+  "catppuccin": { "name": "Catppuccin", "light": "catppuccin-latte", "dark": "catppuccin-mocha" },
+  "tokyo": { "name": "Tokyo", "light": "tokyo-day", "dark": "tokyo-night" },
+  "rose-pine": { "name": "Rosé Pine", "light": "rose-pine-dawn", "dark": "rose-pine" },
+  "solarized": { "name": "Solarized", "light": "solarized-light", "dark": "solarized-dark" },
+  "gruvbox": { "name": "Gruvbox", "light": "gruvbox-light", "dark": "gruvbox-dark" },
+  "one": { "name": "One", "light": "one-light", "dark": "one-dark" }
+}

@@ -7,8 +7,8 @@ Package {
         macos: Link {
             c_sources: ["regex.c"]
             lib_dirs: ["."]
-            libs: ["fb_onig", "z"]
+            libs: ["fb_onig", "compression"]
         }
     }}
-    toolchain: "0.0.21"
+    toolchain: "0.0.22"
 }

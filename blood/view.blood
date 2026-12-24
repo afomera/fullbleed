@@ -107,9 +107,8 @@ priv fn toolbar(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
     button(mut v,t,"sidebar","sidebar.left","",92.0,12.0,32.0,s.sidebar)
     button(mut v,t,"open","folder","",129.0,12.0,32.0,false)
     let name=if s.doc.dirty {"${s.doc.name}  •"} else {s.doc.name.clone()}
-    label(mut v,"filename",name,172.0,0.0,w-316.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
-    button(mut v,t,"format","textformat","",w-128.0,12.0,32.0,show_formatting(s))
-    button(mut v,t,"settings","gearshape","",w-90.0,12.0,32.0,false)
+    label(mut v,"filename",name,172.0,0.0,w-278.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    button(mut v,t,"format","textformat","",w-90.0,12.0,32.0,show_formatting(s))
     button(mut v,t,"export","square.and.arrow.up","",w-52.0,12.0,32.0,false)
     fill(mut v,"rule",0.0,54.0,w,1.0,t.line,0.0)
 }
@@ -139,6 +138,7 @@ priv fn render(s:State,mut v:ui.View<Action>) {
     // vp() would allow relayout to reuse the old coordinates.
     let w=v.width()
     let h=v.height()
+    if s.starting {start_screen(mut v,s,t,w,h);return}
     let side=sidebar_width(s,w)
     let right=outline_width(s,w)
     let end=w-right
