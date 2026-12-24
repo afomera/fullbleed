@@ -2,6 +2,16 @@ namespace fullbleed
 
 priv extern service Mac {
     fn visual_apply(start:u64,length:u64,text:[u8],caret:u64,move_only:bool) = "fullbleed_visual_apply"
+    fn editor_page(payload:[u8]) -> bool = "fullbleed_editor_page"
+    fn editor_reveal() = "fullbleed_editor_reveal"
+    fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
+    fn editor_forget(id:u64) = "fullbleed_editor_forget"
+    fn editor_jump(line:u64) = "fullbleed_editor_jump"
+    fn editor_history(redo:bool) = "fullbleed_editor_history"
+    fn editor_format(op:[u8]) = "fullbleed_editor_format"
+    fn editor_language() = "fullbleed_editor_language"
+    fn export_page(name:[u8]) = "fullbleed_export_page"
+    fn print_page() = "fullbleed_print_page"
     fn editor_position(mut selection:[u64],mut offsets:[f64]) -> u64 = "fullbleed_editor_position"
     fn load_editor(id:u64,body:[u8],path:[u8],start:u64,length:u64) = "fullbleed_load_editor"
     fn scroll_editor(x:f64,y:f64,px:f64,py:f64) = "fullbleed_scroll_editor"
@@ -59,10 +69,16 @@ priv struct Command {
     op:str
     text:str=""
     index:u64=0
-    mode:str=""
-    prefs:Preferences=Preferences {}
-    detached:str=""
-    theme:Option<Theme> = .None
+}
+
+@derive(std.Json)
+priv struct EditorConfiguration {
+    op:str="configure"
+    text:str
+    mode:str
+    prefs:Preferences
+    detached:str
+    theme:Theme
 }
 
 priv fn send(op:str,text:str,index:u64) needs {Mac} {
@@ -71,7 +87,7 @@ priv fn send(op:str,text:str,index:u64) needs {Mac} {
 
 priv fn configure(mut s:State) needs {Mac} {
     dismiss_find(mut s.find)
-    Mac.send(std.json.encode(Command {op:"configure",theme:.Some(s.themes[s.theme].clone()),
+    Mac.send(std.json.encode(EditorConfiguration {theme:s.themes[s.theme].clone(),
         text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:if s.starting {"start"} else {s.mode.clone()},prefs:s.prefs.clone(),detached:s.detached.clone()}))
 }
 
@@ -83,8 +99,9 @@ priv fn enter_editor(mut s:State) needs {Mac} {
 }
 
 priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
-    let page=document_page(d,refresh)
-    Mac.send(std.json.encode(page))
+    let page=document_page(d)
+    let visual=Mac.editor_page(std.json.encode(page))
+    if visual && !refresh {Mac.editor_reveal()}
     d.headings=move page.headings
 }
 
@@ -114,7 +131,7 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
     s.doc.path=path.clone()
     s.doc.name=file_name(path)
     remember(mut s,path)
-    send("saved",path,s.doc.generation)
+    Mac.editor_saved(s.doc.generation,path)
     true
 }
 
@@ -154,7 +171,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
         if !ok {return}
         take_tab(mut s,at)
         if s.closed.len()>20 {
-            if s.closed.try_remove(0) is .Some(old) {send("forget","",old.generation)}
+            if s.closed.try_remove(0) is .Some(old) {Mac.editor_forget(old.generation)}
         }
         if start==at {display(mut s)}
         return
@@ -163,7 +180,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
         if s.closed.is_empty() {return}
         let d=s.closed.pop() ?? Document {}
         if lookup_file(s,d.path) is .Some(i) {
-            if !d.dirty {activate(mut s,i);display(mut s);send("forget","",d.generation);return}
+            if !d.dirty {activate(mut s,i);display(mut s);Mac.editor_forget(d.generation);return}
             d.path=""
         }
         append_tab(mut s,move d)
@@ -187,7 +204,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
         body=move text
     }
     if another {append_tab(mut s,Document {})}
-    else {send("forget","",s.doc.generation)}
+    else {Mac.editor_forget(s.doc.generation)}
     load_document(mut s.doc,target,body)
     s.serial+=1
     s.doc.generation=s.serial
@@ -273,11 +290,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     else if op=="smaller" {s.prefs.zoom=std.num.max(s.prefs.zoom-10,70u64)}
     else if op=="reset" {s.prefs.zoom=100}
     else {
-        if s.mode=="read" && op!="jump" && op!="export" && op!="print" {
-            s.mode="split"
-            configure(mut s)
-        }
-        send(op,"",index)
+        editor_action(mut s,op,index)
         return
     }
     configure(mut s)
@@ -353,7 +366,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
         paint_document(mut s.doc,true)
     } else if e.op=="anchor" && e.generation==s.doc.generation {
         for h in s.doc.headings {
-            if std.text.eq_fold(h.title.replace(" ","-"),e.text) {send("jump","",h.line);break}
+            if std.text.eq_fold(h.title.replace(" ","-"),e.text) {Mac.editor_jump(h.line);break}
         }
     } else if e.op=="change" || e.op=="cursor" {
         let changed=e.op=="change" && e.generation==s.doc.generation

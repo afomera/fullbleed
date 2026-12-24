@@ -149,10 +149,6 @@ static void hit(NSDictionary *action){
 
 #include "picker.m"
 
-static void command(NSString *op){
-    NSRange r=sourceText.selectedRange;
-    if([op isEqual:@"undo"]){[history undo];return;}
-    if([op isEqual:@"redo"]){[history redo];return;}
-    if([op isEqual:@"fence"]){chooseLanguage(r.location);return;}
-    formatSelection(r,op,@"",NO,0,0);
-}
+void fullbleed_editor_history(bool redo){if(redo)[history redo];else [history undo];}
+void fullbleed_editor_language(void){chooseLanguage(sourceText.selectedRange.location);}
+void fullbleed_editor_format(STR(op)){formatSelection(sourceText.selectedRange,READ(op),@"",NO,0,0);}

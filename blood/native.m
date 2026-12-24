@@ -35,7 +35,6 @@ static NSImage *calloutSymbol(NSString *name,NSString *kind,NSString *tone){
 static NSFont *mono(CGFloat size){return [NSFont monospacedSystemFontOfSize:size*zoom weight:NSFontWeightRegular];}
 static BOOL visual(void){return [mode isEqual:@"visual"];}
 static void drawPage(void);
-static void command(NSString *);
 static void chooseLanguage(NSUInteger);
 static void updatePickerAnchor(void);
 static void edit(NSRange,NSString *,NSRange);
@@ -513,40 +512,34 @@ void fullbleed_load_editor(Key tab,STR(body),STR(path),Key start,Key length){
     updating=NO;
     focusEditor();
 }
-static void editorCommand(NSDictionary *cmd){
-    NSString *op=cmd[@"op"];
-    if([op isEqual:@"configure"]){configureEditor(cmd);return;}
-    if([op isEqual:@"page"]){
-        page=cmd;drawPage();
-        if(visual() && visualDraft[CompletionPending]){visualDraft[CompletionPending]=NO;updateQuick();}
-        if(visual() && ![cmd[@"refresh"] boolValue])[pageText scrollRangeToVisible:pageText.selectedRange];
-        return;
-    }
-    if([op isEqual:@"forget"]){
-        [undoManagers removeObjectForKey:cmd[@"index"]];
-        if([generation isEqual:cmd[@"index"]])generation=nil;
-        return;
-    }
-    if([op isEqual:@"saved"]){
-        if([generation isEqual:cmd[@"index"]]){pathForImages=cmd[@"text"];drawPage();}
-        return;
-    }
-    if([op isEqual:@"jump"]){
-        NSUInteger index=MIN(lineCount(sourceText.starts),MAX(1,[cmd[@"index"] unsignedIntegerValue]))-1;
-        NSRange r=NSMakeRange(startOfLine(sourceText.starts,index),0);
-        selectSource(r,YES);
-        [pageText scrollRangeToVisible:safeRange(mapped(r,NO),pageText.string.length)];return;
-    }
-    if([op isEqual:@"export"]){
-        NSSavePanel *panel=[NSSavePanel savePanel];
-        panel.nameFieldStringValue=[(document.length?document.lastPathComponent.stringByDeletingPathExtension:@"Preview") stringByAppendingString:@".html"];
-        if(panel.runModal==NSModalResponseOK){
-            NSError *err=nil;
-            NSData *html=[pageText.attributedString dataFromRange:NSMakeRange(0,pageText.string.length) documentAttributes:@{NSDocumentTypeDocumentAttribute:NSHTMLTextDocumentType} error:&err];
-            if(![html writeToURL:panel.URL options:NSDataWritingAtomic error:&err])error(err.localizedDescription?:@"Export failed");
-        }
-        return;
-    }
-    if([op isEqual:@"print"]){[pageText print:nil];return;}
-    command(op);
+bool fullbleed_editor_page(STR(payload)){
+    NSDictionary *next=json(data(READ(payload)));
+    if(![generation isEqual:next[@"generation"]])return false;
+    page=next;drawPage();
+    if(visual() && visualDraft[CompletionPending]){visualDraft[CompletionPending]=0;updateQuick();}
+    return visual();
+}
+void fullbleed_editor_reveal(void){[pageText scrollRangeToVisible:pageText.selectedRange];}
+void fullbleed_editor_forget(Key tab){
+    [undoManagers removeObjectForKey:@(tab)];
+    if([generation isEqual:@(tab)])generation=nil;
+}
+void fullbleed_editor_saved(Key tab,STR(path)){
+    if([generation isEqual:@(tab)]){pathForImages=READ(path);drawPage();}
+}
+void fullbleed_editor_jump(Key line){
+    NSUInteger index=MIN(lineCount(sourceText.starts),MAX(1,line))-1;
+    NSRange r=NSMakeRange(startOfLine(sourceText.starts,index),0);
+    selectSource(r,YES);
+    [pageText scrollRangeToVisible:safeRange(mapped(r,NO),pageText.string.length)];
+}
+void fullbleed_print_page(void){[pageText print:nil];}
+void fullbleed_export_page(STR(name)){
+    NSSavePanel *panel=[NSSavePanel savePanel];
+    panel.nameFieldStringValue=READ(name);
+    if(panel.runModal!=NSModalResponseOK)return;
+    NSError *err=nil;
+    NSData *html=[pageText.attributedString dataFromRange:NSMakeRange(0,pageText.string.length)
+        documentAttributes:@{NSDocumentTypeDocumentAttribute:NSHTMLTextDocumentType} error:&err];
+    if(![html writeToURL:panel.URL options:NSDataWritingAtomic error:&err])error(err.localizedDescription?:@"Export failed");
 }

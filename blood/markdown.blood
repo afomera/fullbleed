@@ -23,7 +23,6 @@ priv struct Run {
 
 @derive(std.Json)
 priv struct Page {
-    op:str="page"
     generation:u64
     runs:Vec<Run> = []
     headings:Vec<Heading> = []
@@ -31,7 +30,6 @@ priv struct Page {
     notes:std.json.Value=std.json.Value.Null
     layout:BlockLayout=BlockLayout {}
     length:u64=0
-    refresh:bool=false
 }
 
 priv fn units(s:str) -> u64 {

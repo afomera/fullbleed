@@ -33,9 +33,8 @@ priv fn source_tone(r:Run) -> str {
     r.tone.clone()
 }
 
-priv fn document_page(d:Document,refresh:bool) -> Page {
+priv fn document_page(d:Document) -> Page {
     let p=typeset(d.source,d.generation)
-    p.refresh=refresh
     let offset:u64=0
     let depth:u64=0
     let alert=""
@@ -78,7 +77,7 @@ priv fn document_page(d:Document,refresh:bool) -> Page {
 
 test "folding preserves source positions and nested details across tab changes" {
     let d=Document {source:"🩸\n<details><summary>Outer</summary>\n<details><summary>Inner</summary>\n![a](x)\n</details>\n</details>\nAfter"}
-    let p=document_page(d,false)
+    let p=document_page(d)
     assert p.length==units(d.source)
     let inner:u64=0
     let pos:u64=0
@@ -90,19 +89,19 @@ test "folding preserves source positions and nested details across tab changes" 
     }
     assert inner>3
     toggle_details(mut d,3)
-    let first=document_page(d,true)
+    let first=document_page(d)
     for run in first.runs {if run.kind=="image" {assert run.folded}}
     toggle_details(mut d,inner)
     let state=State {doc:move d}
     append_tab(mut state,Document {})
     activate(mut state,0)
-    let expanded=document_page(state.doc,false)
+    let expanded=document_page(state.doc)
     for run in expanded.runs {assert !run.folded}
 }
 
 test "presentation assigns footnotes, source tones and table alignment before layout" {
     let d=Document {source:"# Title\n\nSee [^n].\n[^n]: An answer\n\n> [!TIP]\n> [Hint](#title)"}
-    let p=document_page(d,false)
+    let p=document_page(d)
     assert field_text(p.notes,"n")=="An answer"
     assert table_alignment("| :--- | :---: | ---: | --- |")=="lcrl"
     let links:u64=0

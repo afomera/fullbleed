@@ -51,3 +51,34 @@ test "editor positions follow tabs through reorder, close, reopen and replacemen
     load_document(mut s.doc,"next.md","")
     assert s.doc.position.start==0 && s.doc.position.page_y==0.0
 }
+
+priv fn html_name(path:str) -> str {
+    if path.is_empty() {return "Preview.html"}
+    let name=file_name(path)
+    let end=name.len()
+    for i in 1..name.len() {
+        if name.byte(i)==46 {end=i}
+    }
+    "${name[0..end]}.html"
+}
+
+// Read-only actions preserve Preview. Editing commands first establish
+// a visible source pane, then operate on TextKit's live selection.
+priv fn editor_action(mut s:State,op:str,index:u64) needs {Mac} {
+    if op=="jump" {Mac.editor_jump(index);return}
+    if op=="export" {Mac.export_page(html_name(s.doc.path));return}
+    if op=="print" {Mac.print_page();return}
+    if s.mode=="read" {
+        s.mode="split"
+        configure(mut s)
+    }
+    if op=="undo" || op=="redo" {Mac.editor_history(op=="redo")}
+    else if op=="fence" {Mac.editor_language()}
+    else {Mac.editor_format(op)}
+}
+
+test "HTML export follows the active document name" {
+    assert html_name("")=="Preview.html"
+    assert html_name("/docs/🩸.outline.md")=="🩸.outline.html"
+    assert html_name("/docs/.draft")==".draft.html"
+}

@@ -1,7 +1,7 @@
 namespace fullbleed
 
 test "callouts use one card and pad only their first and last paragraphs" {
-    let p=document_page(Document {source:"> [!TIP]\n> One\n> Two\n\n> [!NOTE]\n\n> plain"},false)
+    let p=document_page(Document {source:"> [!TIP]\n> One\n> Two\n\n> [!NOTE]\n\n> plain"})
     assert p.layout.cards.len()==3 && p.layout.cards[0].symbol=="lightbulb"
     assert p.layout.cards[2].alert.is_empty()
     let rows=p.layout.paragraphs
@@ -11,7 +11,7 @@ test "callouts use one card and pad only their first and last paragraphs" {
 }
 
 test "tables retain alignment, striping and all cells in a short row" {
-    let p=document_page(Document {source:"| a | b | c |\n| :--- | :---: | ---: |\n| one | two |\n| x | y | z |"},false)
+    let p=document_page(Document {source:"| a | b | c |\n| :--- | :---: | ---: |\n| one | two |\n| x | y | z |"})
     let cells=p.layout.cells
     assert cells.len()==9 && cells[0].tone=="hover" && cells[1].align=="c"
     assert cells[5].align=="r" && cells[5].tone=="paper" && cells[8].tone=="code"
@@ -19,7 +19,7 @@ test "tables retain alignment, striping and all cells in a short row" {
 
 test "code cards index real source offsets and only include visible fences" {
     let d=Document {source:"🩸\n```php\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n```\n<details>\n```ruby\nhidden\n```\n</details>"}
-    let p=document_page(d,false)
+    let p=document_page(d)
     assert p.layout.cards.len()==1 && p.layout.cards[0].fence==3
     assert p.layout.cards[0].gutter==32 && p.layout.paragraphs[1].numbered==46
 }
@@ -35,7 +35,7 @@ test "code controls shrink without leaving clickable hidden buttons" {
 }
 
 test "task and anchor actions retain their source targets after Unicode" {
-    let p=document_page(Document {source:"🩸\n- [ ] test\n- [x] [link](#top)"},false)
+    let p=document_page(Document {source:"🩸\n- [ ] test\n- [x] [link](#top)"})
     let actions=p.layout.actions
     assert actions.len()==3 && actions[0].start==6 && actions[0].arg=="x"
     assert actions[1].start==17 && actions[1].arg==" "

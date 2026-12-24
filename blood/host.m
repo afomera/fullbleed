@@ -424,13 +424,13 @@ void fullbleed_send(STR(payload)) {
             [defaults setObject:appearance forKey:@"Appearance"];
             [defaults setObject:preferences forKey:@"Editor"];
         }
-        editorCommand(cmd);
+        configureEditor(cmd);
         return;
     }
     if ([op hasPrefix:@"flush:"]) {
         if ([op isEqual:@"flush:agent"] && !currentAgent([cmd[@"index"] unsignedIntegerValue])) {enqueue(@{@"op":@"cancel"});return;}
         enqueue(@{@"op":@"flushed",@"text":[op substringFromIndex:6],@"path":cmd[@"text"],@"line":cmd[@"index"],@"column":@(agentAccess)});
-    } else editorCommand(cmd);
+    }
 }
 void fullbleed_finish(void) {
     setAgentAccess(0);
