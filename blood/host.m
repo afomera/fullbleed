@@ -372,16 +372,9 @@ void fullbleed_send(STR(payload)) {
         if(!testing)[defaults setObject:cmd[@"index"] forKey:[op isEqual:@"sidebarWidth"]?@"SidebarWidth":@"OutlineWidth"];
         drawPage();return;
     }
-    if([op isEqual:@"folderAppearance"]){saveFolderAppearance(json(data(cmd[@"text"])));return;}
-    if([op isEqual:@"quickPick"]){if(quick && !quick.cols)quickEvent(YES,0,NSMakePoint(10,18+29*[cmd[@"index"] integerValue]));return;}
-    if([op isEqual:@"gridPick"] || [op isEqual:@"gridHover"]){
-        NSInteger i=[cmd[@"index"] integerValue];
-        if(quick.cols && quickEvent(YES,0,NSMakePoint(25+20*(i%10),44+20*(i/10))) && [op isEqual:@"gridPick"])acceptQuick();
-        return;
-    }
     if([op isEqual:@"focusEditor"]){focusEditor();return;}
     if(settingsCommand(op,cmd))return;
-    if([op hasSuffix:@"Folder"] || [op isEqual:@"revealFile"]){folderCommand(op,cmd[@"text"]);return;}
+
     if ([op isEqual:@"settings"]) {showSettings();return;}
     if ([op isEqual:@"error"]) {error(cmd[@"text"]);return;}
     if ([op isEqual:@"configure"]) {

@@ -60,8 +60,7 @@ priv fn drag_ratio(x:f64,y:f64,w:f64,h:f64,vertical:bool,reverse:bool) -> f64 {
     std.num.clamp(100.0*(if reverse {1.0-fraction} else {fraction}),20.0f64,80.0f64).round()
 }
 
-@export("fullbleed_scroll_target")
-pub fn scroll_target(from:f64,to:f64,y:f64,current:f64,pixels:f64) -> f64 {
+priv fn scroll_target(from:f64,to:f64,y:f64,current:f64,pixels:f64) -> f64 {
     if from<=0.0 || to<=0.0 {return current}
     let scale=std.num.max(1.0f64,pixels)
     let target=(std.num.clamp(y/from,0.0f64,1.0f64)*to*scale).round()/scale
@@ -114,4 +113,87 @@ test "pane drag and scroll clamp, snap to physical pixels and avoid feedback" {
     assert drop_side(0.01,0.5)=="left" && drop_side(0.5,0.01)=="bottom"
     assert drop_side(0.5,0.98)=="top" && drop_side(0.98,0.5)=="right"
     assert drop_side(1.1,0.5)=="detachRead"
+}
+
+// A hosted scroll view keeps its clip position when moving between windows.
+// Refit the document only when its viewport actually changed.
+priv fn attach_scroll(scroll:Cocoa,parent:Cocoa,rect:CocoaRect,visible:bool) needs {Controls} {
+    let content=Controls.content(parent)
+    if (Controls.parent(scroll) ?? Cocoa {}).raw!=content.raw {
+        Controls.remove(scroll)
+        Controls.add(content,scroll)
+    }
+    Controls.hide(scroll,!visible)
+    if !visible {return}
+    let before=Controls.frame(scroll)
+    if before.x==rect.x && before.y==rect.y && before.w==rect.w && before.h==rect.h {return}
+    let clip=Controls.content(scroll)
+    let top=Controls.bounds(clip).y==0.0
+    Controls.set_frame(scroll,rect)
+    let text=Controls.document(scroll)
+    let size=Controls.content_size(scroll)
+    if Controls.tracks(Controls.container(text)) {
+        Controls.resize(text,CocoaSize {w:size.w,h:std.num.max(size.h,Controls.frame(text).h)})
+    }
+    Controls.min_size(text,CocoaSize {w:0.0,h:size.h})
+    Controls.fit(text)
+    if top {Controls.scroll(clip,CocoaPoint {x:0.0,y:0.0})}
+}
+
+@export("fullbleed_synchronize")
+pub fn synchronize(from:Cocoa,to:Cocoa) {
+    provide {Controls} {
+        let a=Controls.frame(Controls.document(from)).h-Controls.content_size(from).h
+        let b=Controls.frame(Controls.document(to)).h-Controls.content_size(to).h
+        let clip=Controls.content(to)
+        let at=Controls.bounds(clip)
+        let y=scroll_target(a,b,Controls.bounds(Controls.content(from)).y,at.y,Controls.scale(Controls.window(to) ?? return))
+        if at.y==y {return}
+        Controls.scroll(clip,CocoaPoint {x:at.x,y})
+        Controls.reflect(to,clip)
+    }
+}
+
+priv fn pane_box(frames:[f64],index:u64) -> CocoaRect {
+    let i=index*4
+    CocoaRect {x:frames[i],y:frames[i+1],w:frames[i+2],h:frames[i+3]}
+}
+
+@export("fullbleed_layout")
+pub fn layout_windows(window:Cocoa,panel_raw:u64,source:Cocoa,page:Cocoa,mode:Cocoa,detached:Cocoa,
+    left:f64,right:f64,top:f64,bottom:f64,search:bool,ratio:f64,vertical:bool,reverse:bool) -> CocoaRect {
+    provide {Controls,Foundation} {
+        let panel=Cocoa {raw:panel_raw}
+        let current=cocoa_text(mode)
+        if current=="start" {
+            Controls.hide(source,true)
+            Controls.hide(page,true)
+            return CocoaRect {}
+        }
+        let side=cocoa_text(detached)
+        if !side.is_empty() && panel.raw==0 {return CocoaRect {}}
+        let bounds=Controls.bounds(Controls.content(window))
+        let f:Vec<f64> =Vec.filled(32,0.0)
+        pane_frames(mut f.slice_mut(0,32),bounds.w,bounds.h,left,right,top,bottom,search,current=="split" && panel.raw==0,ratio,vertical,reverse)
+        let write=side=="write"
+        let read=side=="read"
+        attach_scroll(source,if write {panel} else {window},
+            if write {Controls.bounds(Controls.content(panel))} else {pane_box(f,1)},current=="split" || current=="write")
+        attach_scroll(page,if read {panel} else {window},
+            if read {Controls.bounds(Controls.content(panel))} else {pane_box(f,2)},current!="write")
+        pane_box(f,0)
+    }
+}
+
+@export("fullbleed_open_pane")
+pub fn open_pane(panel:Cocoa,window:Cocoa,testing:bool) {
+    provide {Controls,Foundation} {
+        if Controls.appearance(window) is .Some(theme) {Controls.theme(panel,theme)}
+        if testing {Controls.origin(panel,CocoaPoint {x:-5300.0,y:-3200.0})}
+        else {
+            let frame=Controls.frame(window)
+            Controls.origin(panel,CocoaPoint {x:frame.x+70.0,y:frame.y+35.0})
+            let _=Controls.autosave(panel,ns("FullBleedPane"))
+        }
+    }
 }

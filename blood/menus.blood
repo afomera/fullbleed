@@ -195,48 +195,45 @@ test "only pinned directories offer removal and files only reveal in Finder" {
 @derive(std.Json)
 priv struct MenuBinding {op:str,group:str,name:str,alternate:bool,pair:std.json.Value}
 
-@export("fullbleed_install_menus")
-pub fn install_menus(delegate:Cocoa,commands:Cocoa) -> Cocoa {
-    provide {Foundation} {
-        let menu=temporary(Foundation.menu_class())
-        Foundation.main_menu(Foundation.application(Foundation.application_class()),menu)
-        let groups:Vec<str> = []
-        let bindings:Vec<MenuBinding> = []
-        for spec in menu_specs() {
-            if spec.op=="end" {
-                menu=Foundation.parent_menu(menu)
-                let _=groups.pop() ?? ""
-                continue
-            }
-            if spec.op=="line" {
-                Foundation.add_item(menu,Foundation.separator(Foundation.menu_item_class()))
-                continue
-            }
-            let title=ns(spec.label)
-            if spec.op=="menu" {
-                let child=Foundation.pool(Foundation.titled(Foundation.alloc(Foundation.menu_class()),title))
-                Foundation.submenu(Foundation.menu_item(menu,title,0,ns("")),child)
-                groups.push(spec.label.clone())
-                menu=child
-                continue
-            }
-            let selector=menu_selector(spec.op)
-            let action=if selector==0 {Foundation.selector(c"invoke:")} else {selector}
-            let key=ns(spec.key)
-            let flags=if spec.alternate {shortcut_control} else {shortcut_command}
-            if spec.shift {key=Foundation.upper(key);flags=flags | shortcut_shift}
-            let item=Foundation.menu_item(menu,title,action,key)
-            Foundation.modifiers(item,flags)
-            Foundation.alternate(item,spec.alternate)
-            if selector==0 {
-                Foundation.target(item,delegate)
-                Foundation.represented(item,ns(spec.op))
-                Foundation.append(commands,item)
-            } else if spec.key.is_empty() {continue}
-            let pair=std.json.decode<std.json.Value>("[${quote_json(spec.key)},$flags]") ?? std.json.Value.Null
-            bindings.push(MenuBinding {op:if selector==0 {spec.op.clone()} else {""},group:groups[groups.len()-1].clone(),
-                name:spec.label.clone(),alternate:spec.alternate,pair:move pair})
+priv fn install_menus(delegate:Cocoa,commands:Cocoa) -> Cocoa needs {Foundation} {
+    let menu=temporary(Foundation.menu_class())
+    Foundation.main_menu(Foundation.application(Foundation.application_class()),menu)
+    let groups:Vec<str> = []
+    let bindings:Vec<MenuBinding> = []
+    for spec in menu_specs() {
+        if spec.op=="end" {
+            menu=Foundation.parent_menu(menu)
+            let _=groups.pop() ?? ""
+            continue
         }
-        Foundation.json_value(std.json.encode(bindings))
+        if spec.op=="line" {
+            Foundation.add_item(menu,Foundation.separator(Foundation.menu_item_class()))
+            continue
+        }
+        let title=ns(spec.label)
+        if spec.op=="menu" {
+            let child=Foundation.pool(Foundation.titled(Foundation.alloc(Foundation.menu_class()),title))
+            Foundation.submenu(Foundation.menu_item(menu,title,0,ns("")),child)
+            groups.push(spec.label.clone())
+            menu=child
+            continue
+        }
+        let selector=menu_selector(spec.op)
+        let action=if selector==0 {Foundation.selector(c"invoke:")} else {selector}
+        let key=ns(spec.key)
+        let flags=if spec.alternate {shortcut_control} else {shortcut_command}
+        if spec.shift {key=Foundation.upper(key);flags=flags | shortcut_shift}
+        let item=Foundation.menu_item(menu,title,action,key)
+        Foundation.modifiers(item,flags)
+        Foundation.alternate(item,spec.alternate)
+        if selector==0 {
+            Foundation.target(item,delegate)
+            Foundation.represented(item,ns(spec.op))
+            Foundation.append(commands,item)
+        } else if spec.key.is_empty() {continue}
+        let pair=std.json.decode<std.json.Value>("[${quote_json(spec.key)},$flags]") ?? std.json.Value.Null
+        bindings.push(MenuBinding {op:if selector==0 {spec.op.clone()} else {""},group:groups[groups.len()-1].clone(),
+            name:spec.label.clone(),alternate:spec.alternate,pair:move pair})
     }
+    Foundation.json_value(std.json.encode(bindings))
 }

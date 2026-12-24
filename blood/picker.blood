@@ -155,3 +155,158 @@ priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
         s.languages.open=false
     }
 }
+
+// Keep the source offset as identity. Reflow replaces the cards themselves.
+priv fn visible_badge(host:Cocoa,pos:u64) -> Option<CocoaRect> needs {Anchors,Foundation,TextControls} {
+    let cards=Anchors.cards(host) ?? return .None
+    let key=ns("fence")
+    for i in 0..TextControls.count(cards) {
+        let card=TextControls.at(cards,i)
+        let fence=Anchors.get(card,key) ?? continue
+        if fence.raw==0 || Anchors.number(fence)!=pos {continue}
+        let r=Anchors.badge(host,card,Anchors.box(host,card))
+        let b=Anchors.visible(host)
+        if r.w>0.0 && r.h>0.0 && b.x<r.x+r.w && r.x<b.x+b.w && b.y<r.y+r.h && r.y<b.y+b.h {return .Some(r)}
+        break
+    }
+    .None
+}
+
+
+priv fn floating_frame(anchor:CocoaRect,screen:CocoaRect,kind:str,count:u64) -> CocoaRect {
+    let f:Vec<f64> =[anchor.x,anchor.y,anchor.w,anchor.h,screen.x,screen.y,screen.w,screen.h]
+    overlay_frame(mut f.slice_mut(0,8),kind,count)
+    pane_box(f,0)
+}
+
+priv fn repin(host:Cocoa,panel:Cocoa,pos:u64,block:bool,testing:bool) -> bool needs {Anchors,Foundation,Controls,TextControls} {
+    let owner=Controls.window(host) ?? return false
+    if owner.raw==0 || Anchors.hidden(host) || owner.raw!=(Anchors.parent(panel) ?? Cocoa {}).raw {return false}
+    let anchor=if block {
+        let r=visible_badge(host,pos) ?? return false
+        Anchors.screen_rect(owner,Anchors.convert(host,r,0))
+    } else {
+        let r=Anchors.caret(host,CocoaRange {start:TextControls.selection(host).start},0)
+        r.w=std.num.max(r.w,1.0f64)
+        r
+    }
+    if anchor.w<=0.0 || anchor.h<=0.0 {return false}
+    let screen=Anchors.screen(owner) ?? Cocoa {}
+    if screen.raw==0 {screen=Anchors.main_screen(Anchors.screens()) ?? return false}
+    let b=if testing {Controls.frame(owner)} else {Anchors.usable(screen)}
+    let bounds=CocoaRect {x:b.x+8.0,y:b.y+8.0,w:b.w-16.0,h:b.h-16.0}
+    Anchors.place(panel,floating_frame(anchor,bounds,"language",0),true)
+    true
+}
+
+priv fn attach_picker(host:Cocoa,panel:Cocoa) needs {Controls,Anchors} {
+    let parent=Controls.window(host) ?? return
+    Anchors.set_level(panel,Anchors.level(parent))
+    if Controls.appearance(parent) is .Some(theme) {Controls.theme(panel,theme)}
+    Anchors.shadow(panel,true)
+    let content=Controls.content(panel)
+    Anchors.enable_layer(content,true)
+    let layer=Anchors.layer(content)
+    Anchors.radius(layer,13.0)
+    Anchors.clip(layer,true)
+    Anchors.attach(parent,panel,1)
+}
+
+@export("fullbleed_picker_bounds")
+pub fn picker_bounds(move anchor:CocoaRect,move screen:CocoaRect) -> CocoaRect {
+    floating_frame(anchor,screen,"language",0)
+}
+
+@repr(C) @derive(Copy)
+priv struct EditorControls {
+    source:Cocoa,page:Cocoa,source_scroll:Cocoa,page_scroll:Cocoa
+    panel:u64,anchor:u64,window:Cocoa,revision:u64,quick:u64,mode:Cocoa,floating:u64,background:Cocoa,input:Cocoa
+    query:CocoaRange
+    block:bool,current:bool,testing:bool
+}
+priv extern service PickerHost {
+    fn context() -> EditorControls = "fullbleed_control_context"
+    fn target(anchor:u64,pos:u64,length:u64,block:bool) = "fullbleed_picker_target"
+    fn watch(host:u64) = "fullbleed_watch_picker"
+    fn change(plan:[u8]) = "fullbleed_picker_change"
+    @objc("removeChildWindow:") fn detach(parent:Cocoa,panel:Cocoa)
+    @objc("orderOut:") fn hide(panel:Cocoa,sender:u64)
+    @objc("makeKeyAndOrderFront:") fn front(panel:Cocoa,sender:u64)
+}
+
+priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors} {
+    if c.anchor==0 {return}
+    PickerHost.target(0,0,0,false)
+    if c.panel==0 {return}
+    let panel=Cocoa {raw:c.panel}
+    if Anchors.parent(panel) is .Some(parent) {PickerHost.detach(parent,panel)}
+    PickerHost.hide(panel,0)
+}
+
+@export("fullbleed_picker_close")
+pub fn close_language_menu() {
+    provide {PickerHost,Anchors} {close_chooser(PickerHost.context())}
+}
+
+@export("fullbleed_picker_choose")
+pub fn choose_language(pos:u64) {
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {select_language_at(pos,0)}
+}
+
+priv fn select_language_at(pos:u64,length:u64) needs {PickerHost,Anchors,Controls,Foundation,TextControls} {
+    let c=PickerHost.context()
+    close_chooser(c)
+    let block=!Controls.hidden(c.page_scroll) && visible_badge(c.page,pos).is_some()
+    let editor=if block || Controls.hidden(c.source_scroll) {c.page} else {c.source}
+    PickerHost.target(editor.raw,pos,length,block)
+}
+
+@export("fullbleed_picker_update")
+pub fn update_chooser() {
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {
+        let c=PickerHost.context()
+        if c.panel==0 || c.anchor==0 {return}
+        let panel=Cocoa {raw:c.panel}
+        if Anchors.parent(panel).is_none() {return}
+        if !c.current || !repin(Cocoa {raw:c.anchor},panel,c.query.start,c.block,c.testing) {close_chooser(c)}
+    }
+}
+
+@export("fullbleed_picker_host")
+pub fn host_chooser(host:u64) {
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {
+        if host==0 {
+            close_chooser(PickerHost.context())
+            PickerHost.watch(0)
+            return
+        }
+        PickerHost.watch(host)
+        let c=PickerHost.context()
+        if c.anchor==0 || c.panel==0 {return}
+        let panel=Cocoa {raw:c.panel}
+        let anchor=Cocoa {raw:c.anchor}
+        attach_picker(anchor,panel)
+        if !c.current || !repin(anchor,panel,c.query.start,c.block,c.testing) {close_chooser(c);return}
+        PickerHost.front(panel,0)
+    }
+}
+
+@export("fullbleed_picker_apply")
+pub fn apply_language(bytes:[u8]) {
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {
+        let c=PickerHost.context()
+        if c.anchor==0 {return}
+        let editor=Cocoa {raw:c.anchor}
+        close_chooser(c)
+        if Controls.window(editor) is .Some(window) {
+            TextControls.activate(window)
+            let _=TextControls.focus(window,editor)
+        }
+        if !c.current || bytes.len()==0 {return}
+        let language=std.text.from_utf8_slice(bytes) ?? return
+        let r=TextControls.selection(c.source)
+        let body=cocoa_text(TextControls.string(c.source))
+        let edit=language_edit(body,language,c.query.start,c.query.length,r.start,r.length) ?? return
+        PickerHost.change(std.json.encode(edit))
+    }
+}

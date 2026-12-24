@@ -178,3 +178,42 @@ test "Replace supports zero-width hits, lookbehind captures and Foundation escap
     let .Some(plan)=replace_hits("😀x","$$1/$$2/$$10/\\$$1/\\🩸/$$0",rows,6,0,true,true) else {assert false;return}
     assert plan.text=="😀😀//😀0/$$1/🩸/x"
 }
+
+priv fn displayed_hit(spans:[u64],fences:[u64],r:CocoaRange,limit:u64) -> CocoaRange {
+    let start=std.num.min(limit,map_position(spans,fences,r.start,false,false))
+    if r.length==0 {return CocoaRange {start}}
+    let end=std.num.min(limit,map_position(spans,fences,r.start+r.length,false,true))
+    CocoaRange {start,length:if end>start {end-start} else {0}}
+}
+
+@export("fullbleed_find_highlight")
+pub fn highlight_matches(page_raw:u64,gold:Cocoa,words:[u64],stride:u64,index:u64,
+    marks:bool,preview:bool,spans:[u64],fences:[u64]) {
+    provide {TextControls,PickerHost} {
+        let c=PickerHost.context()
+        let source=c.source
+        let key=c.background
+        let page=Cocoa {raw:page_raw}
+        let length=if page.raw==0 {0} else {TextControls.length(TextControls.string(page))}
+        if marks {
+            let tint=TextControls.alpha(gold,0.26)
+            for i in 0..words.len()/stride {
+                let r=CocoaRange {start:words[i*stride],length:words[i*stride+1]}
+                if r.length==0 {continue}
+                TextControls.add(TextControls.layout(source),key,tint,r)
+                if preview && length>0 {
+                    let shown=displayed_hit(spans,fences,r,length)
+                    if shown.length>0 {TextControls.add(TextControls.layout(page),key,tint,shown)}
+                }
+            }
+        }
+        let selection=CocoaRange {start:words[index*stride],length:words[index*stride+1]}
+        if length>0 {
+            let shown=displayed_hit(spans,fences,selection,length)
+            if shown.length!=0 {
+                TextControls.select(page,shown)
+                TextControls.reveal(page,shown)
+            }
+        }
+    }
+}

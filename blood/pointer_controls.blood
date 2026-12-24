@@ -1,0 +1,156 @@
+namespace fullbleed
+
+// NativeText supplies the hit dictionary. Route that hit before deciding
+// whether AppKit should begin a normal text selection.
+priv extern service PointerControls {
+    @objc("locationInWindow") fn location(event:Cocoa) -> CocoaPoint
+    @objc("convertPoint:fromView:") fn local(view:Cocoa,move point:CocoaPoint,other:u64) -> CocoaPoint
+    @objc("actionAt:") fn action(view:Cocoa,move point:CocoaPoint) -> Option<Cocoa>
+    @objc("clickCount") fn clicks(event:Cocoa) -> i64
+    @objc("characterIndexForInsertionAtPoint:") fn insertion(view:Cocoa,move point:CocoaPoint) -> u64
+    @objc("objectForKey:") fn item(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("unsignedIntegerValue") fn number(obj:Cocoa) -> u64
+    @objc("rangeValue") fn range(obj:Cocoa) -> CocoaRange
+    @objc("boolValue") fn flag(obj:Cocoa) -> bool
+    @objc_class("NSCursor") fn cursors() -> Cocoa
+    @objc("pointingHandCursor") fn hand(cls:Cocoa) -> Cocoa
+    @objc("IBeamCursor") fn beam(cls:Cocoa) -> Cocoa
+    @objc("set") fn cursor(obj:Cocoa)
+    @objc_class("NSPasteboard") fn pasteboards() -> Cocoa
+    @objc("generalPasteboard") fn clipboard(cls:Cocoa) -> Cocoa
+    @objc("clearContents") fn clear(board:Cocoa) -> i64
+    @objc("setString:forType:") fn copy(board:Cocoa,text:Cocoa,kind:Cocoa) -> bool
+    fn copied(view:Cocoa,value:Cocoa) = "fullbleed_copied"
+    fn write(move range:CocoaRange,preview:bool) = "fullbleed_pointer_write"
+    fn exit_card(card:Cocoa) = "fullbleed_pointer_exit"
+    fn enlarge(image:Cocoa,title:Cocoa) = "fullbleed_pointer_image"
+    fn hit(action:Cocoa) = "fullbleed_pointer_hit"
+    fn language(pos:u64) = "fullbleed_picker_choose"
+}
+
+@export("fullbleed_pointer")
+pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
+    provide {PointerControls,Foundation} {
+        let point=PointerControls.local(view,PointerControls.location(event),0)
+        let hit=PointerControls.action(view,point)
+        if cursor {
+            let cls=PointerControls.cursors()
+            PointerControls.cursor(if hit.is_some() {PointerControls.hand(cls)} else {PointerControls.beam(cls)})
+            return true
+        }
+        let action=hit ?? {
+            if !edit || PointerControls.clicks(event)!=2 {return false}
+            let pos=PointerControls.insertion(view,point)
+            if pos>=std.i64.MAX.to_u64() {return false}
+            PointerControls.write(CocoaRange {start:pos},true)
+            return true
+        }
+        let kind=cocoa_text(PointerControls.item(action,ns("kind")) ?? return false)
+        if kind=="enlarge" {
+            let image=PointerControls.item(action,ns("image")) ?? return false
+            let title=PointerControls.item(action,ns("title")) ?? return false
+            PointerControls.enlarge(image,title)
+        } else if kind=="picker" || kind=="copy" || kind=="editBlock" {
+            let card=PointerControls.item(action,ns("card")) ?? return false
+            if kind=="picker" {
+                let fence=PointerControls.item(card,ns("fence")) ?? return false
+                PointerControls.language(PointerControls.number(fence))
+            } else if kind=="copy" {
+                let text=PointerControls.item(card,ns("copy")) ?? return false
+                let board=PointerControls.clipboard(PointerControls.pasteboards())
+                let _=PointerControls.clear(board)
+                let _=PointerControls.copy(board,text,ns("public.utf8-plain-text"))
+                PointerControls.copied(view,text)
+            } else {
+                let diagram=PointerControls.item(card,ns("diagram")) ?? Cocoa {}
+                if diagram.raw!=0 && PointerControls.flag(diagram) {
+                    let range=PointerControls.item(card,ns("source")) ?? return false
+                    PointerControls.write(PointerControls.range(range),false)
+                } else {PointerControls.exit_card(card)}
+            }
+        } else {PointerControls.hit(action)}
+        true
+    }
+}
+
+priv extern service Tracking {
+    @objc_class("NSTrackingArea") fn areas() -> Cocoa
+    @objc("alloc") fn alloc(cls:Cocoa) -> Cocoa
+    @objc("initWithRect:options:owner:userInfo:") fn init(obj:Cocoa,move rect:CocoaRect,opts:u64,owner:Cocoa,info:u64) -> Cocoa
+    @objc("autorelease") fn pool(obj:Cocoa) -> Cocoa
+    @objc("addTrackingArea:") fn add(view:Cocoa,area:Cocoa)
+    @objc("removeTrackingArea:") fn remove(view:Cocoa,area:Cocoa)
+    @objc("setActionTracking:") fn set(view:Cocoa,area:Cocoa)
+    @objc("actionTracking") fn current(view:Cocoa) -> Option<Cocoa>
+}
+
+@export("fullbleed_track_view")
+pub fn track_view(view:Cocoa,hover:bool) {
+    provide {Tracking} {
+        if Tracking.current(view) is .Some(area) {Tracking.remove(view,area)}
+        // Track the visible rect in the active app. Scrollers want enter/exit
+        // events, while the editor needs movement and cursor updates.
+        let options=0x200u64 | 0x40u64 | (if hover {1u64} else {6u64})
+        let area=Tracking.pool(Tracking.init(Tracking.alloc(Tracking.areas()),CocoaRect {},options,view,0))
+        Tracking.set(view,area)
+        Tracking.add(view,area)
+    }
+}
+
+priv extern service ScrollPaint {
+    @objc("scrollerStyle") fn style(view:Cocoa) -> i64
+    @objc_class("NSWorkspace") fn workspace() -> Cocoa
+    @objc("sharedWorkspace") fn shared(cls:Cocoa) -> Cocoa
+    @objc("accessibilityDisplayShouldIncreaseContrast") fn contrast(workspace:Cocoa) -> bool
+    @objc("enclosingScrollView") fn parent(view:Cocoa) -> Option<Cocoa>
+    @objc("backgroundColor") fn background(view:Cocoa) -> Option<Cocoa>
+    @objc_class("NSColor") fn colors() -> Cocoa
+    @objc("windowBackgroundColor") fn paper(cls:Cocoa) -> Cocoa
+    @objc("setFill") fn set_fill(ink:Cocoa)
+    @objc("bounds") fn bounds(view:Cocoa) -> CocoaRect
+    @objc("isEnabled") fn enabled(view:Cocoa) -> bool
+    @objc("rectForPart:") fn rect(view:Cocoa,part:u64) -> CocoaRect
+    @objc("hitPart") fn part(view:Cocoa) -> u64
+    @objc("hovering") fn hover(view:Cocoa) -> bool
+    @objc("colorWithAlphaComponent:") fn alpha(ink:Cocoa,value:f64) -> Cocoa
+    @objc_class("NSBezierPath") fn paths() -> Cocoa
+    @objc("fillRect:") fn fill_rect(cls:Cocoa,move rect:CocoaRect)
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(cls:Cocoa,move rect:CocoaRect,x:f64,y:f64) -> Cocoa
+    @objc("fill") fn fill(path:Cocoa)
+}
+
+priv fn scroller_thumb(r:CocoaRect,active:bool) -> CocoaRect {
+    let width=std.num.min(r.w,if active {8.0f64} else {5.0f64})
+    CocoaRect {x:(r.x+(r.w-width)/2.0).round(),y:r.y,w:width,h:r.h}
+}
+
+@export("fullbleed_scroller")
+pub fn paint_scroller(view:Cocoa,muted:Cocoa) -> bool {
+    provide {ScrollPaint} {
+        // Native overlay scrollbars own their fade and high contrast colors.
+        if ScrollPaint.style(view)==1 || ScrollPaint.contrast(ScrollPaint.shared(ScrollPaint.workspace())) {return false}
+        let paper=ScrollPaint.paper(ScrollPaint.colors())
+        if ScrollPaint.parent(view) is .Some(parent) {paper=ScrollPaint.background(parent) ?? paper}
+        ScrollPaint.set_fill(paper)
+        let paths=ScrollPaint.paths()
+        ScrollPaint.fill_rect(paths,ScrollPaint.bounds(view))
+        if !ScrollPaint.enabled(view) {return true}
+        let knob=2u64
+        let track=ScrollPaint.rect(view,knob)
+        if track.w<=0.0 || track.h<=0.0 {return true}
+        let active=ScrollPaint.hover(view) || ScrollPaint.part(view)==knob
+        let thumb=scroller_thumb(track,active)
+        ScrollPaint.set_fill(ScrollPaint.alpha(muted,if active {0.85} else {0.55}))
+        ScrollPaint.fill(ScrollPaint.rounded(paths,thumb,thumb.w/2.0,thumb.w/2.0))
+        true
+    }
+}
+
+test "legacy scroller stays centered and respects the available thumb width" {
+    let track=CocoaRect {x:1.0,y:8.0,w:15.0,h:100.0}
+    let idle=scroller_thumb(track,false)
+    let active=scroller_thumb(track,true)
+    assert idle.x==6.0 && idle.w==5.0 && active.x==5.0 && active.w==8.0
+    let narrow=scroller_thumb(CocoaRect {w:3.0,h:50.0},true)
+    assert narrow.w==3.0 && narrow.x==0.0 && narrow.h==50.0
+}

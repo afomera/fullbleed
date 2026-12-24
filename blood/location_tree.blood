@@ -1,0 +1,135 @@
+namespace fullbleed
+
+// The walk runs on a worker with an immutable expansion snapshot. Ask macOS
+// only about attributes and Finder collation that std.sys.Fs cannot supply.
+priv extern service Finder {
+    fn keys() -> Cocoa = "fullbleed_item_keys"
+    fn types() -> Cocoa = "fullbleed_item_types"
+    @objc_class("NSURL") fn urls() -> Cocoa
+    @objc("fileURLWithPath:isDirectory:") fn url(cls:Cocoa,path:Cocoa,dir:bool) -> Cocoa
+    @objc("resourceValuesForKeys:error:") fn properties(url:Cocoa,keys:Cocoa,error:u64) -> Option<Cocoa>
+    @objc("objectForKey:") fn value(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("boolValue") fn flag(value:Cocoa) -> bool
+    @objc("objectAtIndex:") fn at(array:Cocoa,index:u64) -> Cocoa
+    @objc("pathExtension") fn extension(url:Cocoa) -> Option<Cocoa>
+    @objc("lowercaseString") fn lower(value:Cocoa) -> Cocoa
+    @objc_class("UTType") fn uniform_type() -> Cocoa
+    @objc("typeWithFilenameExtension:") fn file_type(cls:Cocoa,value:Cocoa) -> Option<Cocoa>
+    @objc("conformsToType:") fn conforms(type_id:Cocoa,parent:Cocoa) -> bool
+    @objc("localizedStandardCompare:") fn compare(a:Cocoa,b:Cocoa) -> i64
+}
+
+priv fn item_flag(info:Cocoa,keys:Cocoa,index:u64) -> bool needs {Finder} {
+    let value=Finder.value(info,Finder.at(keys,index)) ?? return false
+    Finder.flag(value)
+}
+
+priv fn item_kind(path:str,dir:bool,keys:Cocoa,types:Cocoa) -> u64 needs {Finder,Foundation} {
+    let url=Finder.url(Finder.urls(),ns(path),dir)
+    let folder=dir
+    if Finder.properties(url,keys,0) is .Some(info) {
+        if item_flag(info,keys,0) {return 0}
+        if folder {folder=!item_flag(info,keys,1) && !item_flag(info,keys,2)}
+    }
+    if folder {return 1}
+    let ext=Finder.extension(url) ?? return 2
+    if Foundation.length(ext)==0 {return 2}
+    let kind=Finder.file_type(Finder.uniform_type(),Finder.lower(ext)) ?? return 2
+    for i in 0..5 {if Finder.conforms(kind,Finder.at(types,i)) {return i+3}}
+    2
+}
+
+priv struct TreeItem {
+    name:str
+    kind:u64
+}
+
+priv fn list_location(mut rows:Vec<FileEntry>,expanded:Vec<str>,path:str,depth:u64) needs {std.sys.Fs,Finder,Foundation} {
+    let open=expanded.contains(path)
+    let start=rows.len()
+    rows.push(FileEntry {path:path.clone(),folder:true,depth,expanded:open})
+    if !open {return}
+    let entries=std.sys.Fs.list(path) ?? {
+        rows[start].kind="unreadable"
+        return
+    }
+    let items:Vec<TreeItem> = []
+    let keys=Finder.keys()
+    let types=Finder.types()
+    for entry in entries {
+        if entry.name.starts_with(".") {continue}
+        let kind=item_kind(std.path.join(path,entry.name),entry.kind==.Dir,keys,types)
+        if kind>0 {items.push(TreeItem {name:entry.name.clone(),kind})}
+    }
+    order_items(mut items)
+    for item in items {
+        let child=std.path.join(path,item.name)
+        if item.kind==1 {list_location(mut rows,expanded,child,depth+1)}
+        else {
+            let kind=match item.kind {
+                3=>"source",4=>"text",5=>"image",6=>"audio",7=>"movie",_=>""
+            }
+            rows.push(FileEntry {path:move child,depth:depth+1,kind:move kind})
+        }
+    }
+}
+
+@export("fullbleed_location_rows")
+pub fn location_rows(bytes:[u8]) -> u64 {
+    let state=std.json.decode_bytes<Locations>(bytes) ?? return 0
+    let rows:Vec<FileEntry> = []
+    provide {std.sys.SystemFs,Finder,Foundation,Mac} {
+        for root in state.roots {list_location(mut rows,state.expanded,root,0)}
+        Mac.copy_json(std.json.encode(rows))
+    }
+}
+
+priv fn order_items(mut items:Vec<TreeItem>) needs {Finder,Foundation} {
+    let n=items.len()
+    let width:u64=1
+    let temp:Vec<TreeItem> = []
+    while width<n {
+        let begin:u64=0
+        while begin<n {
+            let middle=std.num.min(n,begin+width)
+            let end=std.num.min(n,middle+width)
+            let i=begin
+            let j=middle
+            while i<middle || j<end {
+                let left=j==end || (i<middle && tree_before(items[i],items[j]))
+                temp.push(items[if left {i} else {j}].clone())
+                if left {i+=1} else {j+=1}
+            }
+            begin=end
+        }
+        items=move temp
+        temp=[]
+        width*=2
+    }
+}
+
+priv fn tree_before(a:TreeItem,b:TreeItem) -> bool needs {Finder,Foundation} {
+    if a.kind==1 && b.kind!=1 {return true}
+    if b.kind==1 && a.kind!=1 {return false}
+    Finder.compare(ns(a.name),ns(b.name))<=0
+}
+
+test "locations only walk expanded folders and use Finder numeric ordering" {
+    provide {std.sys.MemFs,Finder,Foundation} {
+        std.sys.Fs.make_dir_all("/notes/archive") ?? {assert false;return}
+        for name in ["a10.md","a2.md",".secret.md","archive/b.md"] {
+            std.sys.write_text(std.path.join("/notes",name),"") ?? {assert false;return}
+        }
+        let rows:Vec<FileEntry> = []
+        list_location(mut rows,["/notes"],"/notes",0)
+        assert rows.len()==4
+        assert rows[1].folder && !rows[1].expanded && rows[1].path=="/notes/archive"
+        assert rows[2].path=="/notes/a2.md" && rows[3].path=="/notes/a10.md"
+        rows=[]
+        list_location(mut rows,["/notes","/notes/archive"],"/notes",0)
+        assert rows.len()==5 && rows[2].path=="/notes/archive/b.md" && rows[2].depth==2
+        rows=[]
+        list_location(mut rows,["/missing"],"/missing",0)
+        assert rows.len()==1 && rows[0].kind=="unreadable"
+    }
+}

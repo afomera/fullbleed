@@ -152,38 +152,131 @@ priv fn shortcut_dispatch(items:std.json.Value,stored:std.json.Value,event:Short
     move next
 }
 
-@export("fullbleed_shortcuts")
-pub fn shortcut_settings(items:Cocoa,commands:Cocoa,store:Cocoa,input:Cocoa) -> Cocoa {
-    provide {Foundation} {
-        let key=ns("CommandShortcuts")
-        let value=Foundation.get(store,key) ?? Cocoa {}
-        let factory=std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(items))) ?? std.json.Value.Null
-        let stored=if value.raw==0 {std.json.Value.Null} else {std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(value))) ?? std.json.Value.Null}
-        let event=std.json.decode<ShortcutAction>(cocoa_text(Foundation.json_text(input))) ?? ShortcutAction {}
-        let plan=shortcut_dispatch(factory,stored,event)
-        if plan.rows.len()!=Foundation.count(commands) {
-            plan=ShortcutPlan {error:"Couldn’t load shortcuts."}
-        }
-        if plan.apply {
-            let custom=std.json.object()
-            for i in 0..plan.rows.len() {
-                let row=plan.rows[i]
-                let item=Foundation.at(commands,i)
-                let equivalent=ns(row.key)
-                Foundation.key(item,if (row.flags & shortcut_shift)!=0 {Foundation.upper(equivalent)} else {equivalent})
-                Foundation.modifiers(item,row.flags)
-                if row.custom {
-                    let pair=std.json.decode<std.json.Value>("[${quote_json(row.key)},${row.flags}]") ?? continue
-                    custom.push(row.id,pair)
-                }
+priv extern service ShortcutHost {
+    fn monitor(window:u64,index:u64) -> Cocoa = "fullbleed_shortcut_monitor"
+    fn enqueue(event:Cocoa) = "fullbleed_enqueue"
+    @objc_class("NSEvent") fn events_class() -> Cocoa
+    @objc("removeMonitor:") fn remove_monitor(cls:Cocoa,token:Cocoa)
+    @objc_class("NSNotificationCenter") fn center_class() -> Cocoa
+    @objc("defaultCenter") fn center(cls:Cocoa) -> Cocoa
+    @objc("removeObserver:") fn remove_observer(center:Cocoa,token:Cocoa)
+    @objc_class("NSMutableDictionary") fn dict_class() -> Cocoa
+    @objc_class("NSMutableArray") fn array_class() -> Cocoa
+    @objc("initWithSuiteName:") fn suite(obj:Cocoa,name:Cocoa) -> Cocoa
+    @objc("type") fn event_type(key:Cocoa) -> u64
+    @objc("window") fn window(key:Cocoa) -> Option<Cocoa>
+    @objc("modifierFlags") fn flags(key:Cocoa) -> u64
+    @objc("keyCode") fn code(key:Cocoa) -> u16
+    @objc("isARepeat") fn repeated(key:Cocoa) -> bool
+    @objc("charactersByApplyingModifiers:") fn characters(key:Cocoa,flags:u64) -> Option<Cocoa>
+    @objc("charactersIgnoringModifiers") fn unmodified(key:Cocoa) -> Option<Cocoa>
+}
+
+priv fn apply_shortcut(state:Cocoa,event:ShortcutAction) -> ShortcutPlan needs {Foundation} {
+    let items=Foundation.get(state,ns("items")) ?? return ShortcutPlan {}
+    let commands=Foundation.get(state,ns("commands")) ?? return ShortcutPlan {}
+    let store=Foundation.get(state,ns("store")) ?? return ShortcutPlan {}
+    let key=ns("CommandShortcuts")
+    let value=Foundation.get(store,key) ?? Cocoa {}
+    let factory=std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(items))) ?? std.json.Value.Null
+    let stored=if value.raw==0 {std.json.Value.Null} else {std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(value))) ?? std.json.Value.Null}
+    let plan=shortcut_dispatch(factory,stored,event)
+    if plan.rows.len()!=Foundation.count(commands) {
+        plan=ShortcutPlan {error:"Couldn’t load shortcuts."}
+    }
+    if plan.apply {
+        let custom=std.json.object()
+        for i in 0..plan.rows.len() {
+            let row=plan.rows[i]
+            let item=Foundation.at(commands,i)
+            let equivalent=ns(row.key)
+            Foundation.key(item,if (row.flags & shortcut_shift)!=0 {Foundation.upper(equivalent)} else {equivalent})
+            Foundation.modifiers(item,row.flags)
+            if row.custom {
+                let pair=std.json.decode<std.json.Value>("[${quote_json(row.key)},${row.flags}]") ?? continue
+                custom.push(row.id,pair)
             }
-            if plan.save {
-                let saved=custom.finish()
-                if saved.len()==0 {Foundation.remove(store,key)}
-                else {Foundation.put(store,Foundation.json_value(std.json.encode(saved)),key)}
-            }
         }
-        Foundation.json_value(std.json.encode(plan))
+        if plan.save {
+            let saved=custom.finish()
+            if saved.len()==0 {Foundation.remove(store,key)}
+            else {Foundation.put(store,Foundation.json_value(std.json.encode(saved)),key)}
+        }
+    }
+    move plan
+}
+
+priv fn shortcut_route(state:Cocoa,win:u64,op:str,index:u64,raw:u64) -> bool needs {Foundation,ShortcutHost} {
+    let event=ShortcutAction {op:op.clone(),index}
+    let consume=false
+    if raw!=0 {
+        let key=Cocoa {raw}
+        if ShortcutHost.event_type(key)==1 || (ShortcutHost.window(key) ?? Cocoa {}).raw!=win {
+            event.op="shortcutCancel"
+        } else {
+            let chars=ShortcutHost.characters(key,0) ?? (ShortcutHost.unmodified(key) ?? Cocoa {})
+            event.key=cocoa_text(chars)
+            event.flags=ShortcutHost.flags(key)
+            event.code=ShortcutHost.code(key).to_u64()
+            event.repeated=ShortcutHost.repeated(key)
+            consume=true
+        }
+    }
+    let plan=apply_shortcut(state,event)
+    // A rejected chord leaves both callbacks installed. A new action,
+    // cancellation or accepted chord ends the current capture session.
+    if plan.recording.is_empty() || raw==0 {
+        let hooks=ns("hooks")
+        if Foundation.get(state,hooks) is .Some(tokens) {
+            if Foundation.get(tokens,ns("monitor")) is .Some(monitor) {
+                ShortcutHost.remove_monitor(ShortcutHost.events_class(),monitor)
+            }
+            if Foundation.get(tokens,ns("observer")) is .Some(observer) {
+                let center=ShortcutHost.center(ShortcutHost.center_class())
+                ShortcutHost.remove_observer(center,observer)
+            }
+            Foundation.remove(state,hooks)
+        }
+        if !plan.recording.is_empty() && win!=0 {Foundation.put(state,ShortcutHost.monitor(win,index),hooks)}
+    }
+    if plan.apply {
+        let keys=std.json.encode(plan.keys)
+        ShortcutHost.enqueue(Foundation.json_value("{\"op\":\"startKeys\",\"keys\":$keys}"))
+    }
+    let encoded=std.json.encode(plan)
+    let update=temporary(ShortcutHost.dict_class())
+    Foundation.put(update,ns("shortcutUpdate"),ns("op"))
+    Foundation.put(update,ns(encoded),ns("text"))
+    ShortcutHost.enqueue(update)
+    if (Foundation.get(state,ns("test"))).is_some() {
+        Foundation.put(state,Foundation.json_value(std.json.encode(plan.rows)),ns("rows"))
+        Foundation.put(state,ns(plan.error),ns("error"))
+    }
+    consume
+}
+
+@export("fullbleed_shortcut_command")
+pub fn native_shortcut_command(state:Cocoa,win:u64,op:Cocoa,index:u64,raw:u64) -> bool {
+    provide {Foundation,ShortcutHost} {shortcut_route(state,win,cocoa_text(op),index,raw)}
+}
+
+@export("fullbleed_install_shortcuts")
+pub fn install_shortcuts(delegate:Cocoa,defaults:Cocoa,testing:bool) -> Cocoa {
+    provide {Foundation,ShortcutHost} {
+        let commands=temporary(ShortcutHost.array_class())
+        let items=install_menus(delegate,commands)
+        let state=temporary(ShortcutHost.dict_class())
+        let store=if testing {
+            Foundation.put(state,ns("yes"),ns("test"))
+            let suite=ShortcutHost.suite(Foundation.alloc(Foundation.defaults_class()),ns("app.fullbleed.tests.shortcuts"))
+            Foundation.remove(suite,ns("CommandShortcuts"))
+            Foundation.pool(suite)
+        } else {defaults}
+        Foundation.put(state,items,ns("items"))
+        Foundation.put(state,commands,ns("commands"))
+        Foundation.put(state,store,ns("store"))
+        let _=shortcut_route(state,0,"load",0,0)
+        state
     }
 }
 

@@ -137,7 +137,14 @@ priv fn popover_action(mut s:State,a:Action) -> bool needs {Mac} {
         return true
     }
     if a.op=="gridPick" || a.op=="gridHover" || a.op=="quickPick" {
-        if s.popup.kind=="slash" {send(a.op,"",a.index)}
+        if s.popup.kind=="slash" {
+            if a.op=="quickPick" {Mac.quick_pointer(10.0,18.0+29.0*a.index.to_f64(),false,false)}
+            else {
+                let x=25.0+20.0*(a.index%GRID_WIDTH).to_f64()
+                let y=44.0+20.0*(a.index/GRID_WIDTH).to_f64()
+                Mac.quick_pointer(x,y,true,a.op=="gridPick")
+            }
+        }
         return true
     }
     false

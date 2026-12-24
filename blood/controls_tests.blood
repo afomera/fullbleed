@@ -1,0 +1,30 @@
+namespace fullbleed
+
+test "borrowed control handles and range arguments cross the Cocoa ABI" {
+    provide {Foundation,PickerHost,TextControls,Anchors,LocationControls,Finder} {
+        let c=PickerHost.context()
+        assert c.panel==0 && c.anchor==0 && c.quick==0
+        assert c.input.raw!=0 && c.background.raw!=0
+        assert cocoa_text(c.mode)=="split"
+        let text=ns("🙂\n/t")
+        let range=Anchors.line(text,CocoaRange {start:4})
+        assert range.start==3 && range.length==2
+        assert cocoa_text(TextControls.substring(text,range))=="/t"
+        let styles=LocationControls.dictionary(LocationControls.dictionaries())
+        let popup=Popover {path:"/sample",style:FolderStyle {symbol:"star"}}
+        save_style(styles,popup)
+        let styled=Anchors.get(styles,ns("/sample")) ?? {assert false;return}
+        assert style_value(styled,"symbol")=="star"
+        save_style(styles,Popover {path:"/sample"})
+        assert Anchors.get(styles,ns("/sample")).is_none()
+    }
+}
+
+test "AppKit drawing rectangles use the native geometry layout" {
+    provide {ScrollPaint} {
+        let box=CocoaRect {x:-57.5,y:35.0,w:150.0,h:12.0}
+        let path=ScrollPaint.rounded(ScrollPaint.paths(),box,6.0,6.0)
+        let r=ScrollPaint.bounds(path)
+        assert r.x==box.x && r.y==box.y && r.w==box.w && r.h==box.h
+    }
+}

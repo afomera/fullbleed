@@ -69,3 +69,85 @@ test "folder customization resets inheritance, preserves a chosen icon and limit
     folder_style_edit(mut style,-1)
     assert style.tint.is_empty() && style.symbol.is_empty()
 }
+
+priv extern service LocationControls {
+    @objc_class("NSOpenPanel") fn chooser() -> Cocoa
+    @objc("openPanel") fn open_panel(cls:Cocoa) -> Cocoa
+    @objc("setCanChooseDirectories:") fn directories(panel:Cocoa,value:bool)
+    @objc("setCanChooseFiles:") fn files(panel:Cocoa,value:bool)
+    @objc("setPrompt:") fn prompt(panel:Cocoa,value:Cocoa)
+    @objc("runModal") fn run(panel:Cocoa) -> i64
+    @objc("URL") fn url(panel:Cocoa) -> Option<Cocoa>
+    @objc("path") fn path(url:Cocoa) -> Option<Cocoa>
+    @objc_class("NSWorkspace") fn workspace() -> Cocoa
+    @objc("sharedWorkspace") fn shared(cls:Cocoa) -> Cocoa
+    @objc("activateFileViewerSelectingURLs:") fn reveal(workspace:Cocoa,urls:Cocoa)
+    @objc_class("NSURL") fn urls() -> Cocoa
+    @objc("fileURLWithPath:") fn file(cls:Cocoa,path:Cocoa) -> Cocoa
+    @objc_class("NSArray") fn arrays() -> Cocoa
+    @objc("arrayWithObject:") fn singleton(cls:Cocoa,item:Cocoa) -> Cocoa
+    @objc("containsObject:") fn contains(items:Cocoa,item:Cocoa) -> bool
+    @objc("mouseLocationOutsideOfEventStream") fn mouse(window:Cocoa) -> CocoaPoint
+    @objc("convertPoint:fromView:") fn local(view:Cocoa,move point:CocoaPoint,other:u64) -> CocoaPoint
+    @objc("setObject:forKey:") fn set(dict:Cocoa,value:Cocoa,key:Cocoa)
+    @objc("removeObjectForKey:") fn remove(dict:Cocoa,key:Cocoa)
+    @objc_class("NSMutableDictionary") fn dictionaries() -> Cocoa
+    @objc("dictionary") fn dictionary(cls:Cocoa) -> Cocoa
+}
+
+priv fn style_value(styles:Cocoa,field:str) -> str needs {Foundation,Anchors} {
+    let value=Anchors.get(styles,ns(field)) ?? return ""
+    cocoa_text(value)
+}
+
+priv fn save_style(styles:Cocoa,popup:Popover) needs {LocationControls,Foundation} {
+    let path=ns(popup.path)
+    if popup.style.symbol.is_empty() && popup.style.tint.is_empty() {
+        LocationControls.remove(styles,path)
+        return
+    }
+    let value=LocationControls.dictionary(LocationControls.dictionaries())
+    LocationControls.set(value,ns(popup.style.symbol),ns("symbol"))
+    LocationControls.set(value,ns(popup.style.tint),ns("tint"))
+    LocationControls.set(styles,value,path)
+}
+
+@export("fullbleed_folder_action")
+pub fn folder_action(command:Cocoa,path:Cocoa,styles:Cocoa,roots:Cocoa,window:Cocoa,left:f64,testing:bool) -> u64 {
+    provide {LocationControls,Foundation,Controls,Anchors,Mac} {
+        let op=cocoa_text(command)
+        if op=="openFolder" {
+            let panel=LocationControls.open_panel(LocationControls.chooser())
+            LocationControls.directories(panel,true)
+            LocationControls.files(panel,false)
+            LocationControls.prompt(panel,ns("Add Folder"))
+            if LocationControls.run(panel)!=1 {return 0}
+            let url=LocationControls.url(panel) ?? return 0
+            let root=LocationControls.path(url) ?? return 0
+            return Mac.copy_json(std.json.encode(Event {op:"pinFolder",path:cocoa_text(root)}))
+        }
+        if op=="revealFile" {
+            let url=LocationControls.file(LocationControls.urls(),path)
+            let urls=LocationControls.singleton(LocationControls.arrays(),url)
+            LocationControls.reveal(LocationControls.shared(LocationControls.workspace()),urls)
+            return 0
+        }
+        if op=="folderAppearance" {
+            let choice=std.json.decode<Popover>(cocoa_text(path)) ?? return 0
+            if !choice.path.is_empty() {save_style(styles,choice)}
+            return 0
+        }
+        if op!="styleFolder" {return 0}
+        let style=FolderStyle {}
+        if Anchors.get(styles,path) is .Some(value) {
+            style.symbol=style_value(value,"symbol")
+            style.tint=style_value(value,"tint")
+        }
+        let content=Controls.content(window)
+        let point=LocationControls.local(content,LocationControls.mouse(window),0)
+        let top=if testing {256.0f64} else {Controls.bounds(content).h-point.y}
+        let popup=Popover {kind:"folder",path:cocoa_text(path),root:LocationControls.contains(roots,path),
+            style:move style,x:(left+5.0).to_f32(),y:(top-156.0).to_f32()}
+        Mac.copy_json(std.json.encode(Event {op:"popover",popup:move popup}))
+    }
+}

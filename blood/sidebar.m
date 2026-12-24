@@ -12,49 +12,17 @@ static void saveLocations(void){
     [defaults setObject:locations forKey:@"Locations"];
     [defaults setObject:folderStyles forKey:@"FolderStyles"];
 }
-static NSDictionary *fileRow(NSURL *url,NSUInteger depth){
-    NSString *ext=url.pathExtension.lowercaseString;
-    UTType *type=ext.length?[UTType typeWithFilenameExtension:ext]:nil;
-    NSString *kind=[type conformsToType:UTTypeSourceCode]?@"source":[type conformsToType:UTTypePlainText]?@"text":
-        [type conformsToType:UTTypeImage]?@"image":[type conformsToType:UTTypeAudio]?@"audio":
-        [type conformsToType:UTTypeMovie]?@"movie":@"";
-    return @{@"path":url.path,@"depth":@(depth),@"kind":kind};
-}
-// Enumerate expanded directories only. No document contents are needed.
-static void listFolder(NSURL *folder,NSSet *expanded,NSUInteger depth,NSMutableArray *rows){
-    BOOL open=[expanded containsObject:folder.path];
-    NSMutableDictionary *row=[@{@"path":folder.path,@"depth":@(depth),@"folder":@YES,@"expanded":@(open)} mutableCopy];
-    [rows addObject:row];
-    if(!open)return;
-    NSArray *keys=@[NSURLIsDirectoryKey,NSURLIsSymbolicLinkKey,NSURLIsPackageKey,NSURLIsRegularFileKey];
-    NSArray *children=[NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:keys options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
-    if(!children){row[@"kind"]=@"unreadable";return;}
-    NSMutableArray *dirs=[NSMutableArray array],*files=[NSMutableArray array];
-    for(NSURL *url in children){
-        NSDictionary *info=[url resourceValuesForKeys:keys error:nil];
-        if([info[NSURLIsDirectoryKey] boolValue] && ![info[NSURLIsSymbolicLinkKey] boolValue] && ![info[NSURLIsPackageKey] boolValue])
-            [dirs addObject:url];
-        else [files addObject:url];
-    }
-    for(NSMutableArray *group in @[dirs,files]){
-        [group sortUsingComparator:^NSComparisonResult(NSURL *a,NSURL *b){
-            return [a.lastPathComponent localizedStandardCompare:b.lastPathComponent];
-        }];
-        for(NSURL *url in group){
-            if(group==dirs)listFolder(url,expanded,depth+1,rows);
-            else [rows addObject:fileRow(url,depth+1)];
-        }
-    }
-}
+NSArray *fullbleed_item_keys(void){return @[NSURLIsHiddenKey,NSURLIsPackageKey,NSURLIsSymbolicLinkKey];}
+NSArray *fullbleed_item_types(void){return @[UTTypeSourceCode,UTTypePlainText,UTTypeImage,UTTypeAudio,UTTypeMovie];}
 static void refreshFolder(BOOL reveal){
-    NSArray *roots=locations.copy;
-    NSSet *expanded=expandedFolders.copy;
+    extern Key fullbleed_location_rows(STR(plan));
+    NSDictionary *snapshot=@{@"roots":locations,@"expanded":expandedFolders.allObjects};
     NSUInteger revision=++folderRevision;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSMutableArray *rows=[NSMutableArray array];
-        for(NSString *path in roots)listFolder([NSURL fileURLWithPath:path isDirectory:YES],expanded,0,rows);
+        NSData *bytes=[NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
+        NSArray *rows=bloodJSON(fullbleed_location_rows(bytes.bytes,bytes.length));
         dispatch_async(dispatch_get_main_queue(),^{
-            if(revision!=folderRevision)return;
+            if(revision!=folderRevision || !rows)return;
             enqueue(@{@"op":reveal?@"folderOpened":@"folderUpdated",@"entries":rows,@"styles":folderStyles.copy});
         });
     });
@@ -62,21 +30,22 @@ static void refreshFolder(BOOL reveal){
 void fullbleed_scan_locations(STR(snapshot),bool reveal,bool persist){
     NSDictionary *plan=json(data(READ(snapshot)));
     if(!plan)return;
-    locations=plan[@"roots"];expandedFolders=[NSSet setWithArray:plan[@"expanded"]];
+    locations=plan[@"roots"];
+    expandedFolders=[NSSet setWithArray:plan[@"expanded"]];
     if(persist)saveLocations();
     refreshFolder(reveal);
 }
 static void browseFolder(NSURL *root){enqueue(@{@"op":@"pinFolder",@"path":root.path});}
-#include "folderstyle.m"
-
-static void folderCommand(NSString *op,NSString *path){
-    if([op isEqual:@"openFolder"]){
-        NSOpenPanel *panel=NSOpenPanel.openPanel;
-        panel.canChooseFiles=NO;panel.canChooseDirectories=YES;panel.prompt=@"Add Folder";
-        if(panel.runModal==NSModalResponseOK)browseFolder(panel.URL);
-    }else if([op isEqual:@"revealFile"]){
-        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
-    }else if([op isEqual:@"styleFolder"]){
-        showFolderStyle(path);
-    }else if([op isEqual:@"refreshFolder"])refreshFolder(NO);
+void fullbleed_folder_command(STR(command),STR(file)){
+    NSString *op=READ(command);
+    if([op isEqual:@"refreshFolder"]){refreshFolder(NO);return;}
+    extern Key fullbleed_folder_action(id,id,id,id,id,double,bool);
+    NSDictionary *event=bloodJSON(fullbleed_folder_action(op,READ(file),folderStyles,locations,window,leftInset,testing));
+    if(event){
+        if([op isEqual:@"styleFolder"])dismissQuick();
+        enqueue(event);
+    }else if([op isEqual:@"folderAppearance"]){
+        saveLocations();
+        refreshFolder(NO);
+    }
 }

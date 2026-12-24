@@ -247,25 +247,24 @@ static void smoke(int step){
             CHECK([preferences[@"slash"] boolValue],"setting");
             sourceText.selectedRange=NSMakeRange(s.length,0);
             [sourceText insertText:@"/" replacementRange:sourceText.selectedRange];break;
-        case 42: CHECK(quick.items.count>10,"source slash menu");SHOT("slash");break;
+        case 42: CHECK([json(data(quick))[@"count"] unsignedIntegerValue]>10,"source slash menu");SHOT("slash");break;
         case 43: [sourceText insertText:@"table" replacementRange:sourceText.selectedRange];break;
         case 44:{
-            CHECK([quick.items.firstObject[2] isEqual:@"table"],"table search");
-            acceptQuick();
-            CHECK(quick.cols==3 && quick.rows==3,"inline grid");
+            CHECK([json(data(quick))[@"first"] isEqual:@"table"],"table search");
+            fullbleed_slash_event(false,36,0,0);
+            CHECK([json(data(quick))[@"popup"][@"cols"] integerValue]==3 && [json(data(quick))[@"popup"][@"rows"] integerValue]==3,"inline grid");
             quickKey([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:124]);
             SHOT("inline-grid");break;
         }
         case 45:{
-            NSRect bounds=window.contentView.bounds;
-            NSRect rect=overlayFrame(quick.anchor,bounds,@"grid",0);
-            sidebarClick(NSMinX(rect)+85,NSHeight(bounds)-NSMaxY(rect)+84);step=252;break;
+            NSDictionary *popup=json(data(quick))[@"popup"];
+            sidebarClick([popup[@"x"] intValue]+85,[popup[@"y"] intValue]+84);step=252;break;
         }
         case 253:CHECK([sourceText.string containsString:@"| Column 4 |"],"table pointer selection");ACT(@"visual");step=45;break;
         case 46:insertAt(NSMakeRange(s.length,0),@"\n\n");break;
         case 47:[pageText insertText:@"/" replacementRange:pageText.selectedRange];break;
         case 48:CHECK(quick!=nil,"visual slash menu");[pageText insertText:@"note" replacementRange:pageText.selectedRange];break;
-        case 49:CHECK([quick.items.firstObject[2] isEqual:@"callout:NOTE"],"note search");acceptQuick();break;
+        case 49:CHECK([json(data(quick))[@"first"] isEqual:@"callout:NOTE"],"note search");fullbleed_slash_event(false,36,0,0);break;
         case 50:CHECK([s hasSuffix:@"> [!NOTE]\n> "],"note inserted");ACT(@"split");break;
         case 51:{
             int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(slot)+44;
@@ -333,7 +332,8 @@ static void smoke(int step){
             CHECK(picker.anchor==pageText && languagePanel.parentWindow==floating,"picker follows detached preview");
             NSRect a=[floating convertRectToScreen:[pageText convertRect:badge toView:nil]];
             CHECK(fabs(NSMinX(languagePanel.frame)-NSMinX(a))<1 && !NSIntersectsRect(a,languagePanel.frame),"picker anchors to button");
-            NSRect lower=floatingFrame(NSMakeRect(210,30,75,26),NSMakeRect(0,0,900,600));
+            extern NSRect fullbleed_picker_bounds(NSRect,NSRect);
+            NSRect lower=fullbleed_picker_bounds(NSMakeRect(210,30,75,26),NSMakeRect(0,0,900,600));
             CHECK(NSMinY(lower)>56 && NSMaxY(lower)<=600,"flip near bottom");
             fprintf(stderr,"PICKER %ld\n",(long)languagePanel.windowNumber);
             SHOT("native-picker");step=59;break;
@@ -485,8 +485,9 @@ static void smoke(int step){
             CHECK([palette[@"dark"] boolValue] && !testContextChoice,"choose theme from menu");
             step=103;
             NSString *root=locations.firstObject;
-            NSMutableArray *rows=[NSMutableArray array];
-            listFolder([NSURL fileURLWithPath:root],expandedFolders,0,rows);
+            extern Key fullbleed_location_rows(STR(plan));
+            NSData *plan=[NSJSONSerialization dataWithJSONObject:@{@"roots":locations,@"expanded":expandedFolders.allObjects} options:0 error:nil];
+            NSArray *rows=bloodJSON(fullbleed_location_rows(plan.bytes,plan.length));
             CHECK([[rows valueForKey:@"path"] containsObject:[root stringByAppendingPathComponent:@"Notes/Reference.txt"]],"non-Markdown files visible");
             testContextChoice=@"Remove from Sidebar";
             enqueue(@{@"op":@"contextSidebar",@"line":@114});

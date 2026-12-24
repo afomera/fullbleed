@@ -38,3 +38,70 @@ priv fn language_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
     let id=ui.key("chooser").child("search").child("field")
     Mac.send(std.json.encode(LanguageSnapshot {query:m.query.clone(),choice:move choice,focused:scene.focused()==id}))
 }
+
+// Exercise the real local event monitor, including AppKit's responder
+// dispatch and the shipped Preview menu item, in the disposable UI build.
+priv extern service ShortcutProbe {
+    @objc_class("NSEvent") fn events() -> Cocoa
+    @objc("windowNumber") fn number(window:Cocoa) -> i64
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn key(cls:Cocoa,kind:u64,move point:CocoaPoint,flags:u64,time:f64,number:i64,context:u64,
+        chars:Cocoa,ignored:Cocoa,repeated:bool,code:u16) -> Cocoa
+    @objc("sendEvent:") fn send(app:Cocoa,key:Cocoa)
+    @objc("keyEquivalent") fn equivalent(item:Cocoa) -> Cocoa
+    @objc("keyEquivalentModifierMask") fn modifiers(item:Cocoa) -> u64
+}
+
+priv fn simulate_chord(window:Cocoa,key:str,code:u16,flags:u64) needs {Foundation,ShortcutProbe} {
+    let chars=ns(key)
+    let event=ShortcutProbe.key(ShortcutProbe.events(),10,CocoaPoint {},flags,0.0,
+        ShortcutProbe.number(window),0,chars,chars,false,code)
+    ShortcutProbe.send(Foundation.application(Foundation.application_class()),event)
+}
+
+priv fn recorded_bindings(store:Cocoa) -> std.json.Value needs {Foundation} {
+    let value=Foundation.get(store,ns("CommandShortcuts")) ?? return std.json.Value.Null
+    std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(value))) ?? std.json.Value.Null
+}
+
+priv fn check_bindings(state:Cocoa,window:Cocoa,check:bool) -> str needs {Foundation,ShortcutProbe,ShortcutHost} {
+    let rows=Foundation.get(state,ns("rows")) ?? return "Shortcut list missing Preview"
+    let store=Foundation.get(state,ns("store")) ?? return "Shortcut defaults unavailable"
+    let commands=Foundation.get(state,ns("commands")) ?? return "Missing menu items"
+    let index=Foundation.count(rows)
+    for i in 0..index {
+        let id=Foundation.get(Foundation.at(rows,i),ns("id")) ?? continue
+        if cocoa_text(id)=="read" {index=i;break}
+    }
+    if index>=Foundation.count(commands) {return "Shortcut list missing Preview"}
+    let item=Foundation.at(commands,index)
+    let _=shortcut_route(state,window.raw,"shortcutRecord",index,0)
+    defer {let _=shortcut_route(state,0,"shortcutCancel",0,0)}
+    if check {
+        simulate_chord(window,"s",1,shortcut_command)
+        let error=cocoa_text(Foundation.get(state,ns("error")) ?? Cocoa {})
+        if !error.contains("Save") || recorded_bindings(store).len()!=0 {return "Conflict detection"}
+        simulate_chord(window,"j",38,shortcut_command)
+        let _=shortcut_route(state,0,"load",0,0)
+        let raw=recorded_bindings(store).get("read") ?? std.json.Value.Null
+        let .Some(pair)=chord(raw) else {return "Shortcut restore from defaults"}
+        if pair.key!="j" || pair.flags!=shortcut_command || cocoa_text(ShortcutProbe.equivalent(item))!="j" ||
+            ShortcutProbe.modifiers(item)!=shortcut_command {return "Shortcut restore from defaults"}
+    } else {
+        simulate_chord(window,std.text.from_scalar(127),51,0)
+        if !cocoa_text(ShortcutProbe.equivalent(item)).is_empty() {return "Clear shortcut"}
+        let _=shortcut_route(state,window.raw,"shortcutReset",index,0)
+        if cocoa_text(ShortcutProbe.equivalent(item))!="3" || recorded_bindings(store).len()!=0 {
+            return "Restore default shortcut"
+        }
+    }
+    ""
+}
+
+@export("fullbleed_test_bindings")
+pub fn probe_bindings(state:Cocoa,window:Cocoa,op:Cocoa) {
+    provide {Foundation,ShortcutProbe,ShortcutHost,std.sys.SystemStdio} {
+        let error=check_bindings(state,window,cocoa_text(op)=="checkBindings")
+        if !error.is_empty() {std.sys.Stdio.eprintln("TEST FAIL $error")}
+    }
+}

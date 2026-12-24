@@ -35,13 +35,13 @@ static BOOL launchDemo(int step) {
             break;
         }
         case 5:case 6:case 7:{
-            if(step==10)acceptQuick();
-            if(!quick.cols){fprintf(stderr,"TEST FAIL table grid\n");return YES;}
+            if(step==10)fullbleed_slash_event(false,36,0,0);
+            if(![json(data(quick))[@"popup"][@"cols"] integerValue]){fprintf(stderr,"TEST FAIL table grid\n");return YES;}
             CGFloat at=20*(step/2-5);
-            quickEvent(YES,0,NSMakePoint(25+at,44+at));
+            fullbleed_slash_event(true,0,25+at,44+at);
             break;
         }
-        case 8:acceptQuick();break;
+        case 8:fullbleed_slash_event(false,36,0,0);break;
         case 9:insertAt([s rangeOfString:@"Column 1 | Column 2 | Column 3"],@"Phase | Owner | Status");break;
         case 10:insertAt([s rangeOfString:@"|   |   |   |"],@"| Design | Mia | Ready |");break;
         case 11:insertAt([s rangeOfString:@"|   |   |   |\n|   |   |   |"],@"| Build | Sam | Ready |\n| Release | Alex | In review |");break;

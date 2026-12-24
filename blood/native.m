@@ -125,6 +125,8 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     applyChange(bloodJSON(fullbleed_format(FB_TEXT(s),r.location,r.length,FB_TEXT(op),FB_TEXT(lang),slash,cols,rows)));
 }
 #include "slash.m"
+extern void fullbleed_track_view(id,bool);
+extern bool fullbleed_pointer(id,id,bool,bool);
 @implementation NativeText
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
 // the insertion point, consuming the top inset or jumping a restored tab.
@@ -181,15 +183,11 @@ NSDictionary *fullbleed_glyph_action(NativeText *view,Key i){
 }
 - (void)updateTrackingAreas{
     [super updateTrackingAreas];
-    if(self.source)return;
-    if(self.actionTracking)[self removeTrackingArea:self.actionTracking];
-    self.actionTracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved|NSTrackingCursorUpdate|NSTrackingActiveInActiveApp|NSTrackingInVisibleRect owner:self userInfo:nil];
-    [self addTrackingArea:self.actionTracking];
+    if(!self.source)fullbleed_track_view(self,false);
 }
 - (void)cursorUpdate:(NSEvent *)event{
-    if(self.source){[super cursorUpdate:event];return;}
-    NSPoint pt=[self convertPoint:event.locationInWindow fromView:nil];
-    [([self actionAt:pt]?NSCursor.pointingHandCursor:NSCursor.IBeamCursor) set];
+    if(self.source)[super cursorUpdate:event];
+    else fullbleed_pointer(self,event,true,false);
 }
 - (void)mouseMoved:(NSEvent *)event{
     [super mouseMoved:event];
@@ -197,31 +195,22 @@ NSDictionary *fullbleed_glyph_action(NativeText *view,Key i){
 }
 - (void)mouseDown:(NSEvent *)event {
     dismissQuick();
-    NSDictionary *action=[self actionAt:[self convertPoint:event.locationInWindow fromView:nil]];
-    if(!action && !self.source && !visual() && event.clickCount==2 && page){
-        NSUInteger pos=[self characterIndexForInsertionAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-        if(pos!=NSNotFound){
-            selectSource(mapped(NSMakeRange(pos,0),YES),YES);
-            enqueue(@{@"op":@"write"});
-            return;
-        }
-    }
-    if(!action){[super mouseDown:event];return;}
-    NSDictionary *card=action[@"card"];NSString *kind=action[@"kind"];
-    if([kind isEqual:@"picker"])chooseLanguage([card[@"fence"] unsignedIntegerValue]);
-    else if([kind isEqual:@"copy"]){
-        [NSPasteboard.generalPasteboard clearContents];
-        [NSPasteboard.generalPasteboard setString:card[@"copy"] forType:NSPasteboardTypeString];
-        copied=card[@"copy"];[self setNeedsDisplay:YES];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{copied=nil;[self setNeedsDisplay:YES];});
-    }else if([kind isEqual:@"editBlock"]){
-        if([card[@"diagram"] boolValue]){
-            selectSource([card[@"source"] rangeValue],YES);enqueue(@{@"op":@"write"});
-        }else exitBlock(card);
-    }else if([kind isEqual:@"enlarge"])showImage(action[@"image"],action[@"title"]);
-    else hit(action);
+    if(self.source || !fullbleed_pointer(self,event,false,!visual() && page))[super mouseDown:event];
 }
 @end
+
+void fullbleed_pointer_write(NSRange r,bool preview){
+    selectSource(preview?mapped(r,YES):r,YES);
+    enqueue(@{@"op":@"write"});
+}
+void fullbleed_pointer_exit(NSDictionary *card){exitBlock(card);}
+void fullbleed_pointer_image(NSImage *image,NSString *title){showImage(image,title);}
+void fullbleed_pointer_hit(NSDictionary *action){hit(action);}
+void fullbleed_copied(NativeText *view,NSString *text){
+    copied=text;
+    [view setNeedsDisplay:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{copied=nil;[view setNeedsDisplay:YES];});
+}
 
 // The Blood highlighter returns malloc-owned UTF-8 runs for TextKit.
 extern uintptr_t fb_syntax(const char *,size_t,const char *,size_t);

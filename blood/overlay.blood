@@ -3,8 +3,7 @@ namespace fullbleed
 // NSWindow and its content view both measure upward. Language panels can
 // anchor on a secondary display with a negative origin, while slash menus
 // are clipped to the editor's window.
-@export("fullbleed_overlay_frame")
-pub fn overlay_frame(mut frame:[f64],kind:[u8],count:u64) {
+priv fn overlay_frame(mut frame:[f64],kind:[u8],count:u64) {
     let mode=std.text.from_utf8_slice(kind) ?? return
     let language=mode=="language"
     let grid=mode=="grid"
@@ -98,12 +97,6 @@ priv fn quick_step(line:str,point:bool,key:u64,x:f64,y:f64,index:u64,cols:u64,ro
     move state
 }
 
-@export("fullbleed_quick_step")
-pub fn quick_event(input:[u8],point:bool,key:u64,x:f64,y:f64,index:u64,cols:u64,rows:u64) -> u64 {
-    let line=std.text.from_utf8_slice(input) ?? return 0
-    let state=quick_step(line,point,key,x,y,index,cols,rows)
-    provide {Mac} {Mac.copy_json(std.json.encode(state))}
-}
 
 test "slash grid opens, resizes, clamps and backs out before Escape dismisses" {
     let start=quick_step("/tab",false,36,0.0,0.0,0,0,0)
@@ -134,4 +127,118 @@ test "slash menu fits within the window and bounds its seven visible rows" {
     r=[690.0,450.0,0.0,24.0,0.0,0.0,750.0,550.0]
     overlay_frame(mut r.slice_mut(0,8),"grid",1)
     assert r[0]==520.0 && r[1]==225.0 && r[3]==220.0
+}
+
+@derive(std.Json)
+priv struct SlashSnapshot {
+    op:str="popover"
+    popup:Popover
+    start:u64
+    version:str
+    geometry:Vec<f64>
+    first:str
+    count:u64
+}
+
+priv extern service SlashHost {
+    fn present(snapshot:[u8]) = "fullbleed_slash_present"
+}
+
+priv fn publish_slash(mut state:SlashSnapshot) needs {SlashHost} {
+    let f=state.geometry.clone()
+    overlay_frame(mut f.slice_mut(0,8),if state.popup.cols>0 {"grid"} else {"slash"},state.count)
+    state.popup.x=f[0].to_f32()
+    state.popup.y=(f[7]-f[1]-f[3]).to_f32()
+    SlashHost.present(std.json.encode(state))
+}
+
+@export("fullbleed_slash_open")
+pub fn slash_open(enabled:bool) -> bool {
+    if !enabled {return false}
+    provide {Controls,TextControls,Anchors,Foundation,SlashHost,PickerHost} {
+        let c=PickerHost.context()
+        let visual=cocoa_text(c.mode)=="visual"
+        if !visual && Controls.hidden(c.source_scroll) {return false}
+        let source=c.source
+        let page=c.page
+        let editor=if visual {page} else {source}
+        let open=c.quick!=0
+        let revision=Cocoa {raw:c.revision}
+        let panel=c.floating
+        let cursor=TextControls.selection(source)
+        if cursor.length!=0 || cursor.start==0 || TextControls.composing(source) {return false}
+        let text=TextControls.string(source)
+        if !open && Anchors.char_at(text,cursor.start-1)!=47 {return false}
+        let start=Anchors.line(text,cursor).start
+        let range=CocoaRange {start,length:cursor.start-start}
+        let raw=cocoa_text(TextControls.substring(text,range))
+        let line=quick_query(raw,open) ?? return false
+        let query=line[1..line.len()].clone()
+        let matches=quick_matches(query)
+        if matches.is_empty() {return false}
+        let pos=cursor.start-units(line)
+        if !open {
+            let cards=Anchors.cards(page) ?? Cocoa {}
+            let key=ns("source")
+            let count=if cards.raw==0 {0} else {TextControls.count(cards)}
+            for i in 0..count {
+                let value=Anchors.get(TextControls.at(cards,i),key) ?? continue
+                let body=Anchors.range(value)
+                if pos>=body.start && pos<=body.start+body.length+1 {return false}
+            }
+        }
+        let host=Controls.window(editor) ?? return false
+        let content=Controls.content(host)
+        let b=Controls.bounds(content)
+        let caret=Anchors.caret(editor,TextControls.selection(editor),0)
+        let a=Anchors.from(content,Anchors.local(host,caret),0)
+        let popup=Popover {kind:"slash",query:move query,detached:host.raw==panel}
+        let state=SlashSnapshot {popup:move popup,start:pos,version:cocoa_text(revision),first:matches[0][2].clone(),
+            count:matches.len(),geometry:[a.x,a.y,a.w,a.h,b.x,b.y,b.w,b.h]}
+        publish_slash(mut state)
+        true
+    }
+}
+
+@export("fullbleed_slash_event")
+pub fn slash_event(point:bool,key:u64,x:f64,y:f64) -> bool {
+    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors} {route_slash(point,key,x,y)}
+}
+
+@export("fullbleed_quick_pointer")
+pub fn slash_pointer(x:f64,y:f64,grid:bool,commit:bool) {
+    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors} {
+        if route_slash(true,if grid {2} else {1},x,y) && commit {let _=route_slash(false,36,0.0,0.0)}
+    }
+}
+
+priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors} {
+    let c=PickerHost.context()
+    if c.quick==0 {return false}
+    let state=std.json.decode<SlashSnapshot>(cocoa_text(Cocoa {raw:c.quick})) ?? return false
+    if c.revision==0 || state.version!=cocoa_text(Cocoa {raw:c.revision}) {
+        SlashHost.present("")
+        return false
+    }
+    if point && key!=0 && (key==2)!=(state.popup.cols>0) {return false}
+    let line="/${state.popup.query}"
+    let step=quick_step(line,point,key,x,y,state.popup.index,state.popup.cols,state.popup.rows)
+    if step.op=="pass" {return false}
+    if step.op=="show" {
+        state.popup.index=step.index
+        state.popup.cols=step.cols
+        state.popup.rows=step.rows
+        publish_slash(mut state)
+        return true
+    }
+    SlashHost.present("")
+    if step.op=="leave" {return false}
+    if step.op=="dismiss" {return true}
+    if step.op=="fence" {select_language_at(state.start,units(line))}
+    else {
+        let body=cocoa_text(TextControls.string(c.source))
+        let change=format_edit(body,state.start,units(line),step.op,"",true,state.popup.cols,state.popup.rows) ?? return true
+        PickerHost.change(std.json.encode(change))
+    }
+    true
 }

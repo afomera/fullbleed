@@ -1,6 +1,8 @@
 namespace fullbleed
 
 priv extern service Mac {
+    fn quick_pointer(x:f64,y:f64,grid:bool,commit:bool) = "fullbleed_quick_pointer"
+    fn folder_command(op:[u8],path:[u8]) = "fullbleed_folder_command"
     fn editor_page(tab:u64,payload:[u8]) -> bool = "fullbleed_editor_page"
     fn editor_reveal() = "fullbleed_editor_reveal"
     fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
@@ -79,6 +81,7 @@ priv struct EditorConfiguration {
 }
 
 priv fn send(op:str,text:str,index:u64) needs {Mac} {
+    if op.ends_with("Folder") || op=="revealFile" || op=="folderAppearance" {Mac.folder_command(op,text);return}
     Mac.send(std.json.encode(Command {op:op.clone(),text:text.clone(),index}))
 }
 

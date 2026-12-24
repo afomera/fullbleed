@@ -1,0 +1,137 @@
+namespace fullbleed
+
+
+priv extern service Controls {
+    @objc("contentView") fn content(view:Cocoa) -> Cocoa
+    @objc("documentView") fn document(view:Cocoa) -> Cocoa
+    @objc("window") fn window(view:Cocoa) -> Option<Cocoa>
+    @objc("superview") fn parent(view:Cocoa) -> Option<Cocoa>
+    @objc("removeFromSuperview") fn remove(view:Cocoa)
+    @objc("addSubview:") fn add(view:Cocoa,child:Cocoa)
+    @objc("isHidden") fn hidden(view:Cocoa) -> bool
+    @objc("setHidden:") fn hide(view:Cocoa,hidden:bool)
+    @objc("frame") fn frame(view:Cocoa) -> CocoaRect
+    @objc("bounds") fn bounds(view:Cocoa) -> CocoaRect
+    @objc("setFrame:") fn set_frame(view:Cocoa,move rect:CocoaRect)
+    @objc("contentSize") fn content_size(view:Cocoa) -> CocoaSize
+    @objc("setFrameSize:") fn resize(view:Cocoa,move size:CocoaSize)
+    @objc("setMinSize:") fn min_size(view:Cocoa,move size:CocoaSize)
+    @objc("sizeToFit") fn fit(view:Cocoa)
+    @objc("textContainer") fn container(view:Cocoa) -> Cocoa
+    @objc("widthTracksTextView") fn tracks(view:Cocoa) -> bool
+    @objc("scrollToPoint:") fn scroll(view:Cocoa,move point:CocoaPoint)
+    @objc("reflectScrolledClipView:") fn reflect(view:Cocoa,clip:Cocoa)
+    @objc("backingScaleFactor") fn scale(view:Cocoa) -> f64
+    @objc("setFrameOrigin:") fn origin(window:Cocoa,move pt:CocoaPoint)
+    @objc("appearance") fn appearance(window:Cocoa) -> Option<Cocoa>
+    @objc("setAppearance:") fn theme(window:Cocoa,value:Cocoa)
+    @objc("setFrameAutosaveName:") fn autosave(panel:Cocoa,name:Cocoa) -> bool
+}
+
+priv extern service TextControls {
+    @objc("selectedRange") fn selection(view:Cocoa) -> CocoaRange
+    @objc("setSelectedRange:") fn select(view:Cocoa,move range:CocoaRange)
+    @objc("scrollRangeToVisible:") fn reveal(view:Cocoa,move range:CocoaRange)
+    @objc("string") fn string(view:Cocoa) -> Cocoa
+    @objc("substringWithRange:") fn substring(text:Cocoa,move range:CocoaRange) -> Cocoa
+    @objc("length") fn length(text:Cocoa) -> u64
+    @objc("layoutManager") fn layout(view:Cocoa) -> Cocoa
+    @objc("removeTemporaryAttribute:forCharacterRange:") fn remove(layout:Cocoa,key:Cocoa,move range:CocoaRange)
+    @objc("addTemporaryAttribute:value:forCharacterRange:") fn add(layout:Cocoa,key:Cocoa,color:Cocoa,move range:CocoaRange)
+    @objc("makeKeyWindow") fn activate(window:Cocoa)
+    @objc("makeFirstResponder:") fn focus(window:Cocoa,view:Cocoa) -> bool
+    @objc("subviews") fn children(view:Cocoa) -> Cocoa
+    @objc("count") fn count(items:Cocoa) -> u64
+    @objc("objectAtIndex:") fn at(items:Cocoa,index:u64) -> Cocoa
+    @objc("isEqual:") fn equal(a:Cocoa,b:Cocoa) -> bool
+    @objc("hasMarkedText") fn composing(view:Cocoa) -> bool
+    @objc("colorWithAlphaComponent:") fn alpha(color:Cocoa,value:f64) -> Cocoa
+}
+
+priv extern service Anchors {
+    @objc("cards") fn cards(view:Cocoa) -> Option<Cocoa>
+    @objc("objectForKey:") fn get(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("unsignedIntegerValue") fn number(obj:Cocoa) -> u64
+    @objc("rangeValue") fn range(obj:Cocoa) -> CocoaRange
+    @objc("cardBounds:") fn box(view:Cocoa,card:Cocoa) -> CocoaRect
+    @objc("badgeRect:box:") fn badge(view:Cocoa,card:Cocoa,move box:CocoaRect) -> CocoaRect
+    @objc("visibleRect") fn visible(view:Cocoa) -> CocoaRect
+    @objc("convertRect:toView:") fn convert(view:Cocoa,move box:CocoaRect,other:u64) -> CocoaRect
+    @objc("convertRect:fromView:") fn from(view:Cocoa,move box:CocoaRect,other:u64) -> CocoaRect
+    @objc("convertRectToScreen:") fn screen_rect(window:Cocoa,move box:CocoaRect) -> CocoaRect
+    @objc("convertRectFromScreen:") fn local(window:Cocoa,move box:CocoaRect) -> CocoaRect
+    @objc("firstRectForCharacterRange:actualRange:") fn caret(view:Cocoa,move range:CocoaRange,actual:u64) -> CocoaRect
+    @objc("lineRangeForRange:") fn line(text:Cocoa,move range:CocoaRange) -> CocoaRange
+    @objc("characterAtIndex:") fn char_at(text:Cocoa,index:u64) -> u16
+    @objc("parentWindow") fn parent(window:Cocoa) -> Option<Cocoa>
+    @objc("isHiddenOrHasHiddenAncestor") fn hidden(view:Cocoa) -> bool
+    @objc("screen") fn screen(window:Cocoa) -> Option<Cocoa>
+    @objc_class("NSScreen") fn screens() -> Cocoa
+    @objc("mainScreen") fn main_screen(screens:Cocoa) -> Option<Cocoa>
+    @objc("visibleFrame") fn usable(screen:Cocoa) -> CocoaRect
+    @objc("setFrame:display:") fn place(window:Cocoa,move box:CocoaRect,display:bool)
+    @objc("level") fn level(window:Cocoa) -> i64
+    @objc("setLevel:") fn set_level(window:Cocoa,value:i64)
+    @objc("setHasShadow:") fn shadow(window:Cocoa,value:bool)
+    @objc("setWantsLayer:") fn enable_layer(view:Cocoa,value:bool)
+    @objc("layer") fn layer(view:Cocoa) -> Cocoa
+    @objc("setCornerRadius:") fn radius(layer:Cocoa,value:f64)
+    @objc("setMasksToBounds:") fn clip(layer:Cocoa,value:bool)
+    @objc("addChildWindow:ordered:") fn attach(window:Cocoa,child:Cocoa,order:i64)
+}
+
+priv extern service SearchControls {
+    @objc("conformsToProtocol:") fn conforms(view:Cocoa,protocol:Cocoa) -> bool
+    fn visibility(open:bool) = "fullbleed_find_visibility"
+    fn seed(value:Cocoa) -> u64 = "fullbleed_find_seed"
+    fn snapshot(valid:bool) = "fullbleed_find_snapshot"
+}
+
+@export("fullbleed_find_focus")
+pub fn find_input(open:bool) -> u64 {
+    provide {Controls,TextControls,SearchControls,PickerHost} {
+        SearchControls.visibility(open)
+        let c=PickerHost.context()
+        if !open {
+            remove_highlights(c.source,c.page,c.background)
+            let focus=if Controls.hidden(c.source_scroll) {c.page} else {c.source}
+            if Controls.window(focus) is .Some(host) {let _=TextControls.focus(host,focus)}
+            return 0
+        }
+        // Restore input to the Blood field even when the detached editor was key.
+        if !c.testing {TextControls.activate(c.window)}
+        let views=TextControls.children(Controls.content(c.window))
+        for i in 0..TextControls.count(views) {
+            let view=TextControls.at(views,i)
+            if SearchControls.conforms(view,c.input) && TextControls.focus(c.window,view) {break}
+        }
+        let range=TextControls.selection(c.source)
+        if range.length==0 || range.length>=256 {return 0}
+        SearchControls.seed(TextControls.substring(TextControls.string(c.source),range))
+    }
+}
+
+priv fn remove_highlights(source:Cocoa,page:Cocoa,key:Cocoa) needs {TextControls} {
+    for view in [source,page] {
+        let range=CocoaRange {length:TextControls.length(TextControls.string(view))}
+        TextControls.remove(TextControls.layout(view),key,range)
+    }
+}
+
+@export("fullbleed_find_begin")
+pub fn find_cursor(body:[u8]) -> u64 {
+    provide {TextControls,Foundation,SearchControls,PickerHost} {
+        let c=PickerHost.context()
+        remove_highlights(c.source,c.page,c.background)
+        let valid=!TextControls.composing(c.source) && TextControls.equal(TextControls.string(c.source),Foundation.string(body))
+        SearchControls.snapshot(valid)
+        if valid {TextControls.selection(c.source).start} else {std.u64.MAX}
+    }
+}
+
+@export("fullbleed_find_apply")
+pub fn apply_result(plan:[u8]) {
+    provide {Mac,PickerHost,Foundation} {
+        if Mac.find_current() && cocoa_text(PickerHost.context().mode)!="read" {PickerHost.change(plan)}
+    }
+}

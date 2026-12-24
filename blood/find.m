@@ -2,42 +2,17 @@
 // the system regex engine and the live TextKit selection and highlights.
 static BOOL finding;
 static NSString *findRevision;
-static void clearMarks(void) {
-    for(NativeText *v in @[sourceText,pageText])
-        [v.layoutManager removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:NSMakeRange(0,v.string.length)];
-}
-Key fullbleed_find_focus(bool open) {
+void fullbleed_find_visibility(bool open){
     finding=open;
+    findRevision=nil;
     placePanes();
-    if(!open){
-        clearMarks();findRevision=nil;
-        NativeText *focus=sourceScroll.hidden?pageText:sourceText;
-        [focus.window makeFirstResponder:focus];
-        return 0;
-    }
-    // Hand input back to Blood's field, including when Find was invoked
-    // via a shortcut while a detached editor window was key.
-    if(!testing)[window makeKeyWindow];
-    for(NSView *view in window.contentView.subviews){
-        if([view conformsToProtocol:@protocol(NSTextInputClient)] && [window makeFirstResponder:view])break;
-    }
-    NSRange r=sourceText.selectedRange;
-    if(!r.length || r.length>=256)return 0;
-    buffer=data([sourceText.string substringWithRange:r]);
+}
+Key fullbleed_find_seed(NSString *seed){
+    buffer=data(seed);
     return buffer.length;
 }
-
-Key fullbleed_find_begin(STR(body)) {
-    clearMarks();
-    findRevision=nil;
-    if(sourceText.hasMarkedText || ![sourceText.string isEqual:READ(body)])return UINT64_MAX;
-    findRevision=revision;
-    return sourceText.selectedRange.location;
-}
+void fullbleed_find_snapshot(bool valid){findRevision=valid?revision:nil;}
 bool fullbleed_find_current(void){return [findRevision isEqual:revision] && !sourceText.hasMarkedText;}
-void fullbleed_find_apply(STR(plan)){
-    if(fullbleed_find_current() && ![mode isEqual:@"read"])applyChange(json(data(READ(plan))));
-}
 
 // Return stride in words. Zero signals invalid regex and UINT64_MAX a
 // cancelled search. Each row starts with the match followed by its captures.
@@ -70,26 +45,9 @@ void fullbleed_find_read(Key *dst,size_t len){
 
 void fullbleed_find_show(const Key *words,size_t len,Key stride,Key index,bool marks,bool preview){
     if(!fullbleed_find_current() || stride<2 || index>=len/stride)return;
-    const NSRange *rows=(const NSRange *)words;
-    if(marks){
-        NSColor *tint=[ink(@"gold") colorWithAlphaComponent:.26];
-        for(NSUInteger i=0;i<len/stride;i++){
-            NSRange r=rows[i*stride/2];
-            if(!r.length)continue;
-            [sourceText.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName value:tint forCharacterRange:r];
-            if(preview && page && !pageScroll.hidden){
-                NSRange shown=safeRange(mapped(r,NO),pageText.string.length);
-                if(shown.length)[pageText.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName value:tint forCharacterRange:shown];
-            }
-        }
-    }
-    NSRange r=rows[index*stride/2];
-    selectSource(r,!sourceScroll.hidden);
-    if(!pageScroll.hidden && page){
-        NSRange shown=safeRange(mapped(r,NO),pageText.string.length);
-        if(shown.length){
-            updating=YES;pageText.selectedRange=shown;updating=NO;
-            [pageText scrollRangeToVisible:shown];
-        }
-    }
+    extern void fullbleed_find_highlight(id,id,const Key *,size_t,Key,Key,bool,bool,const Key *,size_t,const Key *,size_t);
+    selectSource(NSMakeRange(words[index*stride],words[index*stride+1]),!sourceScroll.hidden);
+    updating=YES;
+    fullbleed_find_highlight(page&&!pageScroll.hidden?pageText:nil,ink(@"gold"),words,len,stride,index,marks,preview,DISPLAY_SPANS);
+    updating=NO;
 }
