@@ -17,21 +17,6 @@ for (const code of document.querySelectorAll('pre > code')) {
   button.type = 'button'
   button.textContent = 'Copy'
   button.setAttribute('aria-live', 'polite')
-  let timer
-  button.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(code.textContent)
-      button.textContent = 'Copied'
-    } catch {
-      const range = document.createRange()
-      range.selectNodeContents(code)
-      const selection = window.getSelection()
-      selection.removeAllRanges()
-      selection.addRange(range)
-      button.textContent = '⌘C'
-    }
-    clearTimeout(timer)
-    timer = setTimeout(() => { button.textContent = 'Copy' }, 1800)
-  })
+  bindCopy(button, button, () => code)
   code.after(button)
 }

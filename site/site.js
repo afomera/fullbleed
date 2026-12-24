@@ -45,6 +45,59 @@ theme.addEventListener('click', () => {
 })
 update()
 
+// A blocked clipboard still leaves the example selected for manual copying.
+function bindCopy(button, label, getCode) {
+  const initial = label.textContent
+  let timer
+  function reset() {
+    clearTimeout(timer)
+    label.textContent = initial
+  }
+  button.addEventListener('click', async () => {
+    const code = getCode()
+    try {
+      await navigator.clipboard.writeText(code.textContent)
+      if (code !== getCode()) return
+      label.textContent = 'Copied'
+    } catch {
+      if (code !== getCode()) return
+      window.getSelection().selectAllChildren(code)
+      label.textContent = 'Selected'
+    }
+    clearTimeout(timer)
+    timer = setTimeout(reset, 1800)
+  })
+  return reset
+}
+
+function mountExamples(section) {
+  const group = section.querySelector('.commands')
+  const commands = group.querySelectorAll('button')
+  const copy = section.querySelector('.copy-example')
+  const reset = bindCopy(copy, copy.querySelector('span'), () => section.querySelector('.example > :not([hidden]) code'))
+  const tasks = section.querySelector('.checklist')
+  function updateTasks() {
+    section.querySelector('#tasks code').textContent = Array.from(tasks.querySelectorAll('label'), label =>
+      '- [' + (label.querySelector('input').checked ? 'x' : ' ') + '] ' + label.textContent
+    ).join('\n')
+    reset()
+  }
+  tasks.addEventListener('change', updateTasks)
+  updateTasks()
+  for (const command of commands) {
+    command.addEventListener('click', () => {
+      for (const item of commands) {
+        item.setAttribute('aria-pressed', String(item === command))
+        document.getElementById(item.getAttribute('aria-controls')).hidden = item !== command
+      }
+      reset()
+    })
+  }
+  group.hidden = copy.hidden = false
+}
+const examples = document.querySelector('.examples')
+if (examples) mountExamples(examples)
+
 // Animate in the SVG's own coordinates. The top sheet carries its ink and
 // halftone together, while the pages beneath respond with increasing delay.
 function paperStack(button) {

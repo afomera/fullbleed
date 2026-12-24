@@ -67,7 +67,7 @@
         <small>v0.1 preview · <span data-size="app">3.7 MB</span> installed<br>Apple silicon · macOS 15+</small>
       </div>
     </div>
-    <button class="art" type="button" aria-label="Riffle the pages or drag and release the red dot. Press Space to launch it.">
+    <button class="art" id="cover" type="button" aria-label="Riffle the pages or drag and release the red dot. Press Space to launch it.">
 <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 620 470" fill="none">
  <defs>
   <linearGradient id="face" x1="0" y1=".2" x2="1" y2=".25">
@@ -141,25 +141,119 @@
     </a>
   </section>
 
-  <section id="features" class="wrap section">
+  <section id="features" class="wrap section examples" aria-labelledby="slash-title">
+    <div>
+      <h2 id="slash-title">Start with a <em>slash.</em></h2>
+      <p>Type <kbd>/</kbd> on a new line in Source or Visual. Pick a block and FullBleed writes the markup. Try a few examples here.</p>
+      <div class="commands" role="group" aria-label="Markdown examples" hidden>
+        <button type="button" aria-pressed="true" aria-controls="diagram">/mermaid</button>
+        <button type="button" aria-pressed="false" aria-controls="tasks">/task</button>
+        <button type="button" aria-pressed="false" aria-controls="note">/note</button>
+        <button type="button" aria-pressed="false" aria-controls="table">/table</button>
+      </div>
+    </div>
+    <div class="example">
+      <div class="example-bar">
+        <span>press-check.md</span>
+        <button type="button" class="copy-example" aria-live="polite" hidden>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M10.5 3V2.5A1.5 1.5 0 0 0 9 1H2.5A1.5 1.5 0 0 0 1 2.5V9a1.5 1.5 0 0 0 1.5 1.5H3"/></svg>
+          <span>Copy Markdown</span>
+        </button>
+      </div>
+      <div id="diagram">
+        <pre><code><b>```mermaid</b>
+<i>flowchart</i> LR
+  A(Draft) <b>--&gt;</b> B(Proof) <b>--&gt;</b> C(Print)
+<b>```</b></code></pre>
+        <div class="rendered">
+          <div class="flow" role="img" aria-label="Draft to Proof to Print">
+            <span>Draft</span><i></i><span>Proof</span><i></i><span>Print</span>
+          </div>
+        </div>
+      </div>
+      <div id="tasks" hidden>
+        <pre><code></code></pre>
+        <div class="rendered">
+          <div class="checklist">
+            <label><input type="checkbox" checked>Pick the typeface</label>
+            <label><input type="checkbox">Catch the last typo</label>
+            <label><input type="checkbox">Send it to print</label>
+          </div>
+        </div>
+      </div>
+      <div id="note" hidden>
+        <pre><code><b>&gt; [!NOTE]</b>
+<b>&gt;</b> Let the ink dry before folding.</code></pre>
+        <div class="rendered">
+          <p class="example-note"><strong>ⓘ Note</strong>Let the ink dry before folding.</p>
+        </div>
+      </div>
+      <div id="table" hidden>
+        <pre><code>| Stock  | Ink   | Copies |
+<b>| ------ | ----- | -----: |</b>
+| Cream  | Red   |     50 |
+| White  | Black |    100 |</code></pre>
+        <div class="rendered">
+          <table><thead><tr><th>Stock</th><th>Ink</th><th>Copies</th></tr></thead>
+          <tbody><tr><td>Cream</td><td>Red</td><td>50</td></tr><tr><td>White</td><td>Black</td><td>100</td></tr></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap section tools">
     <h2>In the <em>editor.</em></h2>
     <div class="features">
-      <article><h3>Write your way</h3><p>Type Markdown or format text directly in Visual. Double-click a sentence in Preview to jump to its source. Use <kbd>/</kbd> to add a table, callout, or diagram.</p></article>
-      <article><h3>Read the changes</h3><p>Highlight code in over 200 languages. Compare additions and deletions in a Git diff, sketch a Mermaid flowchart, or typeset an equation.</p></article>
-      <article><h3>Keep your folders</h3><p>Pin a folder on the left and give it a color and icon. Open the outline on the right to jump between headings. Drag either edge to make room.</p></article>
-      <article><h3>Find the right words</h3><p>Press <kbd>⌘F</kbd> to search the Markdown. Match case, use a regular expression, or replace a repeated phrase in one pass.</p></article>
-      <article><h3>Make it yours</h3><p>Browse <a href="themes/">editor themes</a>, create a palette, and rebind your shortcuts. Put the preview on a second display or tuck it below your draft.</p></article>
-      <article><h3>Work with agents</h3><p>Give a local tool access to the current draft through the CLI or MCP. Access starts off. <a href="docs/">Set up the CLI or MCP ↗</a></p></article>
+      <article>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M12 4v16M5 9l3 3-3 3m10-6h4m-4 4h3"/></svg>Write your way</h3>
+        <p>Draft in Markdown or edit the formatted page in Visual. Spot a typo in Preview? Double-click the sentence to jump to its source.</p>
+      </article>
+      <article>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18"/></svg>Read the diff</h3>
+        <p>See additions and deletions in color. Filter over 200 languages by name or alias, toggle line numbers, and copy a whole code block in one click.</p>
+      </article>
+      <article>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></svg>Keep your folders</h3>
+        <p>Pin a project on the left and give it a color and icon. Open the outline on the right to jump between headings in a long draft.</p>
+      </article>
+      <article>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/></svg>Fix it everywhere</h3>
+        <p>Press <kbd>⌘F</kbd> to find and replace across a document. Match case to tell “May” from “may” or use a regular expression to catch a pattern.</p>
+      </article>
+      <article>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg>Day shift, night shift</h3>
+        <p>Pair GitHub Light with Tokyo Night and let macOS switch at sunset. <a href="themes/">Browse themes</a> or mix your own colors with live contrast checks.</p>
+      </article>
+      <article>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Bring your agent</h3>
+        <p>Let an agent read your selection or edit the open draft. Undo its changes with <kbd>⌘Z</kbd>. You decide when to save. <a href="docs/">Set up the CLI or MCP ↗</a></p>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap section footprint">
+    <div class="size-print"><span data-size="app">3.7 MB</span></div>
+    <div>
+      <h2>Smaller than my <em>headshot.</em></h2>
+      <p>One photo of me takes up 28.4 MB. The whole app fits in <span data-size="app">3.7 MB</span> on your Mac, including the syntax highlighter, themes, CLI, and MCP server.</p>
     </div>
   </section>
 
   <section id="faq" class="wrap section questions">
     <h2>Good to <em>know.</em></h2>
     <div>
-      <details><summary>Where do my notes live?</summary><p>FullBleed opens and saves ordinary Markdown files in the folders you choose. You can work offline. Removing a location from the sidebar leaves the folder and files intact.</p></details>
-      <details><summary>Which Markdown features work?</summary><p>FullBleed supports a subset of GitHub Flavored Markdown, including tables, tasks, strikethrough, and alerts. You can also use ==highlights==, Mermaid diagrams, LaTeX math, collapsible sections, and local or remote images. Preview hides HTML comments.</p></details>
-      <details><summary>What makes it native?</summary><p>FullBleed uses <a href="https://blood-lang.org/">Blood</a> for its interface and Markdown parser, and macOS TextKit for editing and rendering. No embedded browser is required.</p></details>
-      <details><summary>Can I try it on my Mac?</summary><p>The current preview is for Apple silicon Macs running macOS 15 or later. This development build is ad hoc signed and hasn’t been notarized by Apple. macOS may block it from opening.</p></details>
+      <details><summary>Will it run on my Mac?</summary><p>The preview runs on Apple silicon Macs with macOS 15 or later. This build is ad hoc signed and hasn’t been notarized by Apple, so macOS may block it from opening.</p></details>
+      <details><summary>Can I open a folder of existing notes?</summary><p>Yes. Press <kbd>⇧⌘O</kbd> and choose a folder. Your files stay where they are, and removing a location from the sidebar leaves them intact. You can keep using Git, iCloud Drive, or another editor alongside FullBleed.</p></details>
+      <details><summary>Can I make it my default Markdown editor?</summary><p>Open <strong>Settings → General → Make Default</strong> and confirm the change in macOS. For a single file, use Finder’s <strong>Open With → FullBleed</strong>.</p></details>
+      <details><summary>Does Visual change my file format?</summary><p>Source and Visual edit the same plain-text Markdown file. Switch between them with <kbd>⌘1</kbd> and <kbd>⌘4</kbd>. FullBleed remembers your view, and blank drafts start with just the editor.</p></details>
+      <details><summary>Will my GitHub README render the same way?</summary><p>FullBleed supports a subset of GitHub Flavored Markdown, including tables, task lists, strikethrough, and alerts. You can also use highlights, collapsible sections, Mermaid diagrams, and math. Complex Mermaid directives, custom TeX macros, and arbitrary HTML or CSS may render differently.</p></details>
+      <details><summary>Can I put Preview on a second display?</summary><p>Press <kbd>⇧⌘P</kbd> to pop Preview into its own window. Close it to bring the panes back together. On one screen, drag the grip in Split to put Preview on any edge.</p></details>
+      <details><summary>Can my theme follow my Mac?</summary><p>Yes. Pick a <a href="themes/#families">theme family</a> to install both variants at once. To mix and match, choose <strong>System</strong> in <strong>Settings → Appearance</strong> and pick a different theme for each mode.</p></details>
+      <details><summary>Can I send a draft to someone without FullBleed?</summary><p>Send the Markdown file itself, export HTML with <kbd>⇧⌘E</kbd>, or press <kbd>⌘P</kbd> and choose <strong>Save as PDF</strong> in the print dialog.</p></details>
+      <details><summary>Can I write offline? What about tracking?</summary><p>Yes. Editing and preview work offline. FullBleed has no accounts, analytics, or usage reporting. Remote images load from their hosts by default. You can turn that off in <strong>Settings → General</strong>. <a href="privacy/">Read the app privacy policy ↗</a></p></details>
+      <details><summary>Can an agent read my unsaved work?</summary><p>Only if you enable local access. Read Only lets programs running under your Mac account see the active draft, including unsaved text. Read &amp; Edit also allows changes. A connected agent may send text to its provider. <a href="docs/#access">Review access levels ↗</a></p></details>
+      <details><summary>How is the app so small?</summary><p>FullBleed uses <a href="https://blood-lang.org/">Blood</a> for its interface, Markdown parser, and syntax highlighting. It uses macOS TextKit to edit and render text, so the app doesn’t need to bundle a browser.</p></details>
+      <details><summary>Is that red dot a pinball?</summary><p>Pull the red dot on <a href="#cover">the cover</a> and let go. You can also focus the cover and press Space. The ball stays put if you have Reduce Motion turned on.</p></details>
     </div>
   </section>
   <section id="download" class="wrap section last">

@@ -126,6 +126,6 @@ The bundle ID is `app.fullbleed`. The first launch imports previous FullBleed pr
 
 See the [launch film guide](launch/README.md) to refresh the native editor footage, render the movie and generate both animated banner editions.
 
-- Run `make download` to package the signed app in `site/downloads` and update both installed-size labels using the bundle’s total file size in decimal MB. The archive stays out of Git. This development build is ad hoc signed and has not been notarized.
+- Run `make download` to package the signed app in `site/downloads` and update all installed-size labels using the bundle’s total file size in decimal MB. The archive stays out of Git. This development build is ad hoc signed and has not been notarized.
 - Run `make screenshots` from a graphical session to capture all four modes in dark and light. Each capture waits for the correct view and resets both scroll positions. Supply `SHOT_ARGS="--themes dark --modes split preview"` for a subset. Use `python3 tests/screenshots.py --themes /path/to/Theme.json --output .build/shots` to try a custom palette with an existing build.
 - Run `python3 -m http.server 4182 --bind 127.0.0.1 --directory site` to preview [the site](http://127.0.0.1:4182/). Click the pages to riffle them, or pull and release the dot in the nib. Space launches it while the illustration has keyboard focus.
