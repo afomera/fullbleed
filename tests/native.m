@@ -625,7 +625,7 @@ static void smoke(int step){
             break;
         }
         case 242:{
-            if(getenv("FULLBLEED_MANUAL_IMAGES"))for(NSString *label in @[@"Server",@"Missing"]){
+            if(getenv("FULLBLEED_MANUAL_IMAGES"))for(NSString *label in @[@"Server",@"Missing",@"Oversized"]){
                 NSUInteger pos=[pageText.string rangeOfString:label].location;
                 CHECK(pos!=NSNotFound,"clickable label");
                 NSDictionary *action=[pageText.textStorage attribute:@"FBAction" atIndex:pos effectiveRange:nil];
@@ -637,7 +637,8 @@ static void smoke(int step){
         case 243:{
             if(pendingImages.count){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(243);});return;}
             CHECK([pageText.string containsString:@"folded note"] && ![pageText.string containsString:@"nested paragraph"],"nested disclosure");
-            CHECK([pageText.string containsString:@"Retry"],"failed request offers retry");
+            CHECK([pageText.string containsString:@"Missing · Retry"],"failed request offers retry");
+            CHECK([pageText.string containsString:@"Oversized · Retry"],"oversized request refused");
             __block int loaded=0;
             [pageText.textStorage enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0,pageText.string.length) options:0 usingBlock:^(NSTextAttachment *attachment,NSRange r,BOOL *stop){
                 if(attachment.image)loaded++;
@@ -662,7 +663,17 @@ static void smoke(int step){
                 if([action[@"kind"] isEqual:@"enlarge"])zoomable++;
             }];
             CHECK(zoomable==3,"all three nested images support zoom");
-            SHOT("html-expanded");break;
+            SHOT("html-expanded");
+            NSUInteger retry=[pageText.string rangeOfString:@"Missing · Retry"].location;
+            CHECK(retry!=NSNotFound,"failed image waits for explicit retry");
+            NSDictionary *action=[pageText.textStorage attribute:@"FBAction" atIndex:retry effectiveRange:nil];
+            hit(action);hit(action); // A second click while pending must not issue a second request.
+            step=299;break;
+        }
+        case 300:{
+            if(pendingImages.count){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(300);});return;}
+            CHECK(![pageText.string containsString:@"Missing"] && [pageText.string containsString:@"Oversized · Retry"],"retry replaces only the requested image");
+            step=244;break;
         }
         case 245:{
             NSUInteger pos=[pageText.string rangeOfString:@"Show screenshots"].location;

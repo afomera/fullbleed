@@ -132,8 +132,8 @@ static EditorDelegate *editorDelegate;
 static void hit(NSDictionary *action){
     NSString *kind=action[@"kind"],*arg=action[@"arg"];
     NSUInteger start=[action[@"start"] unsignedIntegerValue];
-    if([kind isEqual:@"image"] && webPicture(arg)){
-        requestPicture(arg);drawPage();
+    if([kind isEqual:@"image"]){
+        documentPicture(arg,@"",YES,NULL);drawPage();
     }else if([kind isEqual:@"details"]){
         enqueue(@{@"op":@"disclosure",@"line":@(start),@"generation":generation});
     }else if([kind isEqual:@"task"]){

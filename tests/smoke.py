@@ -79,8 +79,11 @@ def run():
             base=os.environ['FULLBLEED_IMAGE_TEST']
             src=Path('examples/Formatting.md').read_text().replace('../site/assets/split.webp','<Local (split view).webp>')
             shutil.copy('site/assets/split.webp',root/'Local (split view).webp')
-            src=src.replace('This **folded note**', f'<img src="{base}/image.png" alt="Server">\n\n<img src="{base}/missing.png" alt="Missing">\n\nThis **folded note**')
-            src=src.replace('../site/assets/app.png', 'local.png')
+            images = [("image", "Server"), ("missing", "Missing"), ("large", "Oversized")]
+            tags = ''.join(f'<img src="{base}/{name}.png" alt="{alt}">\n\n' for name, alt in images)
+            src=src.replace('This **folded note**', tags + 'This **folded note**')
+            shutil.copy('site/assets/app.png',root/'📷 screenshot.PNG')
+            src=src.replace('../site/assets/app.png', '%F0%9F%93%B7%20screenshot.PNG')
         if os.getenv('FULLBLEED_RENDER_TEST'):
             fixture=root/'Figures.md'
             src=Path('examples/Figures.md').read_text()

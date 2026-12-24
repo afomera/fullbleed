@@ -154,19 +154,15 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
             [part appendAttributedString:[[NSAttributedString alloc] initWithString:@"\u200B" attributes:attrs]];
     }
     if(image||diagram||math){
-        NSImage *im=image?documentPicture(arg):figureImage(run[@"rendered"]);
+        NSDictionary *placeholder=nil;
+        NSImage *im=image?documentPicture(arg,text,NO,&placeholder):figureImage(run[@"rendered"]);
         if(im && im.size.width>0 && im.size.height>0){
             CGFloat width=pageScroll.contentSize.width-2*pageText.textContainerInset.width;
             CGFloat scale=fullbleed_figure_scale(im.size.width,im.size.height,width,zoom,diagram,math);
             part=[picture(im,im.size.width*scale,im.size.height*scale,math?-3:0) mutableCopy];
         }else if(image){
-            NSString *label=text.length?text:@"Image";
-            if(webPicture(arg)){
-                NSString *status=[pendingImages containsObject:arg]?@"Loading…":[failedImages containsObject:arg]?@"Retry":@"Load image";
-                label=[NSString stringWithFormat:@"%@ · %@ (%@)",label,status,webPicture(arg).host];
-                attrs[NSForegroundColorAttributeName]=ink(@"blue");
-            }else label=[NSString stringWithFormat:@"%@ · Image unavailable",label];
-            part=[[NSMutableAttributedString alloc] initWithString:label attributes:attrs];
+            if([placeholder[@"remote"] boolValue])attrs[NSForegroundColorAttributeName]=ink(@"blue");
+            part=[[NSMutableAttributedString alloc] initWithString:placeholder[@"label"]?:text attributes:attrs];
         }else if(diagram){
             part=[[NSMutableAttributedString alloc] initWithString:text
                 attributes:@{NSFontAttributeName:mono(13),NSForegroundColorAttributeName:ink(@"ink")}];

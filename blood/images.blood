@@ -1,0 +1,129 @@
+namespace fullbleed
+
+// Single policy for disk, HTTP and ImageIO. Check the bytes delivered by
+// URLSession too, since compressed and chunked responses can omit the length.
+priv const image_bytes:u64=24*1024*1024
+priv const image_slots:u64=6
+
+@export("fullbleed_image_limits")
+pub fn picture_limits(mut out:[u64]) {
+    if out.len()!=4 {return}
+    out[0]=image_bytes
+    out[1]=4096
+    out[2]=96*1024*1024
+    out[3]=80
+}
+
+@export("fullbleed_image_response")
+pub fn image_response(status:u64,declared:i64) -> bool {
+    status>=200 && status<300 && declared>=-1 && declared<=image_bytes.to_i64()
+}
+
+@export("fullbleed_image_chunk")
+pub fn image_chunk(received:u64,incoming:u64) -> bool {
+    received<=image_bytes && incoming<=image_bytes-received
+}
+
+@export("fullbleed_image_type")
+pub fn image_type(raw:[u8]) -> bool {
+    let uti=std.text.from_utf8_slice(raw) ?? return false
+    match uti {
+        "public.png" | "public.jpeg" | "org.webmproject.webp" | "public.webp" |
+        "com.compuserve.gif" | "public.avif" | "public.heic" | "public.heif" |
+        "public.tiff" | "com.microsoft.bmp" => true
+        _ => false
+    }
+}
+
+// Use the same URL components that the platform transport will use. Check
+// redirects again before following them, including embedded credentials.
+@export("fullbleed_image_scheme")
+pub fn image_scheme(raw:[u8],host:[u8],credentials:bool) -> u64 {
+    if credentials {return 0}
+    let scheme=std.text.from_utf8_slice(raw) ?? return 0
+    if scheme.is_empty() && host.len()==0 {return 1}
+    if std.text.eq_fold(scheme,"file") {
+        let domain=std.text.from_utf8_slice(host) ?? return 0
+        return if domain.is_empty() || std.text.eq_fold(domain,"localhost") {2} else {0}
+    }
+    if host.len()>0 && (std.text.eq_fold(scheme,"https") || std.text.eq_fold(scheme,"http")) {return 3}
+    0
+}
+
+priv fn image_path(file:str,document:str) -> str {
+    if file.is_empty() || file.contains("\0") || file.contains("://") {return ""}
+    let name=std.text.ascii_lower_str(file)
+    let allowed=false
+    for ext in [".png",".jpg",".jpeg",".webp",".gif",".avif",".heic",".heif",".tiff",".tif",".bmp"] {
+        if name.ends_with(ext) && name.len()>ext.len() && name.byte(name.len()-ext.len()-1)!=47 {
+            allowed=true
+            break
+        }
+    }
+    if !allowed {return ""}
+    if file.starts_with("/") || file.starts_with("~") {return file.clone()}
+    if document.is_empty() {return ""}
+    std.path.join(std.path.parent(document) ?? return "",file)
+}
+
+@derive(std.Json)
+priv struct PicturePlan {
+    path:str=""
+    label:str=""
+    fetch:bool=false
+    remote:bool=false
+}
+
+priv fn remote_picture(host:str,alt:str,auto_load:bool,clicked:bool,pending:bool,failed:bool,count:u64) -> PicturePlan {
+    let fetch=!pending && count<image_slots && (clicked || (auto_load && !failed))
+    let status=if pending || fetch {"Loading…"} else if failed {"Retry"} else {"Load image"}
+    PicturePlan {remote:true,fetch,label:"$alt · $status ($host)"}
+}
+
+// Only called for visible runs. The native cache can evict entries at any
+// time, so a cache miss is resolved anew on both redraw and explicit retry.
+@export("fullbleed_image_plan")
+pub fn image_plan(path:[u8],document:[u8],host:[u8],title:[u8],auto_load:bool,clicked:bool,
+    pending:bool,failed:bool,count:u64) -> u64 {
+    let name=std.text.from_utf8_slice(title) ?? ""
+    let alt=if name.is_empty() {"Image"} else {move name}
+    let domain=std.text.from_utf8_slice(host) ?? ""
+    let plan=if !domain.is_empty() {
+        remote_picture(domain,alt,auto_load,clicked,pending,failed,count)
+    } else {
+        let local=image_path(std.text.from_utf8_slice(path) ?? "",std.text.from_utf8_slice(document) ?? "")
+        PicturePlan {path:move local,label:"$alt · Image unavailable"}
+    }
+    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+test "relative images need a document, absolute files work in untitled notes" {
+    assert image_path("Screens/🩸 image.PNG","/Users/a/doc.md")=="/Users/a/Screens/🩸 image.PNG"
+    assert image_path("x.png","")==""
+    assert image_path("/a.webp","")=="/a.webp"
+    assert image_path("~/x.jpeg","")=="~/x.jpeg"
+    assert image_path("ftp://example.org/x.png","/docs/x.md")==""
+    assert image_path("x.png.exe","/docs/x.md")==""
+    assert image_path("x\0.png","/docs/x.md")==""
+}
+
+test "remote image requests are opt out, bounded, deduplicated and explicitly retriable" {
+    let manual=remote_picture("host","Demo",false,false,false,false,0)
+    assert !manual.fetch && manual.label=="Demo · Load image (host)"
+    assert remote_picture("host","Demo",true,false,false,false,5).fetch
+    assert !remote_picture("host","Demo",true,false,false,false,6).fetch
+    assert !remote_picture("host","Demo",true,true,true,false,1).fetch
+    assert !remote_picture("host","Demo",true,false,false,true,0).fetch
+    assert remote_picture("host","Demo",false,true,false,true,0).fetch
+}
+
+test "reject unsupported image content and oversized transfers even after redirects" {
+    assert image_scheme("HTTPS","host",false)==3 && image_scheme("https","host",true)==0
+    assert image_scheme("file","localhost",false)==2 && image_scheme("file","other",false)==0
+    assert image_scheme("data","",false)==0 && image_scheme("http","",false)==0
+    assert image_response(200,-1) && image_response(201,25165824)
+    assert !image_response(302,0) && !image_response(404,10) && !image_response(200,25165825)
+    assert image_chunk(image_bytes-1,1) && !image_chunk(image_bytes-1,2)
+    assert !image_chunk(image_bytes+1,0)
+    assert image_type("public.jpeg") && !image_type("com.adobe.pdf")
+}
