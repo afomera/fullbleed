@@ -7,7 +7,9 @@ extras/target/
 .playwright-mcp/
 __pycache__/
 *.pyc
-site/downloads/
+.wrangler/
+site/downloads/*
+!site/downloads/*.dmg.sha256
 /release.local.mk
 TestThemes/
 # Local editable copies of the examples

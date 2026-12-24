@@ -1,0 +1,4 @@
+/downloads/*.dmg
+  Content-Type: application/x-apple-diskimage
+  Content-Disposition: attachment
+  X-Content-Type-Options: nosniff

@@ -1,0 +1,14 @@
+name = "fullbleed"
+main = "video-worker.mjs"
+compatibility_date = "2026-09-16"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "fullbleed.app", custom_domain = true }
+]
+
+[assets]
+binding = "ASSETS"
+run_worker_first = ["/assets/*.mp4"]
+directory = "../.build/site"
+html_handling = "force-trailing-slash"

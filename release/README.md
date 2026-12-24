@@ -19,7 +19,17 @@ NOTARY_TIMEOUT := 30m
 1. Set `CFBundleShortVersionString` in `Info.plist` and increment `CFBundleVersion` for every new build. Keep the version in `blood/package.blood` and the server version in `blood/mcp.blood` in sync.
 2. To review the layout, run `make dmg`. Open the resulting ad hoc preview under `.build/preview.*`, then eject it. Finder may prompt for automation access. Layout coordinates are in `release/dmg.sh`. The checked-in TIFF contains 1× and 2× representations. To refresh the artwork after editing the cover or `release/installer.html`, install Chrome, run `npm ci --prefix launch`, then `make dmg-art`.
 3. Run `make release`. This runs tests, builds a separate app, signs it with Hardened Runtime and a secure timestamp, and sends it to Apple. After acceptance it staples the app, builds and signs the DMG, then submits and staples the DMG. It verifies both tickets, signatures, Gatekeeper assessments, the mounted app, and the Applications link. It stages the DMG and SHA-256 file in `site/downloads/` and refreshes the homepage version, links, and installed size.
-4. Review the mounted disk and the website. Check the launch film size card when the installed size changes. Commit the source changes and push before creating a release. Upload the verified DMG and its matching SHA-256 file from `site/downloads/` to the GitHub release. Include these files when deploying the static site. They are intentionally ignored by Git.
+4. Review the mounted disk and the website. Check the [launch film](../launch/README.md) size card when the installed size changes. Commit the source changes and the generated `.dmg.sha256` file, then push before creating a release. Upload the verified DMG and matching checksum from `site/downloads/` to the GitHub release. The DMG itself stays out of Git.
+
+## Deploy the website
+
+On macOS with Node 22 or later, run `make site-deploy` from the project root. This publishes the `fullbleed` Worker at `https://fullbleed.app`. For first-time authentication, use `npx --yes wrangler@4.133.0 login`.
+
+Run `make site` to stage the same files under `.build/site/` without deploying. The build checks both download links, the committed checksum, the disk image signature and its notarization ticket. When the local DMG is missing, the GitHub CLI downloads the matching release asset into staging. Use `gh auth login` if needed. Hosting the verified DMG alongside the site lets visitors download it independently of repository access.
+
+Cloudflare serves the pages and downloads as static assets. The Worker handles byte ranges for MP4 playback and seeking using the video sizes generated during staging. Run `CHECK_URL=https://fullbleed.app/ node launch/check-site.mjs` with Chrome and the launch dependencies installed to test the live films.
+
+The social preview is a checked-in 1200 × 630 PNG. After changing the homepage headline, cover or fonts, run `npm ci --prefix launch` and `make site-card` with Chrome installed. Review `site/assets/fullbleed.png` and the Open Graph and X tags on all four pages before deploying.
 
 ## Run stages separately
 

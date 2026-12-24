@@ -99,3 +99,13 @@ dmg-art:
 
 screenshots: build
 	python3 tests/screenshots.py $(SHOT_ARGS)
+
+.PHONY: site site-deploy site-card
+site-card:
+	node release/social.mjs
+
+site:
+	bash release/site.sh
+
+site-deploy: site
+	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
