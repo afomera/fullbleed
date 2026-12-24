@@ -21,6 +21,8 @@ nav{gap:32px;color:#cdc8c7;font:500 14px Mono,monospace}
 h1,h2,h3,p{margin:0}
 h1{font-size:clamp(80px,9.75vw,127px);font-weight:820;line-height:1;letter-spacing:-.079em;margin-left:-.052em}
 h1 span{color:var(--red)}
+.intro h1{font-size:min(7.4vw,96px);font-weight:780;letter-spacing:-.072em}
+.intro h1 em{display:block;font-size:1.08em;line-height:1;letter-spacing:-.06em}
 .intro p{margin:25px 0 32px;max-width:39ch;font:420 clamp(16px,1.44vw,19px)/1.55 Mono,monospace;letter-spacing:-.03em;color:#ded9d6}
 mark{color:var(--paper);background:none;position:relative;white-space:nowrap;font-weight:660}
 mark:before{content:"";position:absolute;inset:2% -3px 3%;background:var(--red);transform:rotate(-1.2deg);z-index:-1;clip-path:polygon(0 0,99% 1%,100% 95%,1% 100%)}
@@ -114,8 +116,6 @@ footer{padding:32px 0 40px}
  .examples p,.footprint p{max-width:54ch;margin-top:16px}
  .size-print{font-size:min(19vw,125px)}
  .actions{align-items:start;flex-direction:column;gap:12px}
- .actions br{display:none}
- .actions br:after{content:' '}
  .intro p{max-width:33ch}
  .features{grid-template-columns:repeat(2,1fr)}
  .questions{grid-template-columns:1fr}
@@ -136,10 +136,10 @@ footer{padding:32px 0 40px}
  nav a:nth-child(2),nav a:nth-child(3),.hint{display:none}
  .hero{display:flex;flex-direction:column;align-items:flex-start;min-height:0;padding:48px 0 8px}
  h1{font-size:18vw}
+ .intro h1{font-size:min(14.6vw,84px)}
  .intro p{font-size:clamp(15px,3.8vw,18px);max-width:39ch;margin:19px 0 24px}
  .art{position:static;transform:none;align-self:center;width:min(92%,415px);margin:4px auto 18px}
  .actions{gap:13px;flex-direction:row;align-items:center;flex-wrap:wrap}
- .actions br{display:initial}
  .actions small{font-size:10px}
  .download{font-size:15px;padding:12px 15px;gap:7px}
  .modes{width:100%;gap:4px;justify-content:space-between}
