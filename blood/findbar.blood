@@ -1,0 +1,147 @@
+namespace fullbleed
+
+// Keep only the active matches. Query, replacement and match options persist
+// across openings. All indices in the snapshot are UTF-16 TextKit offsets.
+priv struct FindBar {
+    open:bool=false
+    focus:bool=false
+    regex:bool=false
+    exact:bool=false
+    replaced:bool=false
+    query:str=""
+    replacement:str=""
+    spans:Vec<u64> = []
+    stride:u64=2
+    length:u64=0
+    state:FindState=FindState {}
+}
+
+priv fn dismiss_find(mut f:FindBar) needs {Mac} {
+    if !f.open {return}
+    f.open=false
+    f.focus=false
+    f.replaced=false
+    f.spans=[]
+    f.length=0
+    f.state=FindState {}
+    let _=Mac.find_focus(false)
+}
+
+priv fn show_match(mut f:FindBar,pos:u64,step:i64,readonly:bool) needs {Mac} {
+    f.state=find_state(f.spans[0..f.length],f.stride,pos,step,readonly)
+    if f.length>0 {
+        Mac.find_show(f.spans[0..f.length],f.stride,f.state.index,step==0 && f.state.source,f.state.preview)
+    }
+}
+
+priv fn refresh_find(mut f:FindBar,body:str,readonly:bool) needs {Mac} {
+    let pos=Mac.find_begin(body)
+    f.state=FindState {}
+    f.spans=[]
+    f.length=0
+    f.replaced=false
+    if pos==std.u64.MAX || f.query.is_empty() {return}
+    // Very large inputs use Foundation's progress cancellation.
+    let count=std.u64.MAX
+    if !f.regex && body.len()<=4_000_000 {
+        let capacity=2*std.num.min(find_limit+1,1+body.len()/f.query.len())
+        f.spans=Vec.filled(capacity,0u64)
+        count=literal_hits(body,f.query,f.exact,mut f.spans.slice_mut(0,capacity))
+    }
+    if count==std.u64.MAX {
+        f.stride=Mac.find_pattern(f.query,f.exact,f.regex)
+        if f.stride==0 {f.state.status="Invalid regex";return}
+        if f.stride==std.u64.MAX {f.state.status="Refine query";return}
+        f.length=Mac.find_size()
+        f.spans=Vec.filled(f.length,0u64)
+        Mac.find_read(mut f.spans.slice_mut(0,f.length))
+    } else {
+        if count>find_limit {f.state.status="Refine query";return}
+        f.stride=2
+        f.length=count*2
+    }
+    show_match(mut f,pos,0,readonly)
+}
+
+priv fn find_action(mut f:FindBar,op:str,body:str,readonly:bool) needs {Mac} {
+    if op=="find" {
+        let n=Mac.find_focus(true)
+        if f.query.is_empty() && n>0 {f.query=read(n)}
+        f.open=true
+        f.focus=true
+    }
+    if !f.open {return}
+    if op=="find:done" {dismiss_find(mut f);return}
+    if op=="find:regex" {f.regex=!f.regex}
+    if op=="find:case" {f.exact=!f.exact}
+    if op=="find:all" || op=="find:replace" {
+        if readonly || f.length==0 || f.replaced {return}
+        if Mac.find_current() {
+            let .Some(plan)=replace_hits(body,f.replacement,f.spans[0..f.length],f.stride,
+                f.state.index,op=="find:all",f.regex) else {return}
+            f.replaced=true
+            Mac.find_apply(std.json.encode(plan))
+            return
+        }
+    } else if op=="find:prev" || op=="find:next" {
+        if f.length==0 {return}
+        if Mac.find_current() {
+            show_match(mut f,f.state.index,if op=="find:prev" {-1} else {1},readonly)
+            return
+        }
+    }
+    refresh_find(mut f,body,readonly)
+}
+
+priv fn find_field(mut v:ui.View<Action>,t:Theme,id:str,hint:str,value:str,y:f32,w:f32,query:bool) {
+    v.stack(id,at(12.0,y,w,28.0)) {mut v =>
+        let st=v.style(ui.Style {bg:.Some(color(t.paper)),radius:7.0,border:.Some(color(t.line)),border_w:1.0,
+            pad:ui.Insets {left:10.0,right:8.0,top:6.0,bottom:6.0},hover_border:.Some(color(t.muted)),
+            focus_for:v.scope_id().child("field"),color:.Some(color(if value.is_empty() {t.muted} else {t.ink})),
+            font:ui.Font.sized(13.0,ui.FACE_REGULAR)})
+        v.field("field",hint,value,ui.FieldSpec {w:fixed(w),h:fixed(28.0),style:st},
+            |move val| Action {op:if query {"find:query"} else {"find:replacement"},text:move val})
+        v.on_key(.Enter,ui.Mods {},Action {op:if query {"find:next"} else {"find:replace"}})
+        if query {v.on_key(.Enter,ui.Mods {shift:true},Action {op:"find:prev"})}
+    }
+}
+
+priv fn find_toggle(mut v:ui.View<Action>,t:Theme,op:str,title:str,x:f32,w:f32,on:bool) {
+    v.stack(op,at(x,7.0,w,28.0)) {mut v =>
+        let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),
+            pad:ui.Insets {top:6.0,bottom:6.0},radius:7.0,color:.Some(color(if on {t.accent} else {t.ink})),
+            bg:.Some(color(if on {t.selected} else {t.panel})),hover_bg:.Some(color(t.hover)),focus_for:v.scope_id().child("toggle")})
+        v.button_box("toggle",title,.Fill,.Fill,st,Action {op:op.clone()})
+        v.describe_switch(on)
+    }
+}
+
+priv fn find_bar(mut v:ui.View<Action>,f:FindBar,t:Theme,x:f32,y:f32,w:f32) {
+    v.stack("find",at(x,y,w,74.0)) {mut v =>
+        v.key(.Escape,ui.Mods {},Action {op:"find:done"})
+        fill(mut v,"bg",0.0,0.0,w,74.0,t.panel,0.0)
+        fill(mut v,"bottom",0.0,73.0,w,1.0,t.line,0.0)
+        let width=w-297.0
+        find_field(mut v,t,"query","Find in Markdown",f.query,7.0,width,true)
+        find_field(mut v,t,"replacement",if f.regex {"Replace with ($$1, $$2…)"} else {"Replace with"},f.replacement,39.0,width,false)
+        find_toggle(mut v,t,"find:case","Match Case",w-277.0,96.0,f.exact)
+        find_toggle(mut v,t,"find:regex","Regex",w-177.0,66.0,f.regex)
+        settings_button(mut v,t,"prev","↑",w-105.0,7.0,43.0,f.length>0,Action {op:"find:prev"})
+        settings_button(mut v,t,"next","↓",w-56.0,7.0,44.0,f.length>0,Action {op:"find:next"})
+        label(mut v,"status",f.state.status,w-273.0,39.0,85.0,28.0,11.5,t.muted,ui.FACE_MEDIUM)
+        settings_button(mut v,t,"replace","Replace",w-185.0,39.0,69.0,f.state.editable,Action {op:"find:replace"})
+        settings_button(mut v,t,"all","All",w-110.0,39.0,38.0,f.state.editable,Action {op:"find:all"})
+        settings_button(mut v,t,"done","Done",w-66.0,39.0,54.0,true,Action {op:"find:done"})
+    }
+}
+
+priv fn find_frame(mut s:State,mut scene:ui.Scene<Action>) needs {Mac} {
+    if !s.find.open {return}
+    if s.find.focus {
+        let id=ui.key("main").child("find").child("query").child("field")
+        scene.input_with(mut s,.Focus {id},render,respond)
+        scene.input_with(mut s,.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}},render,respond)
+        s.find.focus=false
+    }
+    find_probe(s,scene)
+}

@@ -78,11 +78,11 @@ static void placePanes(void){
     }
     NSSize size=window.contentView.bounds.size;
     BOOL outSource=[detached isEqual:@"write"],outRead=[detached isEqual:@"read"];
+    if((outSource||outRead) && !floating)return;
     BOOL split=[mode isEqual:@"split"] && !floating;
     double frames[32]={0};
-    fullbleed_panes(frames,32,size.width,size.height,leftInset,rightInset,topInset,bottomInset,searchBar.superview!=nil,split,ratio,stacked,reverse);
+    fullbleed_panes(frames,32,size.width,size.height,leftInset,rightInset,topInset,bottomInset,finding,split,ratio,stacked,reverse);
     slot=paneRect(frames,0);
-    if(searchBar.superview)searchBar.frame=paneRect(frames,5);
     attachScroll(sourceScroll,outSource?floating:window,outSource?floating.contentView.bounds:paneRect(frames,1),[mode isEqual:@"write"]||[mode isEqual:@"split"]);
     attachScroll(pageScroll,outRead?floating:window,outRead?floating.contentView.bounds:paneRect(frames,2),![mode isEqual:@"write"]);
     for(SidebarEdge *edge in @[sidebarEdge,outlineEdge]){
@@ -109,18 +109,19 @@ static void setPane(NSString *side){
     if(!side.length){
         NSWindow *old=floating;floating=nil;
         placePanes();
-        [old orderOut:nil];[old close];
-    } else if(!floating) {
-        NSRect frame=NSMakeRect(NSMinX(window.frame)+70,NSMinY(window.frame)+35,620,680);
-        floating=[[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-        floating.releasedWhenClosed=NO;
-        paneDelegate=[PaneDelegate new];floating.delegate=paneDelegate;
-        floating.contentMinSize=NSMakeSize(320,280);
-        floating.appearance=window.appearance;
-        if(testing)[floating setFrameOrigin:NSMakePoint(-5300,-3200)];
-        else [floating setFrameAutosaveName:@"FullBleedPane"];
-        placePanes();
-        [floating makeKeyAndOrderFront:nil];
-        if(testing)fprintf(stderr,"PANE %ld\n",(long)floating.windowNumber);
+        [old orderOut:nil];
     }
+}
+// pkg/ui owns the window lifetime. AppKit attaches the live TextKit view.
+void fullbleed_pane_host(Key host){
+    floating=(__bridge NSWindow *)blood_mac_nswindow(host);
+    paneDelegate=[PaneDelegate new];floating.delegate=paneDelegate;
+    floating.appearance=window.appearance;
+    if(testing)[floating setFrameOrigin:NSMakePoint(-5300,-3200)];
+    else {
+        [floating setFrameOrigin:NSMakePoint(NSMinX(window.frame)+70,NSMinY(window.frame)+35)];
+        [floating setFrameAutosaveName:@"FullBleedPane"];
+    }
+    placePanes();
+    if(testing)fprintf(stderr,"PANE %ld\n",(long)floating.windowNumber);
 }

@@ -36,16 +36,6 @@ priv fn literal_scan(input:str,needle:str,mut spans:[u64]) -> u64 {
     n
 }
 
-@export("fullbleed_find_literal")
-pub fn find_literal(body:[u8],query:[u8],exact:bool,mut spans:[u64]) -> u64 {
-    // Very large inputs need the system matcher’s progress cancellation.
-    if body.len()>4_000_000 {return std.u64.MAX}
-    let text=std.text.from_utf8_slice(body) ?? return std.u64.MAX
-    let needle=std.text.from_utf8_slice(query) ?? return std.u64.MAX
-    literal_hits(text,needle,exact,mut spans)
-}
-
-@derive(std.Json)
 priv struct FindState {
     index:u64=0
     status:str=""
@@ -64,11 +54,6 @@ priv fn find_state(spans:[u64],stride:u64,pos:u64,step:i64,read:bool) -> FindSta
     } else if step<0 {index=(pos+count-1)%count}
     else {index=(pos+1)%count}
     FindState {index,status:"${index+1} of $count",source:count<2000,preview:count<250,editable:!read}
-}
-
-@export("fullbleed_find_state")
-pub fn find_state_request(spans:[u64],stride:u64,pos:u64,step:i64,read:bool) -> u64 {
-    provide {Mac} {Mac.copy_json(std.json.encode(find_state(spans,stride,pos,step,read)))}
 }
 
 // Convert the immutable UTF-16 capture offsets once, including lookbehind
@@ -153,14 +138,6 @@ priv fn replace_hits(body:str,value:str,spans:[u64],stride:u64,index:u64,all:boo
     .Some(Change {start,length:cursor-start,caret:start+units(text),text:move text})
 }
 
-@export("fullbleed_find_replace")
-pub fn find_replace(body:[u8],value:[u8],spans:[u64],stride:u64,index:u64,all:bool,pattern:bool) -> u64 {
-    let text=std.text.from_utf8_slice(body) ?? return 0
-    let replacement=std.text.from_utf8_slice(value) ?? return 0
-    let .Some(plan)=replace_hits(text,replacement,spans,stride,index,all,pattern) else {return 0}
-    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
-}
-
 test "literal Find respects exact UTF-16 positions, nonoverlap, case and capacity" {
     let spans:Vec<u64> =Vec.filled(4,0)
     assert literal_hits("🩸a.🩸a.", "a.", true, mut spans)==2
@@ -200,28 +177,4 @@ test "Replace supports zero-width hits, lookbehind captures and Foundation escap
     let rows:Vec<u64> =[2,0,0,2,std.u64.MAX,0]
     let .Some(plan)=replace_hits("😀x","$$1/$$2/$$10/\\$$1/\\🩸/$$0",rows,6,0,true,true) else {assert false;return}
     assert plan.text=="😀😀//😀0/$$1/🩸/x"
-}
-
-// Negative x values anchor to the right edge. Fields stretch to the first
-// control column. AppKit owns focus, key equivalents, and the field editor.
-@derive(std.Json)
-priv struct FindControl {
-    id:str,label:str="",action:str="",hint:str="",check:bool=false
-    x:i64,y:u64,w:u64,h:u64
-}
-@export("fullbleed_find_controls")
-pub fn find_controls() -> u64 {
-    let items:Vec<FindControl> = [
-        FindControl {id:"query",label:"Find in Markdown",x:12,y:40,w:290,h:24},
-        FindControl {id:"replacement",label:"Replace with",x:12,y:9,w:290,h:24},
-        FindControl {id:"matchCase",label:"Match Case",action:"refresh",check:true,x:-268,y:43,w:94,h:20},
-        FindControl {id:"regex",label:"Regex",action:"refresh",check:true,x:-172,y:43,w:64,h:20},
-        FindControl {id:"previous",label:"↑",action:"navigate:",hint:"Previous match (Shift-Return)",x:-98,y:39,w:40,h:26},
-        FindControl {id:"next",label:"↓",action:"navigate:",hint:"Next match (Return)",x:-56,y:39,w:40,h:26},
-        FindControl {id:"status",x:-277,y:13,w:78,h:18},
-        FindControl {id:"replace",label:"Replace",action:"replaceMatches:",x:-193,y:8,w:75,h:26},
-        FindControl {id:"all",label:"All",action:"replaceMatches:",hint:"Replace all matches in this document",x:-118,y:8,w:46,h:26},
-        FindControl {id:"done",label:"Done",action:"dismiss:",x:-72,y:8,w:60,h:26}
-    ]
-    provide {Mac} {Mac.copy_json(std.json.encode(items))}
 }

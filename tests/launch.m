@@ -38,8 +38,7 @@ static BOOL launchDemo(int step) {
             if(step==10)acceptQuick();
             if(!quick.cols){fprintf(stderr,"TEST FAIL table grid\n");return YES;}
             CGFloat at=20*(step/2-5);
-            NSPoint point=[quick convertPoint:NSMakePoint(25+at,44+at) toView:nil];
-            [quick mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:point modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0]];
+            quickEvent(YES,0,NSMakePoint(25+at,44+at));
             break;
         }
         case 8:acceptQuick();break;

@@ -10,6 +10,9 @@ static CGFloat firstCapitalTop(NativeText *text){
     return text.textContainerOrigin.y+NSMinY(line)+[layout locationForGlyphAtIndex:0].y
         -font.capHeight-NSMinY(text.visibleRect);
 }
+static void findType(NSString *text){
+    for(NSUInteger i=0;i<text.length;i++)blood_ui_post_event(testHost,8,0,0,[text characterAtIndex:i]);
+}
 static void sidebarClick(int x,int y){
     blood_ui_post_event(testHost,4,0,x*16,y*16);
     blood_ui_post_event(testHost,5,0,x*16,y*16);
@@ -239,7 +242,12 @@ static void smoke(int step){
             quickKey([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:124]);
             SHOT("inline-grid");break;
         }
-        case 45:acceptQuick();CHECK([sourceText.string containsString:@"| Column 4 |"],"table size");ACT(@"visual");break;
+        case 45:{
+            NSRect bounds=window.contentView.bounds;
+            NSRect rect=overlayFrame(quick.anchor,bounds,@"grid",0);
+            sidebarClick(NSMinX(rect)+85,NSHeight(bounds)-NSMaxY(rect)+84);step=252;break;
+        }
+        case 253:CHECK([sourceText.string containsString:@"| Column 4 |"],"table pointer selection");ACT(@"visual");step=45;break;
         case 46:insertAt(NSMakeRange(s.length,0),@"\n\n");break;
         case 47:[pageText insertText:@"/" replacementRange:pageText.selectedRange];break;
         case 48:CHECK(quick!=nil,"visual slash menu");[pageText insertText:@"note" replacementRange:pageText.selectedRange];break;
@@ -409,12 +417,18 @@ static void smoke(int step){
         case 102:
             sidebarClick(54,145);break;
         case 103:{
-            FolderStyleController *style=(FolderStyleController *)folderPopover.contentViewController;
-            CHECK([style.path.lastPathComponent isEqual:@"Notes"],"folder icon opens appearance");
-            [(NSButton *)[style.view viewWithTag:6] performClick:nil];
-            [(NSButton *)[style.view viewWithTag:12] performClick:nil];
-            CHECK([folderStyles[style.path][@"symbol"] isEqual:@"star"] && [folderStyles[style.path][@"tint"] isEqual:folderColors()[6]],"color and icon choices");
-            [folderPopover close];
+            SHOT("folder-icons");sidebarClick(leftInset+5+205,100+44);step=249;break;
+        }
+        case 250:{
+            sidebarClick(leftInset+5+140,100+107);break;
+        }
+        case 251:{
+            NSString *path=[locations.firstObject stringByAppendingPathComponent:@"Notes"];
+            CHECK([folderStyles[path][@"symbol"] isEqual:@"star"] && [folderStyles[path][@"tint"] isEqual:@"#548cde"],"Blood color and icon choices");
+            sidebarClick(20,600);break;
+        }
+        case 252:{
+            step=103;
             NSString *root=locations.firstObject;
             NSMutableArray *rows=[NSMutableArray array];
             listFolder([NSURL fileURLWithPath:root],expandedFolders,folderStyles,@"",0,rows);
@@ -445,23 +459,39 @@ static void smoke(int step){
             ACT(@"find");break;
         }
         case 107:
-            CHECK(searchBar.superview,"find opened");
-            searchBar.query.stringValue=@"Release-([0-9]+)";
-            [searchBar refresh];CHECK(!searchBar.matches.count,"literal match");
-            [searchBar.regex performClick:nil];
-            CHECK(searchBar.matches.count==3,"case insensitive regex");
-            [searchBar.matchCase performClick:nil];
-            CHECK(searchBar.matches.count==2,"case sensitive regex");
-            break;
-        case 108:SHOT("native-search");break;
-        case 109:
-            searchBar.replacement.stringValue=@"Version $1";
-            [searchBar.all performClick:nil];break;
-        case 110:
+            CHECK(finding && window.firstResponder!=sourceText && window.firstResponder!=pageText && [findSnapshot[@"focused"] boolValue],"find opened and received keyboard focus");
+            findType(@"Release-([0-9]+)");step=329;break;
+        case 330:
+            CHECK([findSnapshot[@"query"] isEqual:@"Release-([0-9]+)"] && ![findSnapshot[@"hits"] intValue],"literal match");
+            sidebarClick(NSMaxX(slot)-143,topInset+21);break;
+        case 331:
+            CHECK([findSnapshot[@"hits"] intValue]==3,"case insensitive regex");
+            sidebarClick(NSMaxX(slot)-226,topInset+21);break;
+        case 332:
+            CHECK([findSnapshot[@"hits"] intValue]==2,"case sensitive regex");
+            SHOT("native-search");ACT(@"find");break;
+        case 333:
+            blood_ui_post_event(testHost,7,0,13,0);break;
+        case 334:
+            CHECK([findSnapshot[@"status"] isEqual:@"2 of 2"],"Return advances");
+            blood_ui_post_event(testHost,7,2,13,0);break;
+        case 335:
+            CHECK([findSnapshot[@"status"] isEqual:@"1 of 2"],"Shift-Return reverses");
+            sidebarClick(NSMinX(slot)+65,topInset+53);findType(@"Version $1");break;
+        case 336:
+            CHECK([findSnapshot[@"replacement"] isEqual:@"Version $1"],"replacement field");
+            sidebarClick(NSMaxX(slot)-90,topInset+53);break;
+        case 337:
             CHECK([s containsString:@"Version 12, release-18, Version 23"],"regex capture replacement");
-            searchBar.query.stringValue=@"[";[searchBar refresh];
-            CHECK(!searchBar.matches.count && !searchBar.all.enabled,"invalid regex");
-            [searchBar dismiss:nil];ACT(@"undo");break;
+            ACT(@"find");break;
+        case 338:
+            findType(@"[");break;
+        case 339:
+            CHECK([findSnapshot[@"status"] isEqual:@"Invalid regex"] && ![findSnapshot[@"enabled"] boolValue],"invalid regex");
+            blood_ui_post_event(testHost,7,0,27,0);break;
+        case 340:
+            CHECK(!finding,"Escape dismisses Find");
+            ACT(@"undo");step=110;break;
         case 111:
             CHECK([s containsString:@"Release-12, release-18, Release-23"],"undo regex replacement");
             selectSource([s rangeOfString:@"Friday"],NO);

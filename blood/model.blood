@@ -74,6 +74,7 @@ priv struct FileEntry { path:str, depth:u64, kind:str="", folder:bool=false, exp
 
 @derive(std.Json)
 priv struct Event {
+    popup:Popover=Popover {}
     op:str
     keys:Vec<str> = []
     entries:Vec<FileEntry> = []
@@ -154,7 +155,9 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    popup:Popover=Popover {}
     nav:SettingsNavigationState=SettingsNavigationState {}
+    find:FindBar=FindBar {}
     settings_open:bool=false
     settings_raise:bool=false
     settings_search:bool=false

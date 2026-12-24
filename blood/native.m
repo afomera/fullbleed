@@ -452,7 +452,6 @@ static void focusEditor(void){
 }
 static void configureEditor(NSDictionary *cmd){
     dismissQuick();closePicker();
-    if(searchBar.superview)[searchBar dismiss:nil];
     NSScrollView *visiblePane=sourceScroll.hidden?pageScroll:sourceScroll;
     BOOL enteringSplit=![mode isEqual:@"split"] && [cmd[@"mode"] isEqual:@"split"];
     BOOL alignTop=enteringSplit && [preferences[@"sync"] boolValue] && visiblePane.contentView.bounds.origin.y==0;
@@ -493,7 +492,6 @@ static BOOL restoring;
 static void loadEditor(NSDictionary *cmd){
     openingFence=diagramDraft=NSNotFound;
     dismissQuick();closePicker();
-    if(searchBar.superview)[searchBar dismiss:nil];
     if(generation && ![generation isEqual:cmd[@"generation"]]){
         sessions[generation]=@{@"history":history,@"selection":[NSValue valueWithRange:sourceText.selectedRange],
            @"source":[NSValue valueWithPoint:sourceScroll.contentView.bounds.origin],@"page":[NSValue valueWithPoint:pageScroll.contentView.bounds.origin]};

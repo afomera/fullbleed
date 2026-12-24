@@ -95,7 +95,7 @@ priv fn bottom_bar(mut v:ui.View<Action>,s:State,t:Theme,x:f32,end:f32,h:f32) {
         label(mut v,"words",text,pos,y,space,42.0,11.5,t.muted,ui.FACE_REGULAR)
     }
     button(mut v,t,"outline","list.bullet.indent","",end-81.0,y+6.0,32.0,s.outline)
-    button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,false)
+    button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.find.open)
 }
 
 priv fn show_formatting(s:State) -> bool {
@@ -154,6 +154,8 @@ priv fn render(s:State,mut v:ui.View<Action>) {
         v.stack("document",at(side,top,end-side,h-top-if s.stats {42.0} else {0.0})) {mut v =>
             v.surface("editor",1,.Fill,.Fill)
         }
+        if s.find.open {find_bar(mut v,s.find,t,side,top,end-side)}
         if s.stats {bottom_bar(mut v,s,t,side,end,h)}
+        render_popover(mut v,s.popup,t,w,h,false)
     }
 }

@@ -105,42 +105,6 @@ pub fn quick_event(input:[u8],point:bool,key:u64,x:f64,y:f64,index:u64,cols:u64,
     provide {Mac} {Mac.copy_json(std.json.encode(state))}
 }
 
-// TextKit owns the foreground surface and graphics context. Keep the
-// geometry, palette roles, labels and visible row decisions in Blood.
-priv extern service QuickCanvas {
-    fn box(x:u64,y:u64,w:u64,h:u64,r:u64,fill:[u8],stroke:[u8]) = "fullbleed_quick_box"
-    fn label(x:u64,y:u64,size:u64,bold:bool,color:[u8],text:[u8]) = "fullbleed_quick_label"
-    fn item(view:u64,index:u64,y:u64) = "fullbleed_quick_item"
-}
-
-@export("fullbleed_quick_draw")
-pub fn quick_draw(view:u64,count:u64,index:u64,cols:u64,rows:u64) {
-    provide {QuickCanvas} {
-        let n=std.num.min(count,QUICK_PAGE)
-        QuickCanvas.box(1,1,228,if cols>0 {218} else {10+29*n},10,"panel","line")
-        if cols>0 {
-            let c=if cols==1 {"column"} else {"columns"}
-            let r=if rows==1 {"row"} else {"rows"}
-            QuickCanvas.label(GRID_X,10,13,true,"ink","$cols $c × $rows $r")
-            for y in 0..GRID_HEIGHT {
-                for x in 0..GRID_WIDTH {
-                    let active=x<cols && y<rows
-                    QuickCanvas.box(GRID_X+1+CELL*x,GRID_Y+1+CELL*y,16,16,3,
-                        if active {"selected"} else {"hover"},if active {"accent"} else {"line"})
-                }
-            }
-            QuickCanvas.label(GRID_X,196,11,false,"muted","Plus a header  ·  Esc to go back")
-        } else {
-            let first=quick_top(index)
-            for i in first..std.num.min(count,first+QUICK_PAGE) {
-                let y=6+29*(i-first)
-                if i==index {QuickCanvas.box(6,y,218,29,6,"selected","")}
-                QuickCanvas.item(view,i,y)
-            }
-        }
-    }
-}
-
 test "slash grid opens, resizes, clamps and backs out before Escape dismisses" {
     let start=quick_step("/tab",false,36,0.0,0.0,0,0,0)
     assert start.cols==3 && start.rows==3 && start.op=="show"

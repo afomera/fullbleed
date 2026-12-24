@@ -15,3 +15,15 @@ priv fn settings_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
         picking:s.builder.picking.is_some(),review:s.builder.review,checks:model.checks.len()}
     Mac.send(std.json.encode(snapshot))
 }
+
+@derive(std.Json)
+priv struct FindSnapshot {
+    op:str="findSnapshot",query:str,replacement:str,status:str,hits:u64,enabled:bool,focused:bool
+}
+priv fn find_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
+    let f=s.find
+    let id=ui.key("main").child("find").child("query").child("field")
+    Mac.send(std.json.encode(FindSnapshot {query:f.query.clone(),replacement:f.replacement.clone(),
+        status:f.state.status.clone(),hits:if f.length>0 {f.length/f.stride} else {0},
+        enabled:f.state.editable,focused:scene.focused()==id}))
+}

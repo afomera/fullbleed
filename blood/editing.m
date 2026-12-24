@@ -168,7 +168,6 @@ static void command(NSString *op){
     NSRange r=sourceText.selectedRange;
     if([op isEqual:@"undo"]){[history undo];return;}
     if([op isEqual:@"redo"]){[history redo];return;}
-    if([op isEqual:@"find"]){showFind();return;}
     if([op isEqual:@"fence"]){chooseLanguage(r.location);return;}
     formatSelection(r,op,@"",NO,0,0);
 }

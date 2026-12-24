@@ -1,7 +1,6 @@
 namespace fullbleed
 
-// Keep SF Symbol names beside their commands. The native overlay only
-// handles caret geometry, event delivery and drawing over TextKit.
+// Keep SF Symbol names beside their commands for both editor surfaces.
 priv fn quick_matches(query:str) -> Vec<Vec<str>> {
     let q=std.text.ascii_lower_str(query)
     let result:Vec<Vec<str>> = []

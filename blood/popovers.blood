@@ -1,0 +1,180 @@
+namespace fullbleed
+
+// The overlay layer is composited above native editor surfaces. Both the
+// main and detached scenes use the same layout and pointer routing.
+@derive(std.Json)
+priv struct Popover {
+    kind:str=""
+    x:f32=0.0
+    y:f32=0.0
+    detached:bool=false
+    query:str=""
+    index:u64=0
+    cols:u64=0
+    rows:u64=0
+    path:str=""
+    style:FolderStyle=FolderStyle {}
+    root:bool=false
+}
+
+priv fn popover_frame(p:Popover,w:f32,h:f32) -> ui.Rect {
+    let folder=p.kind=="folder"
+    let width=if folder {291.0f32} else {230.0f32}
+    let count=if p.kind=="slash" {std.num.min(quick_matches(p.query).len(),QUICK_PAGE)} else {0}
+    let height=if folder {312.0f32} else if p.cols>0 {220.0f32} else {12.0+29.0*count.to_f32()}
+    ui.Rect {x:std.num.clamp(p.x,4.0,std.num.max(4.0f32,w-width-4.0)),
+        y:std.num.clamp(p.y,4.0,std.num.max(4.0f32,h-height-4.0)),w:width,h:height}
+}
+
+priv fn grid_input(move e:ui.InputEvent) -> ui.Reply<Action> {
+    let commit=e.kind is .Up {button:_}
+    if !commit && !(e.kind is .Move) && !(e.kind is .Down {button:_}) {return .Pass}
+    if e.x<0.0 || e.y<0.0 || e.x>=e.rect.w || e.y>=e.rect.h {return .Pass}
+    let cell=e.x.to_u64()/CELL+GRID_WIDTH*(e.y.to_u64()/CELL)
+    .Send(Action {op:if commit {"gridPick"} else {"gridHover"},index:cell})
+}
+
+priv fn render_quick(mut v:ui.View<Action>,p:Popover,t:Theme) {
+    if p.cols>0 {
+        let c=if p.cols==1 {"column"} else {"columns"}
+        let r=if p.rows==1 {"row"} else {"rows"}
+        label(mut v,"size","${p.cols} $c × ${p.rows} $r",15.0,6.0,200.0,24.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+        for y in 0..GRID_HEIGHT {
+            for x in 0..GRID_WIDTH {
+                let active=x<p.cols && y<p.rows
+                let st=v.style(ui.Style {radius:3.0,border_w:1.0,
+                    bg:.Some(color(if active {t.selected} else {t.hover})),
+                    border:.Some(color(if active {t.accent} else {t.line}))})
+                v.stack("cell-$x-$y",at((GRID_X+1+CELL*x).to_f32(),(GRID_Y+1+CELL*y).to_f32(),16.0,16.0)) {mut v =>
+                    v.rect("cell",ui.Box {style:st,h:.Fill})
+                }
+            }
+        }
+        v.stack("grid",at(GRID_X.to_f32(),GRID_Y.to_f32(),(CELL*GRID_WIDTH).to_f32(),(CELL*GRID_HEIGHT).to_f32())) {mut v =>
+            v.rect("hit",ui.Box.fill())
+            v.on_input(grid_input)
+        }
+        label(mut v,"hint","Plus a header  ·  Esc to go back",15.0,194.0,200.0,20.0,11.0,t.muted,ui.FACE_REGULAR)
+        return
+    }
+    let items=quick_matches(p.query)
+    let first=quick_top(p.index)
+    for i in first..std.num.min(items.len(),first+QUICK_PAGE) {
+        let item=items[i]
+        let on=i==p.index
+        let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover)),bg:if on {.Some(color(t.selected))} else {.None}})
+        v.stack("command-$i",at(6.0,6.0+29.0*(i-first).to_f32(),218.0,29.0)) {mut v =>
+            v.stack("row",ui.Box {style:st,h:.Fill}) {mut v =>
+                v.on_click(Action {op:"quickPick",index:i-first})
+                v.describe(if on {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},item[0])
+                icon(mut v,"icon",item[1],9.0,6.5,16.0,if on {t.accent} else {t.muted})
+                label(mut v,"name",item[0],35.0,0.0,180.0,29.0,13.0,t.ink,ui.FACE_REGULAR)
+            }
+        }
+    }
+}
+
+priv fn render_folder_options(mut v:ui.View<Action>,p:Popover,t:Theme) {
+    label(mut v,"color","Color",14.0,9.0,160.0,18.0,12.0,t.muted,ui.FACE_SEMIBOLD)
+    label(mut v,"icon","Icon",14.0,65.0,160.0,18.0,12.0,t.muted,ui.FACE_SEMIBOLD)
+    let tint=if p.style.tint.is_empty() {t.ink} else {p.style.tint.clone()}
+    for item in folder_choices(p.style,p.root) {
+        let dot=item.tag>=0 && item.icon.is_empty()
+        let bg=if dot && !item.color.is_empty() {item.color.clone()} else if item.selected {t.selected.clone()} else {t.panel.clone()}
+        let st=v.style(ui.Style {radius:if dot {11.0} else {6.0},bg:.Some(color(bg)),border_w:if dot {1.0} else {0.0},
+            border:.Some(color(if item.color.is_empty() {t.line} else {bg})),hover_bg:if dot {.None} else {.Some(color(t.hover))}})
+        v.stack("choice-${item.tag}",at(item.x.to_f32(),item.y.to_f32(),item.w.to_f32(),item.h.to_f32())) {mut v =>
+            v.stack("target",ui.Box {style:st,h:.Fill}) {mut v =>
+                v.on_click(Action {op:"folderChoice",index:(item.tag+2).to_u64()})
+                v.describe(if item.selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},if item.title.is_empty() {item.icon} else {item.title})
+                if !item.icon.is_empty() {icon(mut v,"symbol",item.icon,10.0,8.0,18.0,tint)}
+                else if dot {
+                    if item.selected {icon(mut v,"check","checkmark",4.0,4.0,13.0,if item.color.is_empty() {t.ink} else {"#ffffff"})}
+                } else {
+                    let w=item.w.to_f32()
+                    let width=v.measure_text(item.title,ui.Font.sized(12.0,ui.FACE_MEDIUM))
+                    label(mut v,"title",item.title,(w-width)*0.5,0.0,w,28.0,12.0,t.ink,ui.FACE_MEDIUM)
+                }
+            }
+        }
+    }
+}
+
+priv fn render_popover(mut v:ui.View<Action>,p:Popover,t:Theme,w:f32,h:f32,detached:bool) {
+    if p.kind.is_empty() || p.detached!=detached {return}
+    let b=popover_frame(p,w,h)
+    // Only the folder chooser is modal. A window-sized slash overlay
+    // would steal keyboard input from the underlying text view.
+    let layer=v.style(ui.Style {overlay:p.kind=="folder",blocks_input:true})
+    v.stack("overlay",ui.Box {style:layer,h:.Fill}) {mut v =>
+        if p.kind=="folder" {
+            v.rect("outside",ui.Box.fill())
+            v.on_click(Action {op:"hidePopover"})
+            v.key(.Escape,ui.Mods {},Action {op:"hidePopover"})
+        }
+        v.stack("anchor",at(b.x,b.y,b.w,b.h)) {mut v =>
+            let panel=v.style(ui.Style {overlay:p.kind!="folder",blocks_input:true,bg:.Some(color(t.panel)),border:.Some(color(t.line)),border_w:1.0,
+                radius:11.0,shadow_blur:14.0,shadow_dy:5.0,shadow_alpha:0.2})
+            v.stack("panel",ui.Box {style:panel,h:.Fill}) {mut v =>
+                if p.kind=="folder" {render_folder_options(mut v,p,t)}
+                else {render_quick(mut v,p,t)}
+            }
+        }
+    }
+}
+
+priv fn popover_action(mut s:State,a:Action) -> bool needs {Mac} {
+    if a.op=="hidePopover" {s.popup=Popover {};return true}
+    if a.op=="folderChoice" {
+        if s.popup.kind!="folder" {return true}
+        if a.index==0 {
+            if s.popup.root {send("unpinLocation",s.popup.path,0)}
+            s.popup=Popover {}
+        } else {
+            folder_style_edit(mut s.popup.style,a.index.to_i64()-2)
+            send("folderAppearance",std.json.encode(s.popup),0)
+        }
+        return true
+    }
+    if a.op=="gridPick" || a.op=="gridHover" || a.op=="quickPick" {
+        if s.popup.kind=="slash" {send(a.op,"",a.index)}
+        return true
+    }
+    false
+}
+
+priv fn render_detached(s:State,mut v:ui.View<Action>) {
+    let w=v.width()
+    let h=v.height()
+    v.stack("pane",ui.Box.fill()) {mut v =>
+        v.surface("editor",2,.Fill,.Fill)
+        render_popover(mut v,s.popup,s.themes[s.theme],w,h,true)
+    }
+}
+
+priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,ui.WindowHost} {
+    if s.detached.is_empty() {pane.close();return}
+    let opening=!pane.is_open()
+    let night=s.themes[s.theme].dark
+    if opening {
+        pane=ui.Window.open(620.0,680.0,"FullBleed",if night {.Dark} else {.Light},
+            .Standard {min_w_pt:320.0,min_h_pt:280.0,start_hidden:true})
+        if !pane.is_open() {s.clicks.push(Action {op:"dock"});return}
+        scene=ui.Scene.new<Action>(620.0,680.0)
+        Mac.pane_host(pane.host_handle())
+    }
+    if redraw {let _=pane.set_theme(if night {.Dark} else {.Light});scene.invalidate()}
+    let kind=scene.step_host_with(s,mut pane,render_detached)
+    let _=pane.present(mut scene,kind,scene.wants_frame())
+    if opening {pane.set_visible(true);send("focusEditor","",0)}
+    if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},render_detached,respond) {
+        s.clicks.push(Action {op:"dock"})
+    }
+}
+
+test "native overlay events decode into screen-relative controls" {
+    let e=std.json.decode<Event>("{\"op\":\"popover\",\"popup\":{\"kind\":\"folder\",\"x\":273,\"y\":100,\"root\":false,\"style\":{\"symbol\":\"archivebox\",\"tint\":\"#d8ab21\"}}}") ?? {assert false;return}
+    assert e.popup.x==273.0 && e.popup.style.symbol=="archivebox"
+    let q=std.json.decode<Event>("{\"op\":\"popover\",\"popup\":{\"kind\":\"slash\",\"x\":74,\"y\":20,\"detached\":false,\"query\":\"table\"}}") ?? {assert false;return}
+    assert popover_frame(q.popup,840.0,540.0).h==41.0
+}

@@ -55,14 +55,6 @@ priv fn folder_choices(style:FolderStyle,root:bool) -> Vec<FolderChoice> {
     move items
 }
 
-@export("fullbleed_folder_choices")
-pub fn folder_style_plan(raw:[u8],root:bool,tag:i64) -> u64 {
-    let style=std.json.decode_bytes<FolderStyle>(raw) ?? FolderStyle {}
-    if tag== -3 {provide {Mac} {return Mac.copy_json(std.json.encode(folder_choices(style,root)))}}
-    folder_style_edit(mut style,tag)
-    provide {Mac} {Mac.copy_json(std.json.encode(style))}
-}
-
 test "folder customization resets inheritance, preserves a chosen icon and limits unpin to roots" {
     let style=FolderStyle {}
     let root=folder_choices(style,true)

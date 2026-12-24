@@ -1,6 +1,14 @@
 namespace fullbleed
 
 priv extern service Mac {
+    fn find_focus(open:bool) -> u64 = "fullbleed_find_focus"
+    fn find_begin(body:[u8]) -> u64 = "fullbleed_find_begin"
+    fn find_current() -> bool = "fullbleed_find_current"
+    fn find_apply(plan:[u8]) = "fullbleed_find_apply"
+    fn find_pattern(query:[u8],exact:bool,regex:bool) -> u64 = "fullbleed_find_pattern"
+    fn find_size() -> u64 = "fullbleed_find_size"
+    fn find_read(mut spans:[u64]) = "fullbleed_find_read"
+    fn find_show(spans:[u64],stride:u64,index:u64,marks:bool,preview:bool) = "fullbleed_find_show"
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
     fn cli_connect(path:[u8]) -> i32 = "fullbleed_cli_connect"
     fn cli_open(files:[u8]) -> bool = "fullbleed_cli_open"
@@ -14,6 +22,7 @@ priv extern service Mac {
     fn prepare() = "fullbleed_prepare"
     fn start(host:u64,nodes:[u8]) = "fullbleed_start"
     fn logo(host:u64) -> u64 = "fullbleed_logo"
+    fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) = "fullbleed_settings_host"
     fn shown() = "fullbleed_shown"
     fn next() -> u64 = "fullbleed_next"
@@ -52,7 +61,8 @@ priv fn send(op:str,text:str,index:u64) needs {Mac} {
     Mac.send(std.json.encode(Command {op:op.clone(),text:text.clone(),index}))
 }
 
-priv fn configure(s:State) needs {Mac} {
+priv fn configure(mut s:State) needs {Mac} {
+    dismiss_find(mut s.find)
     Mac.send(std.json.encode(Command {op:"configure",theme:.Some(s.themes[s.theme].clone()),
         text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:if s.starting {"start"} else {s.mode.clone()},prefs:s.prefs.clone(),detached:s.detached.clone()}))
 }
@@ -61,7 +71,7 @@ priv fn enter_editor(mut s:State) needs {Mac} {
     if !s.starting {return}
     s.starting=false
     document_layout(mut s)
-    configure(s)
+    configure(mut s)
 }
 
 priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
@@ -71,10 +81,11 @@ priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
 }
 
 priv fn display(mut s:State) needs {Mac} {
+    dismiss_find(mut s.find)
     if !s.starting {
         let before=s.mode.clone()
         document_layout(mut s)
-        if s.mode!=before {configure(s)}
+        if s.mode!=before {configure(mut s)}
     }
     Mac.send(std.json.encode(Command {op:"load",text:s.doc.source.clone(),mode:s.doc.path.clone(),generation:s.doc.generation}))
     paint_document(mut s.doc,false)
@@ -192,12 +203,16 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     if s.starting {
         if op=="toggleStart" {
             s.prefs.start_screen=!s.prefs.start_screen
-            configure(s)
+            configure(mut s)
             return
         }
         if op=="quit" || op=="close" {s.quit=true;return}
         if op!="new" && op!="newTab" && op!="open" && op!="openTab" && op!="recent" &&
            op!="openFolder" && op!="settings" && op!="themes" {return}
+    }
+    if op=="find" || op.starts_with("find:") {
+        find_action(mut s.find,op,s.doc.source,s.mode=="read")
+        return
     }
     if op=="middle" {
         let i=hit_tab(s,index.to_f32())
@@ -214,7 +229,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     }
     if op=="stats" {s.stats=!s.stats;return}
     if op=="format" {
-        if s.mode=="read" {s.mode="split";s.formatting=true;configure(s)}
+        if s.mode=="read" {s.mode="split";s.formatting=true;configure(mut s)}
         else if s.mode=="visual" {s.visual_formatting=!s.visual_formatting}
         else {s.formatting=!s.formatting}
         return
@@ -253,17 +268,18 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     else if op=="smaller" {s.prefs.zoom=std.num.max(s.prefs.zoom-10,70u64)}
     else if op=="reset" {s.prefs.zoom=100}
     else {
-        if s.mode=="read" && op!="jump" && op!="export" && op!="print" && op!="find" {
+        if s.mode=="read" && op!="jump" && op!="export" && op!="print" {
             s.mode="split"
-            configure(s)
+            configure(mut s)
         }
         send(op,"",index)
         return
     }
-    configure(s)
+    configure(mut s)
 }
 
 priv fn handle(mut s:State,move e:Event) needs {Mac} {
+    if e.op=="popover" {s.popup=move e.popup;return}
     if e.op.starts_with("settings") || e.op=="shortcutUpdate" {settings_event(mut s,move e);return}
     if e.op=="setup" {
         for t in e.themes {
@@ -290,7 +306,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
             if size>0 {load_document(mut s.doc,file,read(size-1));remember(mut s,file)}
         }
         start_document(mut s)
-        configure(s)
+        configure(mut s)
         s.serial=std.num.max(s.serial,s.doc.generation)
         display(mut s)
     } else if e.op=="agent" {
@@ -303,7 +319,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
             if s.mode=="write" || s.mode=="visual" {layout(mut s,"edit")}
         }
         s.prefs=move e.prefs
-        configure(s)
+        configure(mut s)
     } else if e.op=="installThemes" {
         apply_themes(s,e.themes,e.text=="useVariant")
     } else if e.op=="theme" || e.op=="system" || e.op=="pair" {
@@ -316,7 +332,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
             for t in e.themes {if valid(t.clone()) {updated.push(t.clone())}}
             if updated.len()>=2 {s.themes=move updated}
         }
-        if e.op!="system" || s.system {choose_theme(mut s,e.text,e.dark);configure(s)}
+        if e.op!="system" || s.system {choose_theme(mut s,e.text,e.dark);configure(mut s)}
     } else if e.op=="sidebarWidth" {
         s.sidebar_width=e.line
     } else if e.op=="outlineWidth" {
@@ -327,7 +343,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
         if e.op=="folderOpened" {s.sidebar=true;enter_editor(mut s)}
     } else if e.op=="ratio" {
         s.prefs.ratio=std.num.clamp(e.line,20u64,80u64)
-        configure(s)
+        configure(mut s)
     } else if e.op=="disclosure" && e.generation==s.doc.generation {
         toggle_details(mut s.doc,e.line)
         paint_document(mut s.doc,true)
@@ -338,7 +354,11 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
     } else if e.op=="change" || e.op=="cursor" {
         let changed=e.op=="change" && e.generation==s.doc.generation
         update_document(mut s.doc,move e)
-        if changed {enter_editor(mut s);paint_document(mut s.doc,false)}
+        if changed {
+            enter_editor(mut s)
+            paint_document(mut s.doc,false)
+            if s.find.replaced {refresh_find(mut s.find,s.doc.source,s.mode=="read")}
+        }
     } else if e.op=="cancel" {s.waiting=false}
     else if e.op=="flushed" {
         if s.waiting {
@@ -350,7 +370,16 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
 }
 
 priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
-    if a.op=="dragTab" {s.dragging=true;s.drop=a.target}
+    if a.op=="find:query" {
+        s.find.query=move a.text
+        // A single input poll can deliver many characters. Search once
+        // per batch, without reordering navigation or replace commands.
+        if s.clicks.is_empty() || s.clicks[s.clicks.len()-1].op!="find:refresh" {
+            s.clicks.push(Action {op:"find:refresh"})
+        }
+    }
+    else if a.op=="find:replacement" {s.find.replacement=move a.text}
+    else if a.op=="dragTab" {s.dragging=true;s.drop=a.target}
     else if a.op=="dropTab" {s.dragging=false;move_tab(mut s,a.index,a.target)}
     else if a.op=="dragCancel" {s.dragging=false}
     else {s.dragging=false;s.clicks.push(move a)}
@@ -364,9 +393,11 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
     let scene=ui.Scene.new<Action>(1260.0,830.0)
     Mac.start(win.host_handle(),std.json.encode(menu_specs()))
     let s=State {}
+    let pane=ui.Window.headless(.Dark)
+    let detached_scene=ui.Scene.new<Action>(620.0,680.0)
     let panel=ui.Window.headless(.Dark)
     let form=ui.Scene.new<Action>(784.0,560.0)
-    defer {if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();win.close()}
+    defer {if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
     let shown=false
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
@@ -375,7 +406,7 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
         let edits=std.mem.take(mut s.settings_actions)
         for edit in edits {settings_action(mut s,edit,mut form)}
         let actions=std.mem.take(mut s.clicks)
-        for a in actions {action(mut s,a.op,a.index,"")}
+        for a in actions {if !popover_action(mut s,a) {action(mut s,a.op,a.index,"")}}
         loop {
             let n=Mac.next()
             if n==0 {break}
@@ -421,11 +452,15 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
             let b=slot.rect
             Mac.place(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64())
         }
+        find_frame(mut s,mut scene)
         if !shown {win.set_visible(true);Mac.shown();shown=true}
+        if !s.detached.is_empty() || pane.is_open() {
+            pane_frame(mut s,mut pane,mut detached_scene,mut events.slice_mut(0,48),redraw)
+        }
         if s.settings_open || panel.is_open() {
             settings_frame(mut s,mut panel,mut form,mut events.slice_mut(0,48),redraw)
         }
-        let wait:u64=if scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.settings_open {12} else {75}
+        let wait:u64=if scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.settings_open || pane.is_open() {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {return 0}
     }
 }
