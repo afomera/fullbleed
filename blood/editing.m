@@ -15,7 +15,6 @@ void fullbleed_commit_source(NSString *text){
     revision=NSUUID.UUID.UUIDString;
     pageReady=false;
 }
-void fullbleed_open_link(NSString *url){external([NSURL URLWithString:url]);}
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
 @end
 static EditorDelegate *editorDelegate;

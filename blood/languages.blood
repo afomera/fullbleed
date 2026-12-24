@@ -70,7 +70,7 @@ priv fn language_assets() -> Cocoa needs {Typesetter,LanguageAssets,Gallery,Foun
     let rows=language_rows(source)
     let titles=language_titles(rows)
     let index=LanguageIndex {rows:move rows,titles:move titles}
-    let assets=Foundation.pool(Typesetter.mutable_copy(Foundation.json_value(std.json.encode(index))))
+    let assets=Foundation.pool(Typesetter.mutable_copy(cocoa_json(std.json.encode(index))))
     Foundation.put(artwork,assets,key)
     let file=Gallery.child(Mac.resources(),ns("Languages.xz"))
     let packed=Gallery.load(Gallery.data_class(),file) ?? return assets
@@ -83,7 +83,7 @@ priv fn language_assets() -> Cocoa needs {Typesetter,LanguageAssets,Gallery,Foun
 
 priv fn picker_rows(index:Cocoa) -> Vec<Vec<str>> needs {Foundation} {
     let rows=Foundation.get(index,ns("rows")) ?? return []
-    std.json.decode<Vec<Vec<str>>>(cocoa_text(Foundation.json_text(rows))) ?? []
+    std.json.decode<Vec<Vec<str>>>(cocoa_text(json_string(rows))) ?? []
 }
 
 priv fn language_title(index:Cocoa,key:Cocoa) -> Cocoa needs {LanguageAssets,Typesetter,Foundation} {
@@ -177,7 +177,7 @@ test "TextKit reads catalog names through case-insensitive aliases" {
     provide {LanguageAssets,Typesetter,Foundation} {
         let rows:Vec<Vec<str>> =[["TSX","tsx"],["YAML","yaml","yml"],["GraphQL","graphql"]]
         let titles=language_titles(rows)
-        let assets=Foundation.json_value(std.json.encode(LanguageIndex {rows:move rows,titles:move titles}))
+        let assets=cocoa_json(std.json.encode(LanguageIndex {rows:move rows,titles:move titles}))
         assert cocoa_text(language_title(assets,ns("TsX")))=="TSX"
         assert cocoa_text(language_title(assets,ns("yml")))=="YAML"
         assert cocoa_text(language_title(assets,ns("graphql")))=="GraphQL"

@@ -148,7 +148,7 @@ priv fn persist_locations(key:str,value:Cocoa) needs {Mac,Foundation} {
 @export("fullbleed_scan_locations")
 pub fn update_locations(snapshot:[u8],reveal:bool,persist:bool) {
     provide {FolderHost,Foundation,Mac} {
-        let plan=Foundation.json_value(snapshot)
+        let plan=cocoa_json(snapshot)
         let roots=Foundation.get(plan,ns("roots")) ?? return
         Foundation.put(FolderHost.state(),plan,ns("plan"))
         if persist {persist_locations("Locations",roots)}
@@ -161,7 +161,7 @@ pub fn folder_action(command:[u8],file:[u8]) {
     provide {LocationControls,Foundation,Controls,Anchors,Mac,FolderHost,SlashHost,PickerHost} {
         let op=std.text.from_utf8_slice(command) ?? return
         if op=="refreshFolder" {FolderHost.refresh(false);return}
-        let path=Foundation.string(file)
+        let path=ns_bytes(file)
         if op=="openFolder" {
             let panel=LocationControls.open_panel(LocationControls.chooser())
             LocationControls.directories(panel,true)
@@ -208,6 +208,6 @@ pub fn folder_action(command:[u8],file:[u8]) {
         let popup=Popover {kind:"folder",path:cocoa_text(path),root:LocationControls.contains(roots,path),
             style:move style,x:(left+5.0).to_f32(),y:(top-156.0).to_f32()}
         if PickerHost.context().quick!=0 {SlashHost.present("")}
-        Mac.enqueue(Foundation.json_value(std.json.encode(Event {op:"popover",popup:move popup})))
+        Mac.enqueue(cocoa_json(std.json.encode(Event {op:"popover",popup:move popup})))
     }
 }

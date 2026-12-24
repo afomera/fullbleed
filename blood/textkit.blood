@@ -251,7 +251,7 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
     for a in p.layout.actions {
         if a.run==draft || (a.kind=="language" && spans[4*a.run]==header) {continue}
         let range=displayed(spans,a.run,a.run+1)
-        Typesetter.attribute(s.shown,ns("FBAction"),Foundation.json_value(std.json.encode(a)),range)
+        Typesetter.attribute(s.shown,ns("FBAction"),cocoa_json(std.json.encode(a)),range)
         Typesetter.attribute(s.shown,Typesetter.keys().cursor,Typesetter.hand(Typesetter.cursors()),range)
     }
     for item in p.layout.paragraphs {

@@ -81,7 +81,7 @@ priv fn object_range(r:CocoaRange) -> Cocoa needs {Typesetter} {
 }
 
 priv fn install_card(cards:Cocoa,record:BlockCard,range:CocoaRange,source:CocoaRange,body:CocoaRange,code:Cocoa,opening:bool) needs {Typesetter,Foundation,LineIndex,Canvas,Gallery} {
-    let card=Foundation.pool(Typesetter.mutable_copy(Foundation.json_value(std.json.encode(record))))
+    let card=Foundation.pool(Typesetter.mutable_copy(cocoa_json(std.json.encode(record))))
     Typesetter.set(card,object_range(range),ns("range"))
     if record.alert.is_empty() {
         Typesetter.remove(card,ns("alert"))
@@ -158,4 +158,9 @@ priv fn attach_image(target:Cocoa,image:Cocoa,w:f64,h:f64,y:f64,shortcut:u64) ne
         let range=CocoaRange {start:Canvas.length(target)-1,length:1}
         Typesetter.attribute(target,ns("FBShortcut"),Cocoa {raw:shortcut},range)
     }
+}
+
+@export("fullbleed_rgb")
+pub fn native_color(hex_string:Cocoa) -> Cocoa {
+    provide {Typesetter,Foundation} {text_color(cocoa_text(hex_string))}
 }

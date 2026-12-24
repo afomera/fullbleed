@@ -235,5 +235,5 @@ priv fn install_menus(delegate:Cocoa,commands:Cocoa) -> Cocoa needs {Foundation}
         bindings.push(MenuBinding {op:if selector==0 {spec.op.clone()} else {""},group:groups[groups.len()-1].clone(),
             name:spec.label.clone(),alternate:spec.alternate,pair:move pair})
     }
-    Foundation.json_value(std.json.encode(bindings))
+    cocoa_json(std.json.encode(bindings))
 }

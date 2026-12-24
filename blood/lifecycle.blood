@@ -103,7 +103,7 @@ priv fn next_event(mut dark:bool) -> Option<Event> needs {Lifecycle,Mac,Foundati
     }
     let queue=Mac.queue()
     if Foundation.count(queue)==0 {return .None}
-    let payload=Foundation.json_text(Foundation.at(queue,0))
+    let payload=json_string(Foundation.at(queue,0))
     Lifecycle.remove(queue,0)
     let event=std.json.decode<Event>(cocoa_text(payload)) ?? Event {op:"invalid"}
     .Some {value:move event}

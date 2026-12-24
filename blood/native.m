@@ -26,7 +26,7 @@ static void resetDraft(void){
     visualDraft[HeaderOffset]=visualDraft[DiagramOffset]=NSNotFound;
     visualDraft[CompletionPending]=0;
 }
-static NSColor *ink(NSString *key){return rgb(palette[key]?:@"#888888");}
+static NSColor *ink(NSString *key){return fullbleed_rgb(palette[key]?:@"#888888");}
 NSColor *fullbleed_ink(NSString *name){return ink(name);}
 static BOOL visual(void){return [mode isEqual:@"visual"];}
 void fullbleed_redraw(bool reveal){

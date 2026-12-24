@@ -24,7 +24,7 @@ pub fn local_palettes() -> Cocoa {
     provide {Mac,Foundation,std.sys.SystemFs} {
         let bundle=cocoa_text(Foundation.path(Mac.resources()))
         let path=cocoa_text(Foundation.path(Mac.theme_folder()))
-        Foundation.json_value(std.json.encode(discover_palettes(bundle,path)))
+        cocoa_json(std.json.encode(discover_palettes(bundle,path)))
     }
 }
 

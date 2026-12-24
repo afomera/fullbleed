@@ -18,7 +18,7 @@ extern NSDictionary *fullbleed_hit(id,double,double,double,bool);
 static NSDictionary *previewAction(NSPoint pt){return fullbleed_hit(pageText,pt.x,pt.y,zoom,visual());}
 static NSDictionary *galleryTheme(NSString *url){return [galleryOffer(url)[@"palettes"] firstObject];}
 static void applyGalleryTheme(NSDictionary *entry){enqueue(@{@"op":@"installThemes",@"themes":@[entry]});}
-static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":fullbleed_local_themes(),@"dark":@(dark())});}
+static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":fullbleed_local_themes(),@"dark":@(fullbleed_dark())});}
 #include "scroll.m"
 // Compare visible capital tops, including the clip view's scroll position.
 static CGFloat firstCapitalTop(NativeText *text){
@@ -631,7 +631,7 @@ static void smoke(int step){
             CHECK([shown hasPrefix:@"untitled"] && ![shown containsString:@"<span"],"no HTML markup");
             CHECK([pageText.textStorage attribute:NSBackgroundColorAttributeName atIndex:0 effectiveRange:nil],"mark highlight");
             NSUInteger pink=[shown rangeOfString:@"its a girl!"].location;
-            CHECK(pink!=NSNotFound && [[pageText.textStorage attribute:NSForegroundColorAttributeName atIndex:pink effectiveRange:nil] isEqual:rgb(@"#ec4899")],"span foreground");
+            CHECK(pink!=NSNotFound && [[pageText.textStorage attribute:NSForegroundColorAttributeName atIndex:pink effectiveRange:nil] isEqual:fullbleed_rgb(@"#ec4899")],"span foreground");
             CHECK([shown containsString:@"fwasfa"] && ![shown containsString:@"fwasfa\nfsafas"] && [shown containsString:@"fsafafaf"],"table width");
             CHECK(![shown containsString:@"folded note"] && [shown containsString:@"Try closing"],"initial disclosure state");
             CHECK(![shown containsString:@"Load image"] && [artwork[@"pending"] count]==0,"collapsed images stay unloaded");
@@ -848,7 +848,7 @@ static void smoke(int step){
         }
         case 216:{
             CHECK([appearance isEqual:@"GitHub Light 2"] && fullbleed_local_themes().count==7,"reuse suffixed install");
-            enqueue(@{@"op":@"pair",@"text":@"System",@"prefs":@{@"light_theme":@"Missing Light",@"dark_theme":@"Dracula"},@"dark":@(dark())});
+            enqueue(@{@"op":@"pair",@"text":@"System",@"prefs":@{@"light_theme":@"Missing Light",@"dark_theme":@"Dracula"},@"dark":@(fullbleed_dark())});
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];break;
         }
         case 217:

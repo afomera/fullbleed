@@ -115,7 +115,7 @@ priv fn context_menu(labels:Vec<str>,checked:u64,anchor:str) -> u64 needs {Mac,F
 
 priv fn file_panel(save:bool,name:str) -> str needs {Mac,Foundation} {
     let p=if save {Foundation.save(Foundation.save_class())} else {Foundation.choose(Foundation.open_class())}
-    if save {Foundation.name(p,Foundation.string(name))} else {Foundation.directories(p,true)}
+    if save {Foundation.name(p,ns_bytes(name))} else {Foundation.directories(p,true)}
     if Foundation.modal(p)!=1 {return ""}
     let .Some(url)=Foundation.location(p) else {return ""}
     let path=Foundation.path(url)
@@ -233,14 +233,14 @@ priv fn save_preference(key:str,value:Cocoa) needs {Mac,Foundation} {
 }
 
 priv fn configure_desktop(config:EditorConfiguration) needs {Mac,Foundation} {
-    let cmd=Foundation.json_value(std.json.encode(config))
+    let cmd=cocoa_json(std.json.encode(config))
     save_preference("Appearance",ns(config.text))
     save_preference("Editor",Foundation.get(cmd,ns("prefs")) ?? return)
     Mac.configure(cmd)
 }
 
 priv fn store_preferences(prefs:Preferences) needs {Mac,Foundation} {
-    let value=Foundation.json_value(std.json.encode(prefs))
+    let value=cocoa_json(std.json.encode(prefs))
     save_preference("Editor",value)
     Mac.preferences(value)
     Mac.redraw(false)
@@ -267,4 +267,30 @@ priv fn report_error(message:str) needs {Foundation} {
 @export("fullbleed_report_error")
 pub fn native_error(message:Cocoa) {
     provide {Foundation} {report_error(cocoa_text(message))}
+}
+
+// Foundation's atomic write preserves Finder metadata and file permissions.
+priv fn save_document(path:str,bytes:[u8]) -> bool needs {Foundation} {
+    let data=Foundation.data(Foundation.data_class(),bytes,bytes.len())
+    let error:Vec<u64> =[0]
+    let atomic=1u64
+    if Foundation.save_data(data,ns(path),atomic,mut error.slice_mut(0,1)) {return true}
+    let reason=if error[0]==0 {"Could not save the document."} else {
+        cocoa_text(Foundation.reason(Cocoa {raw:error[0]}))
+    }
+    report_error(reason)
+    false
+}
+
+@export("fullbleed_dark")
+pub fn effective_dark() -> bool {
+    provide {Foundation} {
+        let style=Foundation.effective(Foundation.application(Foundation.application_class()))
+        let names=Foundation.empty_array(Foundation.list_class())
+        let night=ns("NSAppearanceNameDarkAqua")
+        Foundation.append(names,ns("NSAppearanceNameAqua"))
+        Foundation.append(names,night)
+        let best=Foundation.match_style(style,names) ?? return false
+        Foundation.equal(best,night)
+    }
 }

@@ -2,7 +2,7 @@
 static Key settingsTestHost;
 static NSDictionary *settingsSnapshot,*findSnapshot,*languageSnapshot;
 void fullbleed_snapshot(STR(payload)){
-    NSDictionary *cmd=fullbleed_json_value(payload,payloadLen);
+    NSDictionary *cmd=json([NSData dataWithBytes:payload length:payloadLen]);
     NSString *op=cmd[@"op"];
     if([op isEqual:@"settingsHost"]){
         settingsTestHost=[cmd[@"host"] unsignedLongLongValue];

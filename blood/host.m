@@ -31,24 +31,15 @@ static void enqueue(NSDictionary *event) {
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
         modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
-static BOOL dark(void) {
-    return [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]]
-            isEqual:NSAppearanceNameDarkAqua];
-}
+extern bool fullbleed_dark(void);
 extern void fullbleed_report_error(NSString *message);
 static NSData *data(NSString *s) {return [s dataUsingEncoding:NSUTF8StringEncoding];}
 static id json(NSData *bytes) {
     return bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
 }
-// Exported Blood functions return owned UTF-8 JSON via fullbleed_copy_json.
-#define FB_TEXT(s) [(s) UTF8String],[(s) lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
 static id bloodJSON(Key result){
     char *bytes=(char *)result;
     return bytes?json([NSData dataWithBytesNoCopy:bytes length:strlen(bytes) freeWhenDone:YES]):nil;
-}
-static void external(NSURL *url) {
-    if ([@[@"https",@"http",@"mailto"] containsObject:url.scheme.lowercaseString])
-        [NSWorkspace.sharedWorkspace openURL:url];
 }
 
 @interface Bridge : NSObject <NSApplicationDelegate,NSWindowDelegate>
@@ -108,16 +99,7 @@ void fullbleed_begin_menu(NSMenu *menu){
 extern NSArray *fullbleed_local_themes(void);
 bool fullbleed_testing(void){return testing;}
 NSURL *fullbleed_theme_folder(void){return themeFolder;}
-static NSColor *rgb(NSString *hex) {
-    unsigned int v=0;
-    if (hex.length==7) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];
-    return [NSColor colorWithSRGBRed:(v>>16)/255.0 green:(v>>8&255)/255.0 blue:(v&255)/255.0 alpha:1];
-}
-id fullbleed_json_value(STR(bytes)){return json([NSData dataWithBytes:bytes length:bytesLen]);}
-NSString *fullbleed_json_text(id value){
-    if(!value || ![NSJSONSerialization isValidJSONObject:value])return @"null";
-    return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:value options:0 error:nil] encoding:NSUTF8StringEncoding];
-}
+extern NSColor *fullbleed_rgb(NSString *);
 #include "gallery.m"
 #include "shortcuts.m"
 #include "settings.m"
@@ -190,15 +172,6 @@ void fullbleed_place(double x,double y,double bottom,double right,double splitRa
     ratio=splitRatio;leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
     placePanes();
 }
-// Let Foundation preserve macOS save semantics, including permissions and
-// metadata handling. Blood checks the saved bytes before authorizing this write.
-bool fullbleed_write(STR(file),STR(text)) {
-    NSError *err=nil;
-    NSData *bytes=[NSData dataWithBytes:text length:textLen];
-    if (![bytes writeToFile:READ(file) options:NSDataWritingAtomic error:&err]) {fullbleed_report_error(err.localizedDescription);return false;}
-    if(locations().count)refreshFolder(NO);
-    return true;
-}
 void fullbleed_preferences(NSDictionary *prefs){preferences=prefs;}
 void fullbleed_focus_editor(void){focusEditor();}
 void fullbleed_configure(NSDictionary *cmd){
@@ -210,8 +183,4 @@ void fullbleed_finish(void) {
     if (floating) setPane(@"");
     window.delegate=oldDelegate;
 }
-NSString *fullbleed_string(STR(value)) NS_RETURNS_NOT_RETAINED;
-NSString *fullbleed_string(STR(value)){return READ(value);}
-Key fullbleed_string_size(NSString *s){return [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding];}
-void fullbleed_string_copy(NSString *s,void *out,size_t n){[s getBytes:out maxLength:n usedLength:NULL encoding:NSUTF8StringEncoding options:0 range:NSMakeRange(0,s.length) remainingRange:NULL];}
 void fullbleed_enqueue(id event){enqueue(event);}

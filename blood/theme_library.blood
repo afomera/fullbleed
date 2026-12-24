@@ -64,25 +64,25 @@ priv fn save_palette(library:Vec<Theme>,draft:Theme,name:str) -> str needs {Mac,
 }
 
 priv fn theme_snapshot() -> Option<ThemeSnapshot> needs {Mac,Foundation} {
-    let local=std.json.decode<Vec<Theme>>(cocoa_text(Foundation.json_text(Mac.local_themes()))) ?? return .None
+    let local=std.json.decode<Vec<Theme>>(cocoa_text(json_string(Mac.local_themes()))) ?? return .None
     let snapshot=ThemeSnapshot {local:move local,stock:[],rules:[]}
     let catalog=Cocoa {raw:Mac.gallery()}
     if catalog.raw==0 {return .Some(move snapshot)}
     if Foundation.get(catalog,ns("palettes")) is .Some(palettes) {
-        let values=Foundation.json_text(Mac.all_values(palettes))
+        let values=json_string(Mac.all_values(palettes))
         snapshot.stock=std.json.decode<Vec<Theme>>(cocoa_text(values)) ?? return .None
     }
     if Foundation.get(catalog,ns("contrast")) is .Some(rules) {
-        snapshot.rules=std.json.decode<Vec<ContrastRule>>(cocoa_text(Foundation.json_text(rules))) ?? return .None
+        snapshot.rules=std.json.decode<Vec<ContrastRule>>(cocoa_text(json_string(rules))) ?? return .None
     }
     .Some(move snapshot)
 }
 
 priv fn set_theme_pair(day:str,night:str) needs {Mac,Foundation} {
     let prefs="{\"light_theme\":${quote_json(day)},\"dark_theme\":${quote_json(night)}}"
-    let themes=cocoa_text(Foundation.json_text(Mac.local_themes()))
+    let themes=cocoa_text(json_string(Mac.local_themes()))
     let dark=std.json.encode(Mac.dark())
-    Mac.enqueue(Foundation.json_value("{\"op\":\"pair\",\"text\":\"System\",\"prefs\":$prefs,\"themes\":$themes,\"dark\":$dark}"))
+    Mac.enqueue(cocoa_json("{\"op\":\"pair\",\"text\":\"System\",\"prefs\":$prefs,\"themes\":$themes,\"dark\":$dark}"))
 }
 
 priv fn choose_variant(s:State,name:str,night:bool) needs {Mac,Foundation} {

@@ -145,18 +145,18 @@ pub fn offer_from_link(url:Cocoa,input:u64,window:u64) -> u64 {
     if input==0 {return 0}
     provide {Gallery,Foundation} {
         if window!=0 && Gallery.sheet(Cocoa {raw:window}).is_some() {return 0}
-        let text=cocoa_text(Foundation.json_text(Cocoa {raw:input}))
+        let text=cocoa_text(json_string(Cocoa {raw:input}))
         let catalog=std.json.decode<std.json.Value>(text) ?? return 0
         let offer=gallery_offer(catalog.get("palettes") ?? return 0,catalog.get("families") ?? return 0,
             cocoa_text(url)) ?? return 0
-        if window==0 {return Foundation.json_value(std.json.encode(offer)).raw}
+        if window==0 {return cocoa_json(std.json.encode(offer)).raw}
         let alert=temporary(Foundation.alert_class())
         Foundation.message(alert,ns(offer.message))
         Foundation.info(alert,ns(offer.info))
         let _=Foundation.button(alert,ns(offer.button))
         let _=Foundation.button(alert,ns("Cancel"))
         if preview_sample(offer.image) is .Some(sample) {Gallery.accessory(alert,sample)}
-        Gallery.present(alert,Foundation.json_value(std.json.encode(offer.palettes)))
+        Gallery.present(alert,cocoa_json(std.json.encode(offer.palettes)))
         0
     }
 }

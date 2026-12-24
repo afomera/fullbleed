@@ -41,7 +41,6 @@ priv extern service EditorKit {
     @objc("copy") fn snapshot(obj:Cocoa) -> Cocoa
     fn quick() = "updateQuick"
     fn draw(reveal:bool) = "fullbleed_redraw"
-    fn link(url:Cocoa) = "fullbleed_open_link"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
 }
 
@@ -183,7 +182,14 @@ priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences
         }
         "language" => EditorKit.choose(start)
         "anchor" => post_editor(v,"anchor",arg,0,0)
-        "link" => EditorKit.link(arg)
+        "link" => {
+            let url=Pictures.parse(Foundation.url_class(),arg) ?? return
+            let scheme=Pictures.scheme(url) ?? return
+            match cocoa_text(scheme).lower() {
+                "http" | "https" | "mailto" => {let _=Foundation.open(Foundation.workspace(Foundation.workspace_class()),url)}
+                _ => {}
+            }
+        }
         _ => {
             select_text(v,CocoaRange {start},true,spans,fences)
             post_editor(v,"write",Cocoa {},0,0)

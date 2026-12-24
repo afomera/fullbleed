@@ -178,8 +178,8 @@ priv fn apply_shortcut(state:Cocoa,event:ShortcutAction) -> ShortcutPlan needs {
     let store=Foundation.get(state,ns("store")) ?? return ShortcutPlan {}
     let key=ns("CommandShortcuts")
     let value=Foundation.get(store,key) ?? Cocoa {}
-    let factory=std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(items))) ?? std.json.Value.Null
-    let stored=if value.raw==0 {std.json.Value.Null} else {std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(value))) ?? std.json.Value.Null}
+    let factory=std.json.decode<std.json.Value>(cocoa_text(json_string(items))) ?? std.json.Value.Null
+    let stored=if value.raw==0 {std.json.Value.Null} else {std.json.decode<std.json.Value>(cocoa_text(json_string(value))) ?? std.json.Value.Null}
     let plan=shortcut_dispatch(factory,stored,event)
     if plan.rows.len()!=Foundation.count(commands) {
         plan=ShortcutPlan {error:"Couldn’t load shortcuts."}
@@ -200,7 +200,7 @@ priv fn apply_shortcut(state:Cocoa,event:ShortcutAction) -> ShortcutPlan needs {
         if plan.save {
             let saved=custom.finish()
             if saved.len()==0 {Foundation.remove(store,key)}
-            else {Foundation.put(store,Foundation.json_value(std.json.encode(saved)),key)}
+            else {Foundation.put(store,cocoa_json(std.json.encode(saved)),key)}
         }
     }
     move plan
@@ -241,7 +241,7 @@ priv fn shortcut_route(state:Cocoa,win:u64,op:str,index:u64,raw:u64) -> bool nee
     }
     if plan.apply {
         let keys=std.json.encode(plan.keys)
-        ShortcutHost.enqueue(Foundation.json_value("{\"op\":\"startKeys\",\"keys\":$keys}"))
+        ShortcutHost.enqueue(cocoa_json("{\"op\":\"startKeys\",\"keys\":$keys}"))
     }
     let encoded=std.json.encode(plan)
     let update=temporary(ShortcutHost.dict_class())
@@ -249,7 +249,7 @@ priv fn shortcut_route(state:Cocoa,win:u64,op:str,index:u64,raw:u64) -> bool nee
     Foundation.put(update,ns(encoded),ns("text"))
     ShortcutHost.enqueue(update)
     if (Foundation.get(state,ns("test"))).is_some() {
-        Foundation.put(state,Foundation.json_value(std.json.encode(plan.rows)),ns("rows"))
+        Foundation.put(state,cocoa_json(std.json.encode(plan.rows)),ns("rows"))
         Foundation.put(state,ns(plan.error),ns("error"))
     }
     consume

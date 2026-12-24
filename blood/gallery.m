@@ -14,4 +14,3 @@ void fullbleed_gallery_sheet(NSAlert *alert,NSArray *palettes){
 }
 Key fullbleed_copy_json(STR(bytes)){return (Key)strndup(bytes,bytesLen);}
 NSDictionary *fullbleed_gallery(void){return galleryCatalog();}
-bool fullbleed_is_dark(void){return dark();}

@@ -4,14 +4,14 @@ priv fn open_settings(mut s:State) needs {Mac,Foundation} {
     Mac.settings_access()
     let catalog=Cocoa {raw:Mac.gallery()}
     if catalog.raw!=0 {
-        let json=cocoa_text(Foundation.json_text(catalog))
+        let json=cocoa_text(json_string(catalog))
         let data=std.json.decode<std.json.Value>(json) ?? std.json.Value.Null
         s.palettes=data.get("palettes") ?? std.json.Value.Null
         s.families=data.get("families") ?? std.json.Value.Null
         let rules=data.get("contrast") ?? std.json.Value.Null
         s.rules=std.json.decode<Vec<ContrastRule>>(std.json.encode(rules)) ?? []
         if Foundation.get(catalog,ns("palettes")) is .Some(entries) {
-            let values=cocoa_text(Foundation.json_text(Mac.all_values(entries)))
+            let values=cocoa_text(json_string(Mac.all_values(entries)))
             s.stock=std.json.decode<Vec<Theme>>(values) ?? []
         }
     }

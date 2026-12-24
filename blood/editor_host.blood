@@ -95,8 +95,8 @@ pub fn load_editor(tab:u64,body:[u8],path:[u8],move selection:CocoaRange) {
             fresh
         }
         Mac.picker_close()
-        EditorHost.begin(key,Foundation.string(path),manager)
-        EditorHost.replace(e.source,Foundation.string(body))
+        EditorHost.begin(key,ns_bytes(path),manager)
+        EditorHost.replace(e.source,ns_bytes(body))
         let current=index_source(e.source,manager,0)
         EditorKit.select(e.source,clipped_range(selection,EditorKit.length(current)))
         EditorKit.invalidate(e.source,true)
@@ -146,7 +146,7 @@ pub fn editor_jump(line:u64) {
 pub fn export_page(name:[u8]) {
     provide {Foundation,EditorHost} {
         let panel=Foundation.save(Foundation.save_class())
-        Foundation.name(panel,Foundation.string(name))
+        Foundation.name(panel,ns_bytes(name))
         if Foundation.modal(panel)==1 && Foundation.location(panel) is .Some(url) {
             EditorHost.write_html(url)
         }

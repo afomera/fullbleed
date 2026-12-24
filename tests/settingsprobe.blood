@@ -61,7 +61,7 @@ priv fn simulate_chord(window:Cocoa,key:str,code:u16,flags:u64) needs {Foundatio
 
 priv fn recorded_bindings(store:Cocoa) -> std.json.Value needs {Foundation} {
     let value=Foundation.get(store,ns("CommandShortcuts")) ?? return std.json.Value.Null
-    std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(value))) ?? std.json.Value.Null
+    std.json.decode<std.json.Value>(cocoa_text(json_string(value))) ?? std.json.Value.Null
 }
 
 priv fn check_bindings(state:Cocoa,window:Cocoa,check:bool) -> str needs {Foundation,ShortcutProbe,ShortcutHost} {

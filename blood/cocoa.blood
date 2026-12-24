@@ -52,8 +52,6 @@ priv extern service Foundation {
     @objc("popUpMenuPositioningItem:atLocation:inView:") fn popup(menu:Cocoa,item:u64,move point:CocoaPoint,view:Cocoa) -> bool
     @objc_class("NSUserDefaults") fn defaults_class() -> Cocoa
     fn selector(name:std.ffi.CStr) -> u64 = "sel_registerName"
-    fn json_value(bytes:[u8]) -> Cocoa = "fullbleed_json_value"
-    fn json_text(value:Cocoa) -> Cocoa = "fullbleed_json_text"
     @objc_class("NSProcessInfo") fn process_class() -> Cocoa
     @objc("processInfo") fn process(a0:Cocoa) -> Cocoa
     @objc("environment") fn env(a0:Cocoa) -> Cocoa
@@ -109,21 +107,60 @@ priv extern service Foundation {
     @objc("setFrameOrigin:") fn origin(a0:Cocoa,move a1:CocoaPoint)
     @objc("setFrameAutosaveName:") fn autosave(a0:Cocoa,a1:Cocoa) -> bool
     @objc("makeKeyAndOrderFront:") fn front(a0:Cocoa,a1:u64)
-    fn string(bytes:[u8]) -> Cocoa = "fullbleed_string"
-    fn length(obj:Cocoa) -> u64 = "fullbleed_string_size"
-    fn copy(obj:Cocoa, mut bytes:[u8]) = "fullbleed_string_copy"
+    @objc_class("NSString") fn text_class() -> Cocoa
+    @objc("initWithBytes:length:encoding:") fn decode(obj:Cocoa,@ptr bytes:[u8],n:u64,encoding:u64) -> Option<Cocoa>
+    @objc("lengthOfBytesUsingEncoding:") fn byte_count(obj:Cocoa,encoding:u64) -> u64
+    @objc("length") fn length(obj:Cocoa) -> u64
+    @objc("getBytes:maxLength:usedLength:encoding:options:range:remainingRange:")
+    fn copy_bytes(obj:Cocoa,@ptr mut out:[u8],n:u64,used:u64,encoding:u64,options:u64,move range:CocoaRange,remaining:u64) -> bool
+    @objc_class("NSData") fn data_class() -> Cocoa
+    @objc("dataWithBytes:length:") fn data(cls:Cocoa,@ptr bytes:[u8],n:u64) -> Cocoa
+    @objc("initWithData:encoding:") fn from_data(obj:Cocoa,bytes:Cocoa,encoding:u64) -> Option<Cocoa>
+    @objc_class("NSJSONSerialization") fn json_class() -> Cocoa
+    @objc("JSONObjectWithData:options:error:") fn parse(cls:Cocoa,data:Cocoa,options:u64,error:u64) -> Option<Cocoa>
+    @objc("isValidJSONObject:") fn encodable(cls:Cocoa,value:Cocoa) -> bool
+    @objc("dataWithJSONObject:options:error:") fn encode(cls:Cocoa,value:Cocoa,options:u64,error:u64) -> Option<Cocoa>
+    @objc("writeToFile:options:error:") fn save_data(data:Cocoa,path:Cocoa,options:u64,@ptr mut error:[u64]) -> bool
+    @objc("localizedDescription") fn reason(error:Cocoa) -> Cocoa
+    @objc("effectiveAppearance") fn effective(app:Cocoa) -> Cocoa
+    @objc("bestMatchFromAppearancesWithNames:") fn match_style(appearance:Cocoa,names:Cocoa) -> Option<Cocoa>
+    @objc_class("NSMutableArray") fn list_class() -> Cocoa
+}
+
+priv const utf8_encoding:u64=4
+
+priv fn ns_bytes(value:[u8]) -> Cocoa needs {Foundation} {
+    let cls=Foundation.text_class()
+    let text=Foundation.decode(Foundation.alloc(cls),value,value.len(),utf8_encoding) ?? return Foundation.pool(Foundation.create(cls))
+    Foundation.pool(text)
 }
 
 priv fn ns(value:str) -> Cocoa needs {Foundation} {
-    Foundation.string(value)
+    ns_bytes(value)
 }
+
+// Use explicit byte lengths so embedded zeroes survive both directions.
 priv fn cocoa_text(obj:Cocoa) -> str needs {Foundation} {
     if obj.raw==0 {return ""}
-    let n=Foundation.length(obj)
+    let n=Foundation.byte_count(obj,utf8_encoding)
     if n==0 {return ""}
     let bytes:Vec<u8> =Vec.filled(n,0)
-    Foundation.copy(obj,mut bytes.slice_mut(0,n))
+    let range=CocoaRange {length:Foundation.length(obj)}
+    if !Foundation.copy_bytes(obj,mut bytes.slice_mut(0,n),n,0,utf8_encoding,0,range,0) {return ""}
     std.text.from_utf8_slice(bytes) ?? ""
+}
+
+priv fn cocoa_json(bytes:[u8]) -> Cocoa needs {Foundation} {
+    let data=Foundation.data(Foundation.data_class(),bytes,bytes.len())
+    Foundation.parse(Foundation.json_class(),data,0,0) ?? Cocoa {}
+}
+
+priv fn json_string(obj:Cocoa) -> Cocoa needs {Foundation} {
+    let cls=Foundation.json_class()
+    if obj.raw==0 || !Foundation.encodable(cls,obj) {return ns("null")}
+    let bytes=Foundation.encode(cls,obj,0,0) ?? return ns("null")
+    let text=Foundation.from_data(Foundation.alloc(Foundation.text_class()),bytes,utf8_encoding) ?? return ns("null")
+    Foundation.pool(text)
 }
 
 priv fn temporary(kind:Cocoa) -> Cocoa needs {Foundation} {
@@ -166,4 +203,18 @@ pub fn confirm_save(filename:[u8],tab:bool) -> u64 {
 @export("fullbleed_confirm_replace")
 pub fn confirm_replace() -> bool {
     provide {Foundation} {alert("This file changed on disk. Replace it?","",["Cancel","Replace"])==1001}
+}
+
+test "Cocoa strings preserve Unicode and embedded nulls across the native boundary" {
+    provide {Foundation,Lifecycle} {
+        let pool=Lifecycle.pool()
+        defer {Lifecycle.drain(pool)}
+        for value in ["","Café\0🩸","a\r\nb","日本語"] {
+            assert cocoa_text(ns(value))==value
+        }
+        let data=cocoa_json("{\"title\":\"🩸\"}")
+        assert cocoa_text(Foundation.get(data,ns("title")) ?? Cocoa {})=="🩸"
+        assert cocoa_text(json_string(data)).contains("title")
+        assert cocoa_json("broken").raw==0
+    }
 }

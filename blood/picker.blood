@@ -235,7 +235,7 @@ priv extern service PickerHost {
 priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors,Foundation,Mac} {
     if c.target==0 {return}
     PickerHost.target(0)
-    Mac.enqueue(Foundation.json_value("{\"op\":\"pickerClose\"}"))
+    Mac.enqueue(cocoa_json("{\"op\":\"pickerClose\"}"))
     if c.panel==0 {return}
     let panel=Cocoa {raw:c.panel}
     if Anchors.parent(panel) is .Some(parent) {PickerHost.detach(parent,panel)}
@@ -265,7 +265,7 @@ priv fn select_language_at(pos:u64,length:u64) needs {PickerHost,Anchors,Control
     put_number(choice,"length",length)
     put_flag(choice,"block",block)
     PickerHost.target(choice.raw)
-    Mac.enqueue(Foundation.json_value("{\"op\":\"pickerOpen\"}"))
+    Mac.enqueue(cocoa_json("{\"op\":\"pickerOpen\"}"))
 }
 
 // AppKit can send scroll notifications synchronously during a move. Mark

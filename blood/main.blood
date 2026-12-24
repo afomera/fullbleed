@@ -35,7 +35,7 @@ priv extern service Mac {
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
     fn local_themes() -> Cocoa = "fullbleed_local_themes"
     fn gallery() -> u64 = "fullbleed_gallery"
-    fn dark() -> bool = "fullbleed_is_dark"
+    fn dark() -> bool = "fullbleed_dark"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
     @objc("allValues") fn all_values(dict:Cocoa) -> Cocoa
     fn theme_folder() -> Cocoa = "fullbleed_theme_folder"
@@ -62,7 +62,6 @@ priv extern service Mac {
     fn snapshot(payload:[u8]) = "fullbleed_snapshot"
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
     fn confirm_replace() -> bool = "fullbleed_confirm_replace"
-    fn write(path:[u8],source:[u8]) -> bool = "fullbleed_write"
     fn scan_locations(snapshot:[u8],reveal:bool,persist:bool) = "fullbleed_scan_locations"
     fn place(x:f64,y:f64,bottom:f64,right:f64,ratio:f64) = "fullbleed_place"
     fn finish() = "fullbleed_finish"
@@ -129,7 +128,8 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac,Foundation,std.sys.Fs} {
     }
     let previous=if s.doc.crlf {s.doc.saved.replace("\n","\r\n")} else {s.doc.saved.clone()}
     if path==s.doc.path && disk_changed(path,previous) && !Mac.confirm_replace() {return false}
-    if !Mac.write(path,bytes) {return false}
+    if !save_document(path,bytes) {return false}
+    if !s.locations.roots.is_empty() {Mac.folder_command("refreshFolder","")}
     s.doc.saved=s.doc.source.clone()
     s.doc.dirty=false
     s.doc.path=path.clone()
@@ -490,7 +490,7 @@ priv fn run() -> u8 needs {
                 if !s.last_path.is_empty() {
                     let path=s.last_path.clone()
                     remember(mut s,path)
-                    save_preference("Recent",Foundation.json_value(std.json.encode(s.recent)))
+                    save_preference("Recent",cocoa_json(std.json.encode(s.recent)))
                 }
             }
             window_title(s.doc.name,s.doc.dirty,dark)
