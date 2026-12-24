@@ -27,7 +27,9 @@ Sound provided the local WAV originals. Keep `impact69.wav`, `foley.wav`, `keybo
 
 ## Check the ending and publish locally
 
-`review.mjs` counts the signed bundle's files plus the CLI symlink once. The size card uses two decimal places and Finder shows one. When the rounded size changes, refresh both Finder captures before updating the guard in `review.mjs`. Use an isolated Finder list view with image previews off, a 28.4 MB JPEG named `Headshot.jpg` and the new app. Save the 2× window captures as `launch/finder-sizes.png` and `launch/finder-sizes-light.png`. The shot crops out the date column. Check the red circle against the size in both editions.
+`review.mjs` measures the stapled release app, counting the CLI symlink once. It defaults to `.build/release/0.1.0-5/FullBleed.app`. Set `FILM_APP` to the absolute path of the new signed, stapled app for later releases. The size card uses two decimal places and Finder shows one. When the rounded size changes, refresh both Finder captures before updating the guard in `review.mjs`. Use an isolated Finder list view with image previews off, a 28.4 MB JPEG named `Headshot.jpg` and the new app. Save the 2× window captures as `launch/finder-sizes.png` and `launch/finder-sizes-light.png`. The shot crops out the date column. Check the red circle against the size in both editions.
+
+For a size-only update with the original 60 fps masters, demo captures and mixes still in `.build/launch`, run `sh launch/refresh-size.sh dark && sh launch/refresh-size.sh light`. This replaces the last eight seconds of each web edit, copies the existing site's AAC track, checks its hash and validates each cut. Run the two renders sequentially because they share an intermediate video.
 
 Review the masters (`FullBleed-review-light.mp4` and `FullBleed-review-dark.mp4`) and both `contact-*.jpg` sheets in `.build/launch`. The cut checker measures discrete transitions against the approved mix. Inspect the camera dive and size teaser visually.
 
