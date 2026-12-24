@@ -144,20 +144,18 @@ static EditorDelegate *editorDelegate;
 
 static void hit(NSDictionary *action){
     NSString *kind=action[@"kind"],*arg=action[@"arg"];
-    NSRange r=[action[@"range"] rangeValue];
+    NSUInteger start=[action[@"start"] unsignedIntegerValue];
     if([kind isEqual:@"image"] && webPicture(arg)){
         requestPicture(arg);drawPage();
     }else if([kind isEqual:@"details"]){
-        enqueue(@{@"op":@"disclosure",@"line":@(r.location),@"generation":generation});
+        enqueue(@{@"op":@"disclosure",@"line":@(start),@"generation":generation});
     }else if([kind isEqual:@"task"]){
-        if(NSMaxRange(r)<=sourceText.string.length && r.length>=5)
-            edit(NSMakeRange(r.location+3,1),[arg isEqual:@"yes"]?@" ":@"x",sourceText.selectedRange);
-    } else if([kind isEqual:@"language"])chooseLanguage(r.location);
-    else if([kind isEqual:@"link"]){
-        if([arg hasPrefix:@"#"])enqueue(@{@"op":@"anchor",@"text":[arg substringFromIndex:1],@"generation":generation});
-        else external([NSURL URLWithString:arg]);
-    } else {
-        selectSource(NSMakeRange(r.location,0),YES);
+        if(page && start<sourceText.string.length)edit(NSMakeRange(start,1),arg,sourceText.selectedRange);
+    }else if([kind isEqual:@"language"])chooseLanguage(start);
+    else if([kind isEqual:@"anchor"])enqueue(@{@"op":@"anchor",@"text":arg,@"generation":generation});
+    else if([kind isEqual:@"link"])external([NSURL URLWithString:arg]);
+    else {
+        selectSource(NSMakeRange(start,0),YES);
         enqueue(@{@"op":@"write"});
     }
 }

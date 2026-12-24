@@ -1,0 +1,53 @@
+namespace fullbleed
+
+test "callouts use one card and pad only their first and last paragraphs" {
+    let p=document_page(Document {source:"> [!TIP]\n> One\n> Two\n\n> [!NOTE]\n\n> plain"},false)
+    assert p.layout.cards.len()==3 && p.layout.cards[0].symbol=="lightbulb"
+    assert p.layout.cards[2].alert.is_empty()
+    let rows=p.layout.paragraphs
+    assert rows.len()==5 && rows[0].before==10 && rows[0].after==5
+    assert rows[1].before==0 && rows[1].after==3 && rows[2].after==14
+    assert rows[3].before==10 && rows[3].after==14 && rows[4].head==16
+}
+
+test "tables retain alignment, striping and all cells in a short row" {
+    let p=document_page(Document {source:"| a | b | c |\n| :--- | :---: | ---: |\n| one | two |\n| x | y | z |"},false)
+    let cells=p.layout.cells
+    assert cells.len()==9 && cells[0].tone=="hover" && cells[1].align=="c"
+    assert cells[5].align=="r" && cells[5].tone=="paper" && cells[8].tone=="code"
+}
+
+test "code cards index real source offsets and only include visible fences" {
+    let d=Document {source:"🩸\n```php\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n```\n<details>\n```ruby\nhidden\n```\n</details>"}
+    let p=document_page(d,false)
+    assert p.layout.cards.len()==1 && p.layout.cards[0].fence==3
+    assert p.layout.cards[0].gutter==32 && p.layout.paragraphs[1].numbered==46
+}
+
+test "code controls shrink without leaving clickable hidden buttons" {
+    let rects:Vec<f64> =Vec.filled(12,0.0)
+    code_controls(mut rects,0.0,0.0,400.0,70.0,1.0,true)
+    assert rects[6]==69.0 && rects[10]==40.0
+    code_controls(mut rects,0.0,0.0,200.0,70.0,1.0,true)
+    assert rects[6]==69.0 && rects[10]==0.0
+    code_controls(mut rects,0.0,0.0,160.0,70.0,1.0,true)
+    assert rects[6]==0.0 && rects[10]==0.0 && rects[2]==88.0
+}
+
+test "task and anchor actions retain their source targets after Unicode" {
+    let p=document_page(Document {source:"🩸\n- [ ] test\n- [x] [link](#top)"},false)
+    let actions=p.layout.actions
+    assert actions.len()==3 && actions[0].start==6 && actions[0].arg=="x"
+    assert actions[1].start==17 && actions[1].arg==" "
+    assert actions[2].kind=="anchor" && actions[2].arg=="top"
+}
+
+test "diagram colors never cascade or rewrite Markdown labels" {
+    let t=theme_fixture("Swapped",false)
+    t.ink="#777777";t.muted="#111111"
+    let result=tint_figure("<text fill='#111111' stroke='#777777'>🩸 fill='#111111'</text>",t)
+    assert result=="<text fill='#777777' stroke='#111111'>🩸 fill='#111111'</text>"
+    assert figure_scale(100.0,20.0,82.0,1.0,true,false)==0.5
+    assert figure_scale(80.0,880.0,500.0,1.5,false,false)==0.5
+    assert figure_scale(20.0,20.0,400.0,1.5,false,false)==1.0
+}

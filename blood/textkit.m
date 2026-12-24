@@ -92,12 +92,20 @@ static NSDictionary *baseStyle(BOOL source){
     style.tabStops=@[];
     return @{NSFontAttributeName:source?mono(14):[NSFont systemFontOfSize:16*zoom],NSForegroundColorAttributeName:ink(@"ink"),NSParagraphStyleAttributeName:style};
 }
+extern Key fullbleed_figure(STR(svg),STR(colors));
+extern double fullbleed_figure_scale(double,double,double,double,bool,bool);
+static NSData *figurePalette;
+static NSImage *figureImage(NSString *svg){
+    if(!svg.length)return nil;
+    if(!figurePalette)figurePalette=[NSJSONSerialization dataWithJSONObject:palette options:0 error:nil];
+    char *bytes=(char *)fullbleed_figure(FB_TEXT(svg),figurePalette.bytes,figurePalette.length);
+    return bytes?[[NSImage alloc] initWithData:[NSData dataWithBytesNoCopy:bytes length:strlen(bytes) freeWhenDone:YES]]:nil;
+}
 static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMutableAttributedString *src){
     NSString *kind=run[@"kind"],*arg=run[@"arg"],*text=run[@"text"],*tone=run[@"tone"];
     CGFloat size=[run[@"size"] doubleValue];
     BOOL code=[kind isEqual:@"code"],inlineCode=[kind isEqual:@"inline"];
     BOOL alert=[kind isEqual:@"alert"];
-    if(alert)text=text.capitalizedString;
     BOOL language=[kind isEqual:@"language"],bold=[run[@"bold"] boolValue];
     BOOL image=[kind isEqual:@"image"],diagram=[kind isEqual:@"diagram"],math=[kind isEqual:@"math"] || [kind isEqual:@"equation"];
     BOOL opening=language && range.location==openingFence;
@@ -109,7 +117,7 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
     if([kind isEqual:@"html"] || disclosure || [kind isEqual:@"detailsEnd"])highlightCode(src,range,@"html");
     NSFont *font=code||inlineCode?mono(size):[NSFont systemFontOfSize:size*zoom weight:bold?NSFontWeightBold:NSFontWeightRegular];
     if(opening)font=mono(14);
-    if(alert)font=[NSFont systemFontOfSize:15*zoom weight:NSFontWeightSemibold];
+    if(alert)font=[NSFont systemFontOfSize:size*zoom weight:NSFontWeightSemibold];
     if([run[@"italic"] boolValue]) font=[NSFontManager.sharedFontManager convertFont:font toHaveTrait:NSItalicFontMask];
     NSMutableDictionary *attrs=[baseStyle(NO) mutableCopy];
     attrs[NSFontAttributeName]=font;attrs[NSForegroundColorAttributeName]=ink(tone);
@@ -124,28 +132,13 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
         [src addAttribute:NSBackgroundColorAttributeName value:mark range:range];
     }
     if(inlineCode)attrs[NSBackgroundColorAttributeName]=ink(@"selected");
-    if(code||language){
-        NSMutableParagraphStyle *style=[attrs[NSParagraphStyleAttributeName] mutableCopy];
-        style.firstLineHeadIndent=style.headIndent=12*zoom;
-        if(code && [preferences[@"code_numbers"] boolValue])
-            style.firstLineHeadIndent=style.headIndent=(30+8*MAX(1,[@([text componentsSeparatedByString:@"\n"].count) stringValue].length))*zoom;
-        if(language){style.firstLineHeadIndent=18*zoom;style.paragraphSpacing=17*zoom;style.paragraphSpacingBefore=6*zoom;}
-        if(code)style.tailIndent=-12*zoom;
-        attrs[NSParagraphStyleAttributeName]=style;
-    }
     if([kind isEqual:@"footnote"] && [page[@"notes"][arg] length])attrs[NSToolTipAttributeName]=page[@"notes"][arg];
     NSMutableAttributedString *part=[[NSMutableAttributedString alloc] initWithString:text attributes:attrs];
     if([kind isEqual:@"keycap"]){
         part=[keycaps(text) mutableCopy];
         [part addAttribute:@"FBShortcut" value:text range:NSMakeRange(0,1)];
     }
-    if([kind isEqual:@"task"]){
-        part=[taskBox([arg isEqual:@"yes"]) mutableCopy];
-        NSMutableParagraphStyle *style=[attrs[NSParagraphStyleAttributeName] mutableCopy];
-        style.headIndent=27*zoom;
-        style.paragraphSpacing=10*zoom;
-        [part addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0,1)];
-    }
+    if([kind isEqual:@"task"])part=[taskBox([arg isEqual:@"yes"]) mutableCopy];
     if(language && !opening){
         NSString *label=languageTitle(arg);
         if(label.length>22)label=[[label substringToIndex:[label rangeOfComposedCharacterSequenceAtIndex:19].location] stringByAppendingString:@"…"];
@@ -161,28 +154,11 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
             [part appendAttributedString:[[NSAttributedString alloc] initWithString:@"\u200B" attributes:attrs]];
     }
     if(image||diagram||math){
-        NSString *svg=run[@"rendered"];
-        if(svg.length){
-            // Use the live palette so changing themes needs no reparse. Only
-            // substitute generated attribute values, never document labels.
-            NSDictionary *roles=@{@"#111111":@"ink",@"#777777":@"muted",@"#eeeeee":@"selected",@"#ff0000":@"accent",@"#0000ff":@"blue",@"#00ff00":@"green",@"#ffff00":@"gold",@"#ff00ff":@"violet"};
-            for(NSString *attr in @[@"fill",@"stroke"])for(NSString *placeholder in roles){
-                NSString *from=[NSString stringWithFormat:@"%@='%@'",attr,placeholder];
-                NSString *to=[NSString stringWithFormat:@"%@='%@'",attr,palette[roles[placeholder]]];
-                svg=[svg stringByReplacingOccurrencesOfString:from withString:to];
-            }
-        }
-        NSImage *im=image?documentPicture(arg):(svg.length?[[NSImage alloc] initWithData:data(svg)]:nil);
+        NSImage *im=image?documentPicture(arg):figureImage(run[@"rendered"]);
         if(im && im.size.width>0 && im.size.height>0){
-            CGFloat maxw=MAX(40,pageScroll.contentSize.width-2*pageText.textContainerInset.width-(diagram?32:2));
-            CGFloat scale=MIN(maxw/im.size.width,MIN(440/im.size.height,diagram?1.15*zoom:math?1.2*zoom:1));
+            CGFloat width=pageScroll.contentSize.width-2*pageText.textContainerInset.width;
+            CGFloat scale=fullbleed_figure_scale(im.size.width,im.size.height,width,zoom,diagram,math);
             part=[picture(im,im.size.width*scale,im.size.height*scale,math?-3:0) mutableCopy];
-            if(diagram || [kind isEqual:@"equation"]){
-                NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
-                style.alignment=NSTextAlignmentCenter;
-                style.paragraphSpacingBefore=6*zoom;style.paragraphSpacing=9*zoom;
-                [part addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0,1)];
-            }
         }else if(image){
             NSString *label=text.length?text:@"Image";
             if(webPicture(arg)){
@@ -200,28 +176,85 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
         }
         if(diagram)highlightCode(src,range,@"mermaid");
     }
-    if(disclosure||(language&&!opening)||[kind isEqual:@"task"]||[kind isEqual:@"link"]||diagram||image||math){
-        [part addAttributes:@{@"FBAction":@{@"kind":kind,@"arg":arg,@"range":[NSValue valueWithRange:range]},NSCursorAttributeName:NSCursor.pointingHandCursor}
-                      range:NSMakeRange(0,part.length)];
-    }
     return part;
 }
-// Each table cell is a TextKit paragraph. Let the layout manager wrap the
-// content and compute row heights while retaining editable source ranges.
-static void styleCell(NSMutableAttributedString *shown,NSUInteger start,NSTextTable *table,
-                      NSString *columns,NSUInteger row,NSUInteger col){
-    if(start>=shown.length || col>=columns.length)return;
-    NSTextTableBlock *block=[[NSTextTableBlock alloc] initWithTable:table startingRow:row rowSpan:1 startingColumn:col columnSpan:1];
-    [block setWidth:8*zoom type:NSTextBlockValueTypeAbsolute forLayer:NSTextBlockLayerPadding];
-    [block setWidth:1 type:NSTextBlockValueTypeAbsolute forLayer:NSTextBlockLayerBorder];
-    [block setBorderColor:ink(@"line")];
-    block.backgroundColor=ink(row==0?@"hover":row%2?@"paper":@"code");
-    NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
-    style.textBlocks=@[block];
-    style.lineSpacing=2*zoom;
-    unichar align=[columns characterAtIndex:col];
-    style.alignment=align=='c'?NSTextAlignmentCenter:align=='r'?NSTextAlignmentRight:NSTextAlignmentLeft;
-    [shown addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(start,shown.length-start)];
+// Each instruction covers a half-open range of runs, including hidden
+// delimiters. Resolve only after TextKit has installed all attachments.
+static NSRange shownRange(NSDictionary *item,const TextSpan *spans) {
+    NSUInteger start=spans[[item[@"first"] unsignedIntegerValue]].shown.location;
+    NSUInteger end=NSMaxRange(spans[[item[@"end"] unsignedIntegerValue]-1].shown);
+    return NSMakeRange(start,end-start);
+}
+static void applyLayout(NSMutableAttributedString *shown,NSDictionary *layout,NSUInteger draft){
+    const TextSpan *spans=ranges.bytes;
+    for(NSDictionary *action in layout[@"actions"]){
+        NSUInteger i=[action[@"run"] unsignedIntegerValue];
+        if(i==draft || ([action[@"kind"] isEqual:@"language"] && spans[i].source.location==openingFence))continue;
+        [shown addAttributes:@{@"FBAction":action,NSCursorAttributeName:NSCursor.pointingHandCursor} range:spans[i].shown];
+    }
+    NSParagraphStyle *base=baseStyle(NO)[NSParagraphStyleAttributeName];
+    BOOL numbered=[preferences[@"code_numbers"] boolValue];
+    for(NSDictionary *p in layout[@"paragraphs"]){
+        NSRange range=shownRange(p,spans);
+        if(!range.length)continue;
+        NSMutableParagraphStyle *style=[base mutableCopy];
+        if([p[@"centered"] boolValue] && [p[@"first"] unsignedIntegerValue]!=draft){
+            if(![shown attribute:NSAttachmentAttributeName atIndex:range.location effectiveRange:nil])continue;
+            style.alignment=NSTextAlignmentCenter;
+            style.paragraphSpacingBefore=6*zoom;style.paragraphSpacing=9*zoom;
+        }else{
+            CGFloat n=numbered?[p[@"numbered"] doubleValue]:0;
+            style.firstLineHeadIndent=(n?:[p[@"head"] doubleValue])*zoom;
+            style.headIndent=(n?:[p[@"hanging"] doubleValue])*zoom;
+            style.tailIndent=-[p[@"tail"] doubleValue]*zoom;
+            style.paragraphSpacingBefore=[p[@"before"] doubleValue]*zoom;
+            style.paragraphSpacing=[p[@"after"] doubleValue]*zoom;
+        }
+        [shown addAttribute:NSParagraphStyleAttributeName value:style range:range];
+    }
+    NSTextTable *table=nil;
+    for(NSDictionary *cell in layout[@"cells"]){
+        NSUInteger row=[cell[@"row"] unsignedIntegerValue],col=[cell[@"col"] unsignedIntegerValue];
+        if(row==0 && col==0){
+            table=[NSTextTable new];table.numberOfColumns=[cell[@"columns"] unsignedIntegerValue];table.collapsesBorders=YES;
+            [table setContentWidth:100 type:NSTextBlockValueTypePercentage];
+        }
+        NSTextTableBlock *block=[[NSTextTableBlock alloc] initWithTable:table startingRow:row rowSpan:1 startingColumn:col columnSpan:1];
+        [block setWidth:8*zoom type:NSTextBlockValueTypeAbsolute forLayer:NSTextBlockLayerPadding];
+        [block setWidth:1 type:NSTextBlockValueTypeAbsolute forLayer:NSTextBlockLayerBorder];
+        [block setBorderColor:ink(@"line")];block.backgroundColor=ink(cell[@"tone"]);
+        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
+        style.textBlocks=@[block];style.lineSpacing=2*zoom;
+        NSString *align=cell[@"align"];
+        style.alignment=[align isEqual:@"c"]?NSTextAlignmentCenter:[align isEqual:@"r"]?NSTextAlignmentRight:NSTextAlignmentLeft;
+        [shown addAttribute:NSParagraphStyleAttributeName value:style range:shownRange(cell,spans)];
+    }
+}
+static NSArray *resolveCards(NSDictionary *layout,NSUInteger draft){
+    const TextSpan *spans=ranges.bytes;
+    NSMutableArray *cards=[NSMutableArray array];
+    for(NSDictionary *item in layout[@"cards"]){
+        NSRange range=shownRange(item,spans);
+        if(!range.length)continue;
+        NSMutableDictionary *card=[@{@"range":[NSValue valueWithRange:range],@"tone":item[@"tone"],
+            @"top":item[@"top"],@"bottom":item[@"bottom"]} mutableCopy];
+        if([item[@"alert"] length]){
+            card[@"alert"]=item[@"alert"];
+            card[@"icon"]=calloutSymbol(item[@"symbol"],item[@"alert"],item[@"tone"]);
+        }else if([item[@"code"] boolValue]){
+            NSUInteger i=[item[@"end"] unsignedIntegerValue]-1,fence=[item[@"fence"] unsignedIntegerValue];
+            TextSpan span=spans[i];
+            BOOL diagram=[item[@"diagram"] boolValue] && i!=draft;
+            Key block[]={span.source.location,span.source.length,span.shown.location,span.shown.length,fence,diagram};
+            [fences appendBytes:block length:sizeof(block)];
+            NSString *body=page[@"runs"][i][@"text"];
+            [card addEntriesFromDictionary:@{@"copy":body,@"lines":lineOffsets(textUnits(body)),@"gutter":item[@"gutter"],
+                @"source":[NSValue valueWithRange:span.source],@"diagram":@(diagram),@"fence":@(fence),@"opening":@(fence==openingFence),
+                @"body":[NSValue valueWithRange:span.shown]}];
+        }
+        [cards addObject:card];
+    }
+    return cards;
 }
 static void setEditorInsets(NSAttributedString *shown){
     CGFloat top=26*zoom,previewTop=top;
@@ -246,105 +279,36 @@ static void drawPage(void){
     updating=YES;
     NSMutableAttributedString *src=[[NSMutableAttributedString alloc] initWithString:sourceText.string attributes:baseStyle(YES)];
     NSMutableAttributedString *shown=[NSMutableAttributedString new];
-    NSMutableArray *cards=[NSMutableArray array];
-    NSUInteger cardStart=NSNotFound,alertStart=NSNotFound,fence=0;
-    NSString *alertTone=@"muted",*alertKind=nil;
-    ranges=[NSMutableData data];fences=[NSMutableData data];
+    NSDictionary *layout=page[@"layout"];
+    NSUInteger draft=NSNotFound;
+    if(openingFence!=NSNotFound || diagramDraft!=NSNotFound)for(NSDictionary *card in layout[@"cards"]){
+        NSUInteger fence=[card[@"fence"] unsignedIntegerValue];
+        if([card[@"diagram"] boolValue] && (fence==openingFence || fence==diagramDraft))
+            draft=[card[@"end"] unsignedIntegerValue]-1;
+    }
+    NSArray *runs=page[@"runs"];
+    ranges=[NSMutableData dataWithLength:runs.count*sizeof(TextSpan)];
+    fences=[NSMutableData data];
+    TextSpan *spans=ranges.mutableBytes;
     NSUInteger offset=0;
-    NSTextTable *table=nil,*currentTable=nil;
-    NSString *columns=nil;
-    NSUInteger row=0,col=0,start=0;
-    for(NSDictionary *run in page[@"runs"]){
-        NSString *kind=run[@"kind"];
-        if([run[@"folded"] boolValue]){
-            NSRange raw=NSMakeRange(offset,[run[@"n"] unsignedIntegerValue]);
-            if(raw.length){
-                if(![kind isEqual:@"image"] && ![kind isEqual:@"diagram"])
-                    paintRun(run,raw,src);
-                TextSpan hidden={raw,NSMakeRange(shown.length,0)};
-                [ranges appendBytes:&hidden length:sizeof(hidden)];
-                offset+=raw.length;
-            }
-            continue;
-        }
-        if([kind isEqual:@"table"]){
-            columns=run[@"arg"];
-            table=currentTable=[NSTextTable new];table.numberOfColumns=columns.length;table.collapsesBorders=YES;
-            [table setContentWidth:100 type:NSTextBlockValueTypePercentage];
-            start=shown.length;row=col=0;
-            continue;
-        }
-        if([kind isEqual:@"row"]){table=currentTable;start=shown.length;continue;}
-        if([kind isEqual:@"language"]){cardStart=shown.length;fence=offset;}
-        if([kind isEqual:@"alert"] || [kind isEqual:@"quote"]){
-            if(alertStart==NSNotFound){
-                alertStart=shown.length;
-                alertKind=[kind isEqual:@"alert"]?run[@"arg"]:nil;
-                alertTone=alertKind?run[@"tone"]:@"muted";
-            }
-        }
-        if([kind isEqual:@"quoteEnd"]){
-            if(alertStart!=NSNotFound && shown.length>alertStart){
-                NSRange quote=NSMakeRange(alertStart,shown.length-alertStart);
-                NSMutableParagraphStyle *style=[baseStyle(NO)[NSParagraphStyleAttributeName] mutableCopy];
-                style.headIndent=style.firstLineHeadIndent=(alertKind?41:16)*zoom;
-                style.paragraphSpacing=(alertKind?3:5)*zoom;
-                if(alertKind)style.tailIndent=-15*zoom;
-                [shown addAttribute:NSParagraphStyleAttributeName value:style range:quote];
-                NSMutableDictionary *card=[@{@"range":[NSValue valueWithRange:quote],@"tone":alertTone} mutableCopy];
-                if(alertKind){
-                    card[@"alert"]=alertKind;
-                    card[@"icon"]=calloutSymbol(alertKind,alertTone);
-                    // Reserve the outer padding on the first and last paragraphs
-                    // only, including when a callout is just a title.
-                    NSRange first=NSIntersectionRange(quote,[shown.string lineRangeForRange:NSMakeRange(alertStart,0)]);
-                    NSRange last=NSIntersectionRange(quote,[shown.string lineRangeForRange:NSMakeRange(shown.length-1,0)]);
-                    NSMutableParagraphStyle *heading=style.mutableCopy;
-                    heading.paragraphSpacingBefore=10*zoom;
-                    heading.paragraphSpacing=5*zoom;
-                    if(NSEqualRanges(first,last))heading.paragraphSpacing=14*zoom;
-                    else{
-                        NSMutableParagraphStyle *ending=style.mutableCopy;
-                        ending.paragraphSpacing=14*zoom;
-                        [shown addAttribute:NSParagraphStyleAttributeName value:ending range:last];
-                    }
-                    [shown addAttribute:NSParagraphStyleAttributeName value:heading range:first];
-                }
-                [cards addObject:card];
-            }
-            alertStart=NSNotFound;
-            continue;
-        }
+    for(NSUInteger i=0;i<runs.count;i++){
+        NSDictionary *run=runs[i];
         NSRange raw=NSMakeRange(offset,[run[@"n"] unsignedIntegerValue]);
-        NSDictionary *displayRun=run;
-        if([kind isEqual:@"diagram"] && (fence==openingFence || fence==diagramDraft)){
-            NSMutableDictionary *draft=run.mutableCopy;
-            draft[@"kind"]=kind=@"code";draft[@"size"]=@14;
-            displayRun=draft;
+        if(i==draft){
+            NSMutableDictionary *body=run.mutableCopy;
+            body[@"kind"]=@"code";body[@"size"]=@14;
+            run=body;
         }
-        NSMutableAttributedString *part=paintRun(displayRun,raw,src);
-        if(!table && [kind isEqual:@"break"] && [shown.string hasSuffix:@"\n"]){
-            // Keep the empty paragraph addressable, with a smaller inter-block gap.
-            [part addAttribute:NSFontAttributeName value:[NSFont systemFontOfSize:10*zoom] range:NSMakeRange(0,part.length)];
+        NSUInteger start=shown.length;
+        BOOL folded=[run[@"folded"] boolValue];
+        if(!folded || (raw.length && ![run[@"kind"] isEqual:@"image"] && ![run[@"kind"] isEqual:@"diagram"])){
+            NSAttributedString *part=paintRun(run,raw,src);
+            if(!folded)[shown appendAttributedString:part];
         }
-        TextSpan span={raw,NSMakeRange(shown.length,part.length)};
-        [ranges appendBytes:&span length:sizeof(span)];
-        [shown appendAttributedString:part];
-        if(table && part.length && ([kind isEqual:@"cell"] || [kind isEqual:@"break"])){
-            styleCell(shown,start,table,columns,row,col++);
-            start=shown.length;
-            if([kind isEqual:@"break"]){row++;col=0;table=nil;}
-        }
-        if(([kind isEqual:@"code"]||[kind isEqual:@"diagram"]) && cardStart!=NSNotFound){
-            Key block[]={raw.location,raw.length,span.shown.location,span.shown.length,fence,[kind isEqual:@"diagram"]};
-            [fences appendBytes:block length:sizeof(block)];
-            [cards addObject:@{@"range":[NSValue valueWithRange:NSMakeRange(cardStart,shown.length-cardStart)],@"copy":run[@"text"],@"lines":lineOffsets(textUnits(run[@"text"])),
-                @"source":[NSValue valueWithRange:raw],@"diagram":@([kind isEqual:@"diagram"]),@"fence":@(fence),@"opening":@(fence==openingFence),
-                @"body":[NSValue valueWithRange:span.shown]}];
-            cardStart=NSNotFound;
-        }
+        spans[i]=(TextSpan){raw,NSMakeRange(start,shown.length-start)};
         offset+=raw.length;
     }
+    applyLayout(shown,layout,draft);
     NSRange selection=sourceText.selectedRange;
     [sourceText.textStorage beginEditing];
     [src enumerateAttributesInRange:NSMakeRange(0,src.length) options:0 usingBlock:^(NSDictionary *attrs,NSRange r,BOOL *stop){
@@ -352,7 +316,7 @@ static void drawPage(void){
     }];
     [sourceText.textStorage endEditing];
     BOOL keepTop=[mode isEqual:@"split"] && pageScroll.contentView.bounds.origin.y==0;
-    pageText.cards=cards;
+    pageText.cards=resolveCards(layout,draft);
     setEditorInsets(shown);
     [pageText.textStorage setAttributedString:shown];
     sourceText.selectedRange=safeRange(selection,src.length);

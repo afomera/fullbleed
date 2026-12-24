@@ -1,0 +1,238 @@
+namespace fullbleed
+
+// Layout instructions use half-open run indices. Only TextKit knows how
+// many glyphs an attachment, a folded range or a draft fence will occupy.
+@derive(std.Json)
+priv struct Paragraph {
+    first:u64
+    end:u64
+    head:u64=0
+    hanging:u64=0
+    tail:u64=0
+    before:u64=0
+    after:u64=3
+    numbered:u64=0
+    centered:bool=false
+}
+
+@derive(std.Json)
+priv struct TableCell {
+    first:u64
+    end:u64
+    row:u64
+    col:u64
+    columns:u64
+    align:str
+    tone:str
+}
+
+@derive(std.Json)
+priv struct BlockCard {
+    first:u64
+    end:u64
+    symbol:str=""
+    alert:str=""
+    tone:str="muted"
+    code:bool=false
+    diagram:bool=false
+    fence:u64=0
+    gutter:u64=0
+    top:u64=0
+    bottom:u64=0
+}
+
+// A task acts on one UTF-16 unit inside its source marker. Other
+// interactions use the start of the element, even after folded content.
+@derive(std.Json)
+priv struct RunAction {
+    run:u64
+    kind:str
+    arg:str=""
+    start:u64
+    zoom:str=""
+}
+
+priv fn run_action(r:Run,run:u64,start:u64) -> Option<RunAction> {
+    let kind=r.kind
+    if kind=="task" && r.n>=5 {
+        return .Some(RunAction {run,kind:"task",start:start+3,arg:if r.arg=="yes" {" "} else {"x"}})
+    }
+    if kind=="link" && r.arg.starts_with("#") {
+        return .Some(RunAction {run,kind:"anchor",start,arg:r.arg[1..r.arg.len()].clone()})
+    }
+    if kind=="image" || kind=="diagram" || kind=="details" || kind=="language" ||
+        kind=="link" || kind=="equation" || kind=="math" {
+        let zoom=if kind=="image" {"Image"} else if kind=="diagram" {"Mermaid"} else {""}
+        return .Some(RunAction {run,kind:kind.clone(),start,arg:r.arg.clone(),zoom:move zoom})
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct BlockLayout {
+    paragraphs:Vec<Paragraph> = []
+    cards:Vec<BlockCard> = []
+    cells:Vec<TableCell> = []
+    actions:Vec<RunAction> = []
+}
+
+priv fn quote_block(mut layout:BlockLayout,runs:Vec<Run>,first:u64,end:u64) {
+    let heading=runs[first]
+    if heading.kind!="alert" {
+        layout.cards.push(BlockCard {first,end})
+        layout.paragraphs.push(Paragraph {first,end,head:16,hanging:16,after:5})
+        return
+    }
+    let symbol=match heading.arg {
+        "TIP"=>"lightbulb","IMPORTANT"=>"exclamationmark.bubble",
+        "WARNING"=>"exclamationmark.triangle","CAUTION"=>"exclamationmark.octagon",
+        _=>"info.circle"
+    }
+    layout.cards.push(BlockCard {first,end,symbol:move symbol,top:11,bottom:11,alert:heading.arg.clone(),tone:heading.tone.clone()})
+    // Only the outer paragraphs need the inset. Empty final markers
+    // have no glyphs, so put the bottom padding on the last visible line.
+    let start=first
+    let last=first
+    for i in first..end {
+        if !runs[i].text.is_empty() {last=i+1}
+        if runs[i].kind=="break" {
+            layout.paragraphs.push(Paragraph {first:start,end:i+1,head:41,hanging:41,tail:15,
+                before:if start==first {10} else {0},after:if start==first {5} else {3}})
+            start=i+1
+        }
+    }
+    if last>start {
+        layout.paragraphs.push(Paragraph {first:start,end,head:41,hanging:41,tail:15,
+            before:if start==first {10} else {0},after:14})
+    } else if start>first {layout.paragraphs[layout.paragraphs.len()-1].after=14}
+}
+
+priv fn code_block(mut layout:BlockLayout,first:u64,body:u64,fence:u64,run:Run) {
+    let lines:u64=1
+    for i in 0..run.text.len() {if run.text.byte(i)==10 {lines+=1}}
+    let gutter=16+8*("$lines").len()
+    layout.cards.push(BlockCard {first,end:body+1,code:true,diagram:run.kind=="diagram",fence,gutter,top:10,bottom:8})
+    layout.paragraphs.push(Paragraph {first,end:first+1,head:18,hanging:12,before:6,after:17})
+    layout.paragraphs.push(Paragraph {first:body,end:body+1,head:12,hanging:12,tail:12,numbered:gutter+14,centered:run.kind=="diagram"})
+}
+
+priv fn block_layout(mut runs:Vec<Run>) -> BlockLayout {
+    let layout=BlockLayout {}
+    let quote=std.u64.MAX
+    let header=std.u64.MAX
+    let fence:u64=0
+    let position:u64=0
+    let alignment=""
+    let cell:u64=0
+    let row:u64=0
+    let col:u64=0
+    let table=false
+    let newline=false
+    for i in 0..runs.len() {
+        let start=position
+        position+=runs[i].n
+        if runs[i].folded {continue}
+        if run_action(runs[i],i,start) is .Some(action) {layout.actions.push(move action)}
+        let kind=runs[i].kind
+        if kind=="table" || kind=="row" {
+            if kind=="table" {alignment=runs[i].arg.clone();row=0}
+            cell=i+1
+            col=0
+            table=true
+            continue
+        }
+        if table && (kind=="cell" || kind=="break") {
+            if col<alignment.len() {
+                layout.cells.push(TableCell {first:cell,end:i+1,row,col,columns:alignment.len(),
+                    align:alignment[col..col+1].clone(),tone:if row==0 {"hover"} else if row%2==1 {"paper"} else {"code"}})
+            }
+            col+=1
+            cell=i+1
+            if kind=="break" {row+=1;table=false}
+        } else if kind=="break" && newline {runs[i].size=10}
+        if kind=="quote" || kind=="alert" {
+            if quote==std.u64.MAX {quote=i}
+            if kind=="alert" {
+                let name=std.text.ascii_lower_str(runs[i].arg)
+                runs[i].text="${runs[i].arg[0..1]}${name[1..name.len()]}"
+                runs[i].size=15
+            }
+        } else if kind=="quoteEnd" && quote!=std.u64.MAX {
+            quote_block(mut layout,runs,quote,i)
+            quote=std.u64.MAX
+        } else if kind=="task" {
+            layout.paragraphs.push(Paragraph {first:i,end:i+1,hanging:27,after:10})
+        } else if kind=="language" {header=i;fence=start}
+        else if (kind=="code" || kind=="diagram") && header!=std.u64.MAX {
+            code_block(mut layout,header,i,fence,runs[i])
+            header=std.u64.MAX
+        } else if kind=="equation" {
+            layout.paragraphs.push(Paragraph {first:i,end:i+1,centered:true})
+        }
+        if !runs[i].text.is_empty() {newline=kind=="break" || kind=="cell"}
+    }
+    move layout
+}
+
+// The header painter, language popover and hit test share exactly the
+// same rectangles. Suppressed buttons have empty hit regions.
+@export("fullbleed_code_controls")
+pub fn code_controls(mut rects:[f64],x:f64,y:f64,w:f64,label:f64,zoom:f64,edit:bool) {
+    if rects.len()!=12 {return}
+    rects[0]=x+9.0*zoom;rects[1]=y+7.0*zoom
+    rects[2]=label+18.0*zoom;rects[3]=23.0*zoom
+    for i in 4..12 {rects[i]=0.0}
+    let right=rects[0]+rects[2]
+    let copy=x+w-74.0*zoom
+    if copy<=right+8.0*zoom {return}
+    rects[4]=copy;rects[5]=rects[1]
+    rects[6]=69.0*zoom;rects[7]=24.0*zoom
+    if !edit || copy<=right+48.0*zoom {return}
+    rects[8]=copy-42.0*zoom;rects[9]=rects[5]
+    rects[10]=40.0*zoom;rects[11]=rects[7]
+}
+
+// Diagram and equation generators reserve these colors for palette roles.
+// Scan generated attributes once, so a replacement color can never be
+// mistaken for another role and links or labels remain untouched.
+priv fn tint_figure(svg:str,t:Theme) -> str {
+    let out=""
+    let tag=false
+    let start:u64=0
+    for i in 0..svg.len() {
+        let c=svg.byte(i)
+        if c==60 {tag=true}
+        if c==62 {tag=false}
+        if !tag || c!=32 {continue}
+        let at=if svg[i..svg.len()].starts_with(" fill='") {i+7}
+            else if svg[i..svg.len()].starts_with(" stroke='") {i+9}
+            else {continue}
+        if at+7>=svg.len() || svg.byte(at)!=35 || svg.byte(at+7)!=39 {continue}
+        let role=match svg[at..at+7] {
+            "#111111"=>t.ink,"#777777"=>t.muted,"#eeeeee"=>t.selected,"#ff0000"=>t.accent,
+            "#0000ff"=>t.blue,"#00ff00"=>t.green,"#ffff00"=>t.gold,"#ff00ff"=>t.violet,
+            _=>continue
+        }
+        out.push(svg[start..at])
+        out.push(role)
+        start=at+7
+    }
+    out.push(svg[start..svg.len()])
+    move out
+}
+
+@export("fullbleed_figure")
+pub fn themed_figure(input:[u8],colors:[u8]) -> u64 {
+    let svg=std.text.from_utf8_slice(input) ?? return 0
+    let t=std.json.decode_bytes<Theme>(colors) ?? return 0
+    let figure=tint_figure(svg,t)
+    provide {Mac} {Mac.copy_json(figure)}
+}
+
+@export("fullbleed_figure_scale")
+pub fn figure_scale(width:f64,height:f64,available:f64,zoom:f64,diagram:bool,math:bool) -> f64 {
+    if width<=0.0 || height<=0.0 {return 0.0}
+    let max_width=std.num.max(40.0f64,available-if diagram {32.0f64} else {2.0f64})
+    let cap=if diagram {1.15*zoom} else if math {1.2*zoom} else {1.0f64}
+    std.num.min(max_width/width,std.num.min(440.0/height,cap))
+}

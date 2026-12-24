@@ -29,6 +29,7 @@ priv struct Page {
     headings:Vec<Heading> = []
     in_comment:bool=false
     notes:std.json.Value=std.json.Value.Null
+    layout:BlockLayout=BlockLayout {}
     length:u64=0
     refresh:bool=false
 }

@@ -188,7 +188,7 @@ static void smoke(int step){
         case 22:{
             CHECK([s containsString:@"```ruby"],"language choice");
             NSUInteger pos=[s rangeOfString:@"- [ ] Check"].location;
-            hit(@{@"kind":@"task",@"arg":@"no",@"range":[NSValue valueWithRange:NSMakeRange(pos,6)]});break;
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:mapped(NSMakeRange(pos,0),NO).location effectiveRange:nil]);break;
         }
         case 23:CHECK([s containsString:@"[x] Check"],"task toggle");ACT(@"save");break;
         case 24:testSettings(@"open");testSettings(@"Shortcuts");break;

@@ -23,9 +23,7 @@ static NSImage *symbol(NSString *name,NSString *label){
     return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:label]
         imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(@"muted")]]];
 }
-static NSImage *calloutSymbol(NSString *kind,NSString *tone){
-    NSString *name=@{@"NOTE":@"info.circle",@"TIP":@"lightbulb",@"IMPORTANT":@"exclamationmark.bubble",
-                     @"WARNING":@"exclamationmark.triangle",@"CAUTION":@"exclamationmark.octagon"}[kind];
+static NSImage *calloutSymbol(NSString *name,NSString *kind,NSString *tone){
     return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:kind.capitalizedString]
         imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(tone)]]];
 }
@@ -120,6 +118,8 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     applyChange(bloodJSON(fullbleed_format(FB_TEXT(s),r.location,r.length,FB_TEXT(op),FB_TEXT(lang),slash,cols,rows)));
 }
 #include "slash.m"
+typedef struct {NSRect badge,copy,edit;} CodeControls;
+extern void fullbleed_code_controls(double *,size_t,double,double,double,double,double,bool);
 @implementation NativeText
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
 // the insertion point, consuming the top inset or jumping a restored tab.
@@ -164,20 +164,22 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     NSRect box=[lm boundingRectForGlyphRange:NSMakeRange(first,1) inTextContainer:self.textContainer];
     if(last!=first)box=NSUnionRect(box,[lm boundingRectForGlyphRange:NSMakeRange(last,1) inTextContainer:self.textContainer]);
     NSPoint origin=self.textContainerOrigin;
-    CGFloat pad=card[@"alert"]?11*zoom:0;
-    CGFloat top=card[@"copy"]?10*zoom:pad,bottom=card[@"copy"]?8*zoom:pad;
+    CGFloat top=[card[@"top"] doubleValue]*zoom,bottom=[card[@"bottom"] doubleValue]*zoom;
     return NSMakeRect(origin.x,origin.y+box.origin.y-top,MAX(1,self.bounds.size.width-origin.x*2),box.size.height+top+bottom);
 }
-- (NSRect)copyRect:(NSRect)box {
-    return NSMakeRect(NSMaxX(box)-74*zoom,NSMinY(box)+7*zoom,69*zoom,24*zoom);
-}
-- (NSRect)badgeRect:(NSDictionary *)card box:(NSRect)box{
+- (CodeControls)controls:(NSDictionary *)card box:(NSRect)box{
     NSRange r=[card[@"range"] rangeValue];
     NSRange chars=[self.string lineRangeForRange:NSMakeRange(r.location,0)];
     if(chars.length && [self.string characterAtIndex:NSMaxRange(chars)-1]=='\n')chars.length--;
     NSRange glyphs=[self.layoutManager glyphRangeForCharacterRange:chars actualCharacterRange:NULL];
     NSRect bounds=[self.layoutManager boundingRectForGlyphRange:glyphs inTextContainer:self.textContainer];
-    return NSMakeRect(box.origin.x+9*zoom,box.origin.y+7*zoom,bounds.size.width+18*zoom,23*zoom);
+    CodeControls controls;
+    _Static_assert(sizeof(controls)==12*sizeof(double),"Code controls require three 64-bit rectangles");
+    fullbleed_code_controls((double *)&controls,12,box.origin.x,box.origin.y,box.size.width,bounds.size.width,zoom,visual()||[card[@"diagram"] boolValue]);
+    return controls;
+}
+- (NSRect)badgeRect:(NSDictionary *)card box:(NSRect)box{
+    return [self controls:card box:box].badge;
 }
 - (void)drawCodeNumbers:(NSDictionary *)card box:(NSRect)box visible:(NSRange)visible{
     if(![preferences[@"code_numbers"] boolValue] || [card[@"diagram"] boolValue])return;
@@ -186,7 +188,7 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     NSFont *font=mono(12);
     NSDictionary *label=@{NSFontAttributeName:font,NSForegroundColorAttributeName:ink(@"muted")};
     NSData *lines=card[@"lines"];
-    CGFloat x=NSMinX(box)+(16+8*[@(lineCount(lines)) stringValue].length)*zoom;
+    CGFloat x=NSMinX(box)+[card[@"gutter"] doubleValue]*zoom;
     NSUInteger line=findLine(lines,MAX(visible.location,body.location)-body.location);
     for(;line<lineCount(lines);line++){
         NSUInteger i=body.location+startOfLine(lines,line);
@@ -229,23 +231,23 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
                 NSRectFill(NSMakeRect(box.origin.x,box.origin.y+37*zoom,box.size.width,1));
                 [self drawCodeNumbers:card box:box visible:visible];
             }else if(card[@"copy"]){
-                NSRect copy=[self copyRect:box];
+                CodeControls controls=[self controls:card box:box];
+                NSRect copy=controls.copy;
                 [NSGraphicsContext saveGraphicsState];[shape addClip];
                 [[ink(@"ink") colorWithAlphaComponent:.028] setFill];
                 NSRectFill(NSMakeRect(box.origin.x,box.origin.y,box.size.width,37*zoom));
                 [NSGraphicsContext restoreGraphicsState];
-                NSBezierPath *pill=[NSBezierPath bezierPathWithRoundedRect:[self badgeRect:card box:box] xRadius:7 yRadius:7];
+                NSBezierPath *pill=[NSBezierPath bezierPathWithRoundedRect:controls.badge xRadius:7 yRadius:7];
                 [ink(@"hover") setFill];[pill fill];[[ink(@"muted") colorWithAlphaComponent:.26] setStroke];[pill stroke];
                 NSDictionary *label=@{NSForegroundColorAttributeName:ink(@"muted"),NSFontAttributeName:[NSFont systemFontOfSize:12*zoom weight:NSFontWeightMedium]};
                 BOOL diagram=[card[@"diagram"] boolValue];
-                CGFloat badgeEnd=NSMaxX([self badgeRect:card box:box]);
-                if(copy.origin.x>badgeEnd+8*zoom){
+                if(!NSIsEmptyRect(copy)){
                     NSImage *icon=symbol(@"doc.on.doc",@"Copy");
                     [icon drawInRect:NSMakeRect(copy.origin.x+2*zoom,copy.origin.y+4*zoom,14*zoom,14*zoom) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
                     [([copied isEqual:card[@"copy"]]?@"Copied":@"Copy") drawAtPoint:NSMakePoint(copy.origin.x+20*zoom,copy.origin.y+3*zoom) withAttributes:label];
                 }
-                if((diagram||visual()) && copy.origin.x>badgeEnd+48*zoom)
-                    [(diagram?@"Edit":@"↩") drawAtPoint:NSMakePoint(copy.origin.x-33*zoom,copy.origin.y+3*zoom) withAttributes:label];
+                if(!NSIsEmptyRect(controls.edit))
+                    [(diagram?@"Edit":@"↩") drawAtPoint:NSMakePoint(controls.edit.origin.x+9*zoom,controls.edit.origin.y+3*zoom) withAttributes:label];
                 [ink(@"line") setFill];
                 NSRectFill(NSMakeRect(box.origin.x,box.origin.y+37*zoom,box.size.width,1));
                 [self drawCodeNumbers:card box:box visible:visible];
@@ -301,12 +303,10 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
         if(!card[@"copy"] || [card[@"opening"] boolValue])continue;
         NSRect box=[self cardBounds:card];
         if(!NSPointInRect(pt,box))continue;
-        NSRect copy=[self copyRect:box],badge=[self badgeRect:card box:box];
-        if(NSPointInRect(pt,badge))return @{@"kind":@"picker",@"card":card};
-        if(copy.origin.x>NSMaxX(badge)+8*zoom && NSPointInRect(pt,copy))return @{@"kind":@"copy",@"card":card};
-        NSRect action=NSMakeRect(copy.origin.x-42*zoom,copy.origin.y,40*zoom,copy.size.height);
-        if((visual() || [card[@"diagram"] boolValue]) && copy.origin.x>NSMaxX(badge)+48*zoom && NSPointInRect(pt,action))
-            return @{@"kind":@"editBlock",@"card":card};
+        CodeControls controls=[self controls:card box:box];
+        if(NSPointInRect(pt,controls.badge))return @{@"kind":@"picker",@"card":card};
+        if(NSPointInRect(pt,controls.copy))return @{@"kind":@"copy",@"card":card};
+        if(NSPointInRect(pt,controls.edit))return @{@"kind":@"editBlock",@"card":card};
     }
     pt.x-=self.textContainerOrigin.x;pt.y-=self.textContainerOrigin.y;
     NSLayoutManager *lm=self.layoutManager;
@@ -317,8 +317,8 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     NSDictionary *action=[self.textStorage attribute:@"FBAction" atIndex:i effectiveRange:NULL];
     if(!action || !NSPointInRect(pt,[lm boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:self.textContainer]))return nil;
     NSTextAttachment *attachment=[self.textStorage attribute:NSAttachmentAttributeName atIndex:i effectiveRange:NULL];
-    if(attachment.image && [@[@"diagram",@"image"] containsObject:action[@"kind"]])
-        return @{@"kind":@"enlarge",@"image":attachment.image,@"title":[action[@"kind"] isEqual:@"diagram"]?@"Mermaid":@"Image"};
+    if(attachment.image && [action[@"zoom"] length])
+        return @{@"kind":@"enlarge",@"image":attachment.image,@"title":action[@"zoom"]};
     return action;
 }
 - (void)updateTrackingAreas{
@@ -456,7 +456,7 @@ static void configureEditor(NSDictionary *cmd){
     BOOL enteringSplit=![mode isEqual:@"split"] && [cmd[@"mode"] isEqual:@"split"];
     BOOL alignTop=enteringSplit && [preferences[@"sync"] boolValue] && visiblePane.contentView.bounds.origin.y==0;
     updating=YES;
-    palette=cmd[@"theme"];mode=cmd[@"mode"];zoom=[preferences[@"zoom"] doubleValue]/100;
+    figurePalette=nil;palette=cmd[@"theme"];mode=cmd[@"mode"];zoom=[preferences[@"zoom"] doubleValue]/100;
     ratio=[preferences[@"ratio"] doubleValue];stacked=[preferences[@"vertical"] boolValue];reverse=[preferences[@"reverse"] boolValue];
     sourceScroll.backgroundColor=sourceText.backgroundColor=ink(@"editor");
     pageScroll.backgroundColor=pageText.backgroundColor=ink(@"paper");

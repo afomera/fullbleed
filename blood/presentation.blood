@@ -71,6 +71,7 @@ priv fn document_page(d:Document,refresh:bool) -> Page {
         }
     }
     p.notes=notes.finish()
+    p.layout=block_layout(mut p.runs)
     p.length=offset
     move p
 }
