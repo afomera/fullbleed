@@ -12,7 +12,7 @@ static NSDictionary *palette,*page;
 static NSString *revision, *pathForImages, *lastSource;
 static NSNumber *generation;
 static BOOL updating,syncing;
-static NSMutableDictionary *sessions;
+static NSMutableDictionary *undoManagers;
 static NSUndoManager *history;
 static NSMutableData *ranges,*fences;
 static CGFloat zoom=1;
@@ -433,7 +433,7 @@ static void startEditor(void){
     NSData *packed=[NSData dataWithContentsOfURL:[resources URLByAppendingPathComponent:@"Languages.xz"]];
     NSData *badges=[packed decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZMA error:nil];
     icons=badges?[NSPropertyListSerialization propertyListWithData:badges options:0 format:nil error:nil]:nil;
-    sessions=[NSMutableDictionary dictionary];editorDelegate=[EditorDelegate new];
+    undoManagers=[NSMutableDictionary dictionary];editorDelegate=[EditorDelegate new];
     sourceScroll=makeEditor(YES);pageScroll=makeEditor(NO);
     [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(resized:) name:NSWindowDidResizeNotification object:nil];
 }
@@ -478,51 +478,57 @@ static void configureEditor(NSDictionary *cmd){
     }
     focusEditor();
 }
-static NSPoint restoreSource,restorePage;
-static BOOL restoring;
-static void loadEditor(NSDictionary *cmd){
-    openingFence=diagramDraft=NSNotFound;
-    dismissQuick();closePicker();
-    if(generation && ![generation isEqual:cmd[@"generation"]]){
-        sessions[generation]=@{@"history":history,@"selection":[NSValue valueWithRange:sourceText.selectedRange],
-           @"source":[NSValue valueWithPoint:sourceScroll.contentView.bounds.origin],@"page":[NSValue valueWithPoint:pageScroll.contentView.bounds.origin]};
-    }
-    generation=cmd[@"generation"];pathForImages=cmd[@"mode"];page=nil;
-    NSDictionary *saved=sessions[generation];
-    [sessions removeObjectForKey:generation];
-    history=saved[@"history"]?:[NSUndoManager new];
-    history.groupsByEvent=NO;history.levelsOfUndo=250;
+Key fullbleed_editor_position(Key *selection,size_t n,double *offsets,size_t count){
+    if(!generation || n!=2 || count!=4)return 0;
+    NSRange r=sourceText.selectedRange;
+    NSPoint a=sourceScroll.contentView.bounds.origin,b=pageScroll.contentView.bounds.origin;
+    selection[0]=r.location;selection[1]=r.length;
+    offsets[0]=a.x;offsets[1]=a.y;offsets[2]=b.x;offsets[3]=b.y;
+    return generation.unsignedLongLongValue;
+}
+void fullbleed_scroll_editor(double x,double y,double px,double py){
     updating=YES;
-    sourceText.string=cmd[@"text"];
+    [window.contentView layoutSubtreeIfNeeded];
+    [sourceText.layoutManager ensureLayoutForTextContainer:sourceText.textContainer];
+    [pageText.layoutManager ensureLayoutForTextContainer:pageText.textContainer];
+    [sourceScroll.contentView scrollToPoint:NSMakePoint(x,y)];
+    [pageScroll.contentView scrollToPoint:NSMakePoint(px,py)];
+    updating=NO;
+}
+void fullbleed_load_editor(Key tab,STR(body),STR(path),Key start,Key length){
+    openingFence=diagramDraft=NSNotFound;
+    quickPending=NO;dismissQuick();closePicker();
+    generation=@(tab);pathForImages=READ(path);page=nil;
+    history=undoManagers[generation];
+    if(!history){
+        history=[NSUndoManager new];history.groupsByEvent=NO;history.levelsOfUndo=250;
+        undoManagers[generation]=history;
+    }
+    updating=YES;
+    sourceText.string=READ(body);
     indexLines(NO);revision=NSUUID.UUID.UUIDString;
-    sourceText.selectedRange=safeRange([saved[@"selection"] rangeValue],lastSource.length);
-    restoreSource=[saved[@"source"] pointValue];restorePage=[saved[@"page"] pointValue];restoring=YES;
+    sourceText.selectedRange=safeRange(NSMakeRange(start,length),lastSource.length);
     updating=NO;
     focusEditor();
 }
 static void editorCommand(NSDictionary *cmd){
     NSString *op=cmd[@"op"];
     if([op isEqual:@"configure"]){configureEditor(cmd);return;}
-    if([op isEqual:@"load"]){loadEditor(cmd);return;}
     if([op isEqual:@"page"]){
         page=cmd;drawPage();
         if(visual() && quickPending){quickPending=NO;updateQuick();}
-        if(restoring){
-            updating=YES;restoring=NO;
-            [window.contentView layoutSubtreeIfNeeded];
-            [sourceText.layoutManager ensureLayoutForTextContainer:sourceText.textContainer];
-            [pageText.layoutManager ensureLayoutForTextContainer:pageText.textContainer];
-            [sourceScroll.contentView scrollToPoint:restoreSource];[pageScroll.contentView scrollToPoint:restorePage];
-            updating=NO;
-        }else if(visual() && ![cmd[@"refresh"] boolValue])[pageText scrollRangeToVisible:pageText.selectedRange];
+        if(visual() && ![cmd[@"refresh"] boolValue])[pageText scrollRangeToVisible:pageText.selectedRange];
         return;
     }
     if([op isEqual:@"forget"]){
-        [sessions removeObjectForKey:cmd[@"index"]];
+        [undoManagers removeObjectForKey:cmd[@"index"]];
         if([generation isEqual:cmd[@"index"]])generation=nil;
         return;
     }
-    if([op isEqual:@"saved"]){pathForImages=cmd[@"text"];drawPage();return;}
+    if([op isEqual:@"saved"]){
+        if([generation isEqual:cmd[@"index"]]){pathForImages=cmd[@"text"];drawPage();}
+        return;
+    }
     if([op isEqual:@"jump"]){
         NSUInteger index=MIN(lineCount(sourceText.starts),MAX(1,[cmd[@"index"] unsignedIntegerValue]))-1;
         NSRange r=NSMakeRange(startOfLine(sourceText.starts,index),0);

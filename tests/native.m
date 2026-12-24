@@ -174,7 +174,13 @@ static void smoke(int step){
             CHECK(sourceScroll.window==floating && pageScroll.window==window,"detach");
             ACT(@"dock");break;
         case 17: ACT(@"horizontal");break;
-        case 18:[sourceScroll.contentView scrollToPoint:NSMakePoint(0,110)];ACT(@"newTab");break;
+        case 18:
+            sourceText.selectedRange=NSMakeRange(2,4);
+            syncing=YES; // Seed independent clip positions even when scroll sync is enabled.
+            [sourceScroll.contentView scrollToPoint:NSMakePoint(0,110)];
+            [pageScroll.contentView scrollToPoint:NSMakePoint(0,64)];
+            syncing=NO;
+            ACT(@"newTab");break;
         case 19:{
             CHECK(!s.length && [mode isEqual:@"write"],"new tab starts in editor");ACT(@"bold");break;
         }
@@ -182,6 +188,8 @@ static void smoke(int step){
         case 21:{
             CHECK([s isEqual:original] && [mode isEqual:@"split"],"restore split tab");
             CHECK(fabs(sourceScroll.contentView.bounds.origin.y-110)<3,"restore tab offset");
+            CHECK(NSEqualRanges(sourceText.selectedRange,NSMakeRange(2,4)),"restore tab selection");
+            CHECK(fabs(pageScroll.contentView.bounds.origin.y-64)<3,"restore independent preview offset");
             chooseLanguage([s rangeOfString:@"```blood"].location);
             step=259;break;
         }

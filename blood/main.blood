@@ -1,6 +1,9 @@
 namespace fullbleed
 
 priv extern service Mac {
+    fn editor_position(mut selection:[u64],mut offsets:[f64]) -> u64 = "fullbleed_editor_position"
+    fn load_editor(id:u64,body:[u8],path:[u8],start:u64,length:u64) = "fullbleed_load_editor"
+    fn scroll_editor(x:f64,y:f64,px:f64,py:f64) = "fullbleed_scroll_editor"
     fn find_focus(open:bool) -> u64 = "fullbleed_find_focus"
     fn find_begin(body:[u8]) -> u64 = "fullbleed_find_begin"
     fn find_current() -> bool = "fullbleed_find_current"
@@ -55,7 +58,6 @@ priv struct Command {
     op:str
     text:str=""
     index:u64=0
-    generation:u64=0
     mode:str=""
     prefs:Preferences=Preferences {}
     detached:str=""
@@ -92,8 +94,7 @@ priv fn display(mut s:State) needs {Mac} {
         document_layout(mut s)
         if s.mode!=before {configure(mut s)}
     }
-    Mac.send(std.json.encode(Command {op:"load",text:s.doc.source.clone(),mode:s.doc.path.clone(),generation:s.doc.generation}))
-    paint_document(mut s.doc,false)
+    present_editor(mut s.doc)
 }
 
 priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
@@ -112,7 +113,7 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
     s.doc.path=path.clone()
     s.doc.name=file_name(path)
     remember(mut s,path)
-    send("saved",path,0)
+    send("saved",path,s.doc.generation)
     true
 }
 
@@ -365,6 +366,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
     else if e.op=="flushed" {
         if s.waiting {
             s.waiting=false
+            capture_position(mut s.doc)
             if e.text=="agent" {agent_action(mut s,e.line,e.column)}
             else {file_action(mut s,e.text,e.path)}
         }

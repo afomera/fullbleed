@@ -1,0 +1,53 @@
+namespace fullbleed
+
+// Selections use UTF-16 units. The two scroll views have independent point
+// offsets, including fractional positions on Retina displays.
+priv struct EditorPosition {
+    start:u64=0
+    length:u64=0
+    source_x:f64=0.0
+    source_y:f64=0.0
+    page_x:f64=0.0
+    page_y:f64=0.0
+}
+
+priv fn remember_position(mut d:Document,id:u64,selection:[u64],offsets:[f64]) {
+    if id==0 || id!=d.generation || selection.len()!=2 || offsets.len()!=4 {return}
+    d.position=EditorPosition {start:selection[0],length:selection[1],
+        source_x:offsets[0],source_y:offsets[1],page_x:offsets[2],page_y:offsets[3]}
+}
+
+// Snapshot the visible document before even a temporary activation (for
+// example, a save prompt for a background tab). Never borrow another tab's
+// selection when a delayed editor callback arrives.
+priv fn capture_position(mut d:Document) needs {Mac} {
+    let selection:Vec<u64> =[0,0]
+    let offsets:Vec<f64> =[0.0,0.0,0.0,0.0]
+    let id=Mac.editor_position(mut selection.slice_mut(0,2),mut offsets.slice_mut(0,4))
+    remember_position(mut d,id,selection,offsets)
+}
+
+priv fn present_editor(mut d:Document) needs {Mac} {
+    let pos=d.position
+    Mac.load_editor(d.generation,d.source,d.path,pos.start,pos.length)
+    // Drawing must establish the final TextKit geometry before scrolling.
+    paint_document(mut d,true)
+    Mac.scroll_editor(pos.source_x,pos.source_y,pos.page_x,pos.page_y)
+}
+
+test "editor positions follow tabs through reorder, close, reopen and replacement" {
+    let s=State {doc:Document {generation:8,source:"a🩸b"}}
+    let selection:Vec<u64> =[1,2]
+    let offset:Vec<f64> =[0.0,25.5,2.0,90.0]
+    remember_position(mut s.doc,8,selection,offset)
+    append_tab(mut s,Document {generation:9})
+    remember_position(mut s.doc,8,selection,offset)
+    assert s.doc.position.length==0 && s.doc.position.source_y==0.0
+    move_tab(mut s,0,1)
+    take_tab(mut s,1)
+    append_tab(mut s,s.closed.pop() ?? Document {})
+    assert s.doc.generation==8 && s.doc.position.start==1 && s.doc.position.length==2
+    assert s.doc.position.source_y==25.5 && s.doc.position.page_y==90.0
+    load_document(mut s.doc,"next.md","")
+    assert s.doc.position.start==0 && s.doc.position.page_y==0.0
+}

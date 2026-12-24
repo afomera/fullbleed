@@ -93,6 +93,7 @@ priv struct Event {
 }
 
 priv struct Document {
+    position:EditorPosition=EditorPosition {}
     disclosures:Vec<u64> = []
     draft_editor:bool=true
     name:str="Untitled.md"
