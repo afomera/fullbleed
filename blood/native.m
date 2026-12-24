@@ -44,6 +44,7 @@ _Static_assert(sizeof(NSRange)==2*sizeof(Key),"TextKit requires 64-bit ranges");
 #include "panes.m"
 extern void fullbleed_track_view(id,bool);
 extern bool fullbleed_pointer(id,id,bool,bool);
+extern bool fullbleed_source_return(id,bool,const Key *,size_t);
 @implementation NativeText
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
 // the insertion point, consuming the top inset or jumping a restored tab.
@@ -60,6 +61,11 @@ extern bool fullbleed_pointer(id,id,bool,bool);
 - (void)keyDown:(NSEvent *)event{
     if(quickKey(event))return;
     [super keyDown:event];
+}
+- (void)insertNewline:(id)sender {
+    if(self.source && self.editable && !updating && generation && self.selectedRanges.count==1 &&
+       fullbleed_source_return(self,pageReady,fences.bytes,fences.length/sizeof(Key)))return;
+    [super insertNewline:sender];
 }
 
 - (void)drawViewBackgroundInRect:(NSRect)rect {

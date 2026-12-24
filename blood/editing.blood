@@ -131,7 +131,7 @@ priv fn format_edit(source:str,start:u64,length:u64,op:str,language:str,quick:bo
 
 // Only handle Return and potential fence keystrokes here. Normal typing,
 // marked text and undo grouping stay in TextKit.
-priv fn visual_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> {
+priv fn markdown_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> {
     let indent:u64=0
     while indent<row.len() && (row.byte(indent)==32 || row.byte(indent)==9) {indent+=1}
     let content=row[indent..row.len()].clone()
@@ -140,38 +140,53 @@ priv fn visual_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> 
         let extra=if trailing {"\n"} else {""}
         return .Some(Change {start:pos,length:0,text:"$input\n\n${row[0..indent]}```\n$extra",caret:pos+input.len()})
     }
-    for marker in ["- [ ] ","- [x] ","- [X] ","* [ ] ","* [x] ","* [X] ","- ","* ","+ ","> "] {
-        if !content.starts_with(marker) {continue}
-        if content==marker {
-            let n=indent+marker.len()
-            if n>pos {return .None}
-            return .Some(Change {start:pos-n,length:n,text:"",caret:pos-n})
-        }
-        let next=if marker.len()==6 {marker.replace("x"," ").replace("X"," ")} else {marker.clone()}
-        let text="\n${row[0..indent]}$next"
-        return .Some(Change {start:pos,length:0,caret:pos+units(text),text:move text})
+    let next=""
+    let width=2u64
+    if content.starts_with("- ") || content.starts_with("* ") || content.starts_with("+ ") {
+        if task_marker(content).is_some() {
+            width=6
+            next="${content[0..2]}[ ] "
+        } else {next=content[0..2].clone()}
+    } else if content.starts_with("> ") {
+        next="> "
+    } else {
+        let i=0u64
+        while i<content.len() && i<9 && content.byte(i)>=48 && content.byte(i)<=57 {i+=1}
+        if i==0 || i+2>content.len() {return .None}
+        if (content.byte(i)!=46 && content.byte(i)!=41) || content.byte(i+1)!=32 {return .None}
+        let suffix=content[i..i+2]
+        let number=std.num.parse_u64(content[0..i]) ?? return .None
+        next="${number+1}$suffix"
+        while next.len()<i+2 {next="0$next"}
+        width=i+2
     }
-    .None
+    if !trailing && content[width..content.len()].trim().is_empty() {
+        let n=units(row)
+        if n>pos {return .None}
+        return .Some(Change {start:pos-n,length:n,text:"",caret:pos-n})
+    }
+    let text="\n${row[0..indent]}$next"
+    .Some(Change {start:pos,length:0,caret:pos+units(text),text:move text})
 }
 
-priv struct VisualKey {
+priv struct MarkdownKey {
     op:str
     change:Change
 }
 
-priv fn visual_key(row:str,key:str,start:u64,pos:u64,opening:bool,fences:[u64]) -> Option<VisualKey> {
+priv fn markdown_key(row:str,key:str,start:u64,pos:u64,opening:bool,fences:[u64]) -> Option<MarkdownKey> {
     if key=="\n" && opening {
         let header=row.trim()
         let mermaid=header.starts_with("```") && header[3..header.len()].trim()=="mermaid"
-        return .Some(VisualKey {op:if mermaid {"diagram"} else {"enter"},
+        return .Some(MarkdownKey {op:if mermaid {"diagram"} else {"enter"},
             change:Change {start,length:0,text:"",caret:start+units(row)}})
     }
     let newline=key=="\n"
     if inside_fence(fences,if newline {pos} else {start},!newline) || pos<start {return .None}
     let i=byte_at_unit(row,pos-start)
     if i>row.len() {return .None}
-    let .Some(change)=visual_input(row[0..i],key,pos,i<row.len() && row.byte(i)!=10) else {return .None}
-    .Some(VisualKey {op:if newline {"continue"} else {"open"},change:move change})
+    let .Some(change)=markdown_input(row[0..i],key,pos,i<row.len() && row.byte(i)!=10) else {return .None}
+    .Some(MarkdownKey {op:if newline {"continue"} else {"open"},change:move change})
 }
 
 // TextKit keeps this small synchronous state beside its layout spans. Never
@@ -181,7 +196,7 @@ priv const header_slot:u64=0
 priv const diagram_slot:u64=1
 priv const completion_slot:u64=2
 
-priv fn accept_visual_key(mut draft:[u64],plan:VisualKey,start:u64) -> bool {
+priv fn accept_visual_key(mut draft:[u64],plan:MarkdownKey,start:u64) -> bool {
     if plan.op=="diagram" {draft[diagram_slot]=start}
     if plan.op=="diagram" || plan.op=="enter" {
         draft[header_slot]=no_fence
@@ -212,13 +227,32 @@ priv fn edited_header(opening:u64,before:u64,after:u64,line:[u8]) -> u64 {
     if row.trim().starts_with("```") {opening} else {no_fence}
 }
 
+test "Return preserves indentation, resets tasks and increments numbered lists" {
+    for pair in [["* one","\n* "],["  + [X] done","\n  + [ ] "],["\t- 🩸","\n\t- "],
+                 ["009. item","\n010. "],["9) item","\n10) "],["> quote","\n> "]] {
+        let end=units(pair[0])
+        let .Some(plan)=markdown_key(pair[0],"\n",0,end,false,[]) else {assert false;return}
+        assert plan.change.text==pair[1] && plan.change.caret==end+units(pair[1])
+    }
+    for row in ["plain","*emphasis*","42🩸","1234567890. item","---"] {
+        assert markdown_key(row,"\n",0,units(row),false,[]).is_none()
+    }
+}
+
+test "Return exits an empty item and splits an item without deleting its tail" {
+    let .Some(exit)=markdown_key("  * [ ] \n","\n",6,14,false,[]) else {assert false;return}
+    assert exit.change.text.is_empty() && exit.change.start==6 && exit.change.length==8 && exit.change.caret==6
+    let .Some(split)=markdown_key("* hello","\n",0,2,false,[]) else {assert false;return}
+    assert split.change.text=="\n* " && split.change.length==0 && split.change.start==2
+}
+
 test "visual header editing and diagram focus end on leaving the block" {
     let draft:Vec<u64> =[3,no_fence,0]
     let spans:Vec<u64> =[14,8,8,8,3,0]
     assert edited_header(3,3,3,"  ```mermaid")==3
     assert edited_header(3,3,3,"``")==no_fence
     assert edited_header(3,1,3,"```")==no_fence
-    let .Some(plan)=visual_key("```mermaid\n","\n",3,13,true,spans) else {assert false;return}
+    let .Some(plan)=markdown_key("```mermaid\n","\n",3,13,true,spans) else {assert false;return}
     assert accept_visual_key(mut draft,plan,3)
     assert draft[0]==no_fence && draft[1]==3
     assert !visual_selection(mut draft,spans,14,22)
@@ -227,10 +261,10 @@ test "visual header editing and diagram focus end on leaving the block" {
 
 test "Return enters the pre-inserted body and leaves syntax inside fences alone" {
     let spans:Vec<u64> =[15,8,8,8,3,0]
-    let .Some(plan)=visual_key("```mermaid\n","\n",3,13,true,spans) else {assert false;return}
+    let .Some(plan)=markdown_key("```mermaid\n","\n",3,13,true,spans) else {assert false;return}
     assert plan.op=="diagram" && plan.change.caret==14
-    assert visual_key("- x","\n",15,18,false,spans).is_none()
-    assert visual_key("``","`",15,17,false,spans).is_none()
+    assert markdown_key("- x","\n",15,18,false,spans).is_none()
+    assert markdown_key("``","`",15,17,false,spans).is_none()
 }
 
 priv fn fence_mark(s:str) -> str {
@@ -282,7 +316,7 @@ test "fences respect marker width, indentation and UTF-16 positions" {
     let s="😀\n  ```` php title\n```\ntext\n`````\n"
     let range=language_range(s,23)
     assert range[0]==10 && range[1]==3 && language_range(s,units(s)).is_empty()
-    let .Some(plan)=visual_input("  - [x] 🩸","\n",10,false) else {assert false;return}
+    let .Some(plan)=markdown_input("  - [x] 🩸","\n",10,false) else {assert false;return}
     assert plan.text=="\n  - [ ] " && plan.caret==19
 }
 

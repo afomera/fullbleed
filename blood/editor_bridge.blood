@@ -143,6 +143,27 @@ priv fn apply_visual(v:EditorViews,change:Change,moving:bool,reveal:bool,mut dra
     EditorKit.draw(true)
 }
 
+// Hook the Return command only. Pasting, replacing a selection and IME
+// composition stay with TextKit, including pastes containing a lone newline.
+@export("fullbleed_source_return")
+pub fn source_return(view:Cocoa,fresh:bool,fences:[u64]) -> bool {
+    provide {EditorKit,Foundation,Mac} {
+        let r=EditorKit.selected(view)
+        if r.length!=0 || EditorKit.marked(view) {return false}
+        let source=EditorKit.string(view)
+        if r.start>EditorKit.length(source) {return false}
+        let line=EditorKit.line(source,r)
+        let row=cocoa_text(EditorKit.substring(source,line))
+        let .Some(plan)=markdown_key(row,"\n",line.start,r.start,false,[]) else {return false}
+        // A second Return can arrive before the new layout is published.
+        if fresh {
+            if inside_fence(fences,r.start,false) {return false}
+        } else if !language_range(cocoa_text(source),r.start).is_empty() {return false}
+        editor_apply(plan.change)
+        return true
+    }
+}
+
 priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
     let selection=EditorKit.selected(v.source)
     let source=EditorKit.string(v.source)
@@ -157,7 +178,7 @@ priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans
         if key=="\n" || key.starts_with("`") {
             let line=EditorKit.line(source,raw)
             let row=cocoa_text(EditorKit.substring(source,line))
-            if visual_key(row,key,line.start,raw.start,line.start==draft[header_slot],fences) is .Some(plan) {
+            if markdown_key(row,key,line.start,raw.start,line.start==draft[header_slot],fences) is .Some(plan) {
                 let moving=accept_visual_key(mut draft,plan,line.start)
                 apply_visual(v,plan.change,moving,false,mut draft,spans,fences)
                 return

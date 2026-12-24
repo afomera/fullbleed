@@ -443,9 +443,41 @@ static void smoke(int step){
             sidebarClick(42,619);break;
         case 90:
             CHECK(sourceScroll.hidden!=pageScroll.hidden,"Edit shows one editor");
-            if(!getenv("FULLBLEED_RESIZE_TEST")){fprintf(stderr,"TEST PASS\n");return;}
+            if(!getenv("FULLBLEED_RESIZE_TEST")){ACT(@"write");step=349;break;}
             CHECK([mode isEqual:@"write"],"default Source editor");
             sidebarClick(295,619);break;
+        case 350:{
+            NSString *item=@"  * first 🩸";
+            edit(NSMakeRange(0,s.length),item,NSMakeRange(item.length,0));break;
+        }
+        case 351:
+            CHECK([mode isEqual:@"write"],"source list test mode");
+            [sourceText insertNewline:nil];break;
+        case 352:
+            CHECK([s isEqual:@"  * first 🩸\n  * "] && sourceText.selectedRange.location==s.length,"source continues bullet");
+            [sourceText insertNewline:nil];break;
+        case 353:
+            CHECK([s isEqual:@"  * first 🩸\n"],"source exits empty list");
+            ACT(@"undo");break;
+        case 354:
+            CHECK([s isEqual:@"  * first 🩸\n  * "],"undo list exit");
+            ACT(@"split");break;
+        case 355:{
+            NSString *item=@"- [x] done";
+            edit(NSMakeRange(0,s.length),item,NSMakeRange(item.length,0));break;
+        }
+        case 356:
+            CHECK([mode isEqual:@"split"],"split list test mode");
+            [sourceText insertNewline:nil];break;
+        case 357:{
+            CHECK([s isEqual:@"- [x] done\n- [ ] "],"split resets task");
+            NSString *code=@"```md\n* literal\n```";
+            edit(NSMakeRange(0,s.length),code,NSMakeRange([code rangeOfString:@"literal"].location+7,0));break;
+        }
+        case 358:[sourceText insertNewline:nil];break;
+        case 359:
+            CHECK([s isEqual:@"```md\n* literal\n\n```"],"no continuation inside code");
+            fprintf(stderr,"TEST PASS\n");return;
         case 91:
             CHECK(visual() && pageScroll.frame.size.width==840,"flip to Visual editor");
             SHOT("toolbar-visual");

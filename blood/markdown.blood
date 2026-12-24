@@ -274,8 +274,7 @@ priv fn line_text(mut p:Page,s:str,number:u64) {
     let rest=s[a..n].clone()
     if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
         plain(mut p,s[0..a].clone())
-        let checked=rest.starts_with("- [x] ") || rest.starts_with("- [X] ") || rest.starts_with("* [x] ")
-        if checked || rest.starts_with("- [ ] ") || rest.starts_with("* [ ] ") {
+        if task_marker(rest) is .Some(checked) {
             piece(mut p,s[a..a+6].clone(),if checked {"☑  "} else {"☐  "},"task",if checked {"yes"} else {"no"})
             let first=p.runs.len()
             inline_text(mut p,s[a+6..n].clone(),0)
@@ -414,4 +413,14 @@ test "HTML comments are opaque in Markdown and preserve source ranges" {
     assert shown.contains("🩸 ok") && shown.contains("after") && !shown.contains("invisible")
     assert shown.contains("<!-- literal -->") && shown.contains("<!-- example -->") && shown.contains("<!-- escaped -->")
     assert typeset("<!-- unfinished",1).in_comment
+}
+
+priv fn task_marker(row:str) -> Option<bool> {
+    if row.len()<6 || !(row.starts_with("- ") || row.starts_with("* ") || row.starts_with("+ ")) {return .None}
+    if row.byte(2)!=91 || row.byte(4)!=93 || row.byte(5)!=32 {return .None}
+    match row.byte(3) {
+        32 => .Some(false)
+        88 | 120 => .Some(true)
+        _ => .None
+    }
 }
