@@ -3,7 +3,7 @@
 @interface NativeText : NSTextView
 @property BOOL source, resizing;
 @property NSTrackingArea *actionTracking;
-@property NSArray<NSNumber *> *starts;
+@property NSData *starts;
 @property NSArray<NSDictionary *> *cards;
 @end
 static NativeText *sourceText,*pageText;
@@ -14,7 +14,7 @@ static NSNumber *generation;
 static BOOL updating,syncing;
 static NSMutableDictionary *sessions;
 static NSUndoManager *history;
-static NSMutableData *ranges;
+static NSMutableData *ranges,*fences;
 static CGFloat zoom=1;
 // A freshly paired fence keeps its info string editable until Return.
 static NSUInteger openingFence=NSNotFound,diagramDraft=NSNotFound;
@@ -62,27 +62,51 @@ static void showImage(NSImage *im,NSString *title){
     scroll.magnification=MAX(.05,MIN(scroll.contentSize.width/image.frame.size.width,scroll.contentSize.height/image.frame.size.height));
     [panel makeKeyAndOrderFront:nil];
 }
-static NSUInteger findLine(NSArray *lines,NSUInteger position) {
-    NSUInteger lo=0,hi=lines.count;
-    while(lo+1<hi){
-        NSUInteger mid=(lo+hi)/2;
-        if ([lines[mid] unsignedIntegerValue]<=position) lo=mid;else hi=mid;
+extern Key fullbleed_lines(const unichar *,size_t,Key *,size_t);
+extern Key fullbleed_line_at(const Key *,size_t,Key);
+extern void fullbleed_edit_bounds(const unichar *,size_t,const unichar *,size_t,Key *,size_t);
+static void rememberEdit(NSRange,NSString *,NSRange);
+static NSData *textUnits(NSString *s){
+    NSMutableData *units=[NSMutableData dataWithLength:s.length*sizeof(unichar)];
+    if(s.length)[s getCharacters:units.mutableBytes range:NSMakeRange(0,s.length)];
+    return units;
+}
+static NSUInteger lineCount(NSData *lines){return lines.length/sizeof(Key);}
+static NSUInteger findLine(NSData *lines,NSUInteger pos){
+    return lines.length?fullbleed_line_at(lines.bytes,lineCount(lines),pos):0;
+}
+static NSUInteger lineAt(NSUInteger pos){return findLine(sourceText.starts,pos);}
+static NSUInteger startOfLine(NSData *lines,NSUInteger i){
+    return i<lineCount(lines)?((const Key *)lines.bytes)[i]:0;
+}
+static NSData *lineOffsets(NSData *units){
+    NSUInteger length=units.length/sizeof(unichar);
+    NSMutableData *lines=[NSMutableData dataWithLength:(1+length/32)*sizeof(Key)];
+    if(!length)return lines;
+    Key count=fullbleed_lines(units.bytes,length,lines.mutableBytes,lineCount(lines));
+    BOOL retry=count>lineCount(lines);
+    lines.length=count*sizeof(Key);
+    if(retry)fullbleed_lines(units.bytes,length,lines.mutableBytes,count);
+    return lines;
+}
+static void indexLines(BOOL undo){
+    static NSData *previous;
+    NSString *text=sourceText.string.copy;
+    NSData *units=textUnits(text);
+    if(undo){
+        Key bounds[3]={0};
+        fullbleed_edit_bounds(previous.bytes,lastSource.length,units.bytes,text.length,bounds,3);
+        NSRange old=NSMakeRange(bounds[0],bounds[1]-bounds[0]);
+        rememberEdit(NSMakeRange(bounds[0],bounds[2]-bounds[0]),[lastSource substringWithRange:old],NSMakeRange(bounds[1],0));
     }
-    return lo;
-}
-static NSUInteger lineAt(NSUInteger position){return findLine(sourceText.starts,position);}
-static NSArray *lineOffsets(NSString *s){
-    NSMutableArray *starts=[NSMutableArray arrayWithObject:@0];
-    for(NSUInteger i=0;i<s.length;i++) if([s characterAtIndex:i]=='\n') [starts addObject:@(i+1)];
-    return starts;
-}
-static void indexLines(void) {
-    sourceText.starts=lineOffsets(sourceText.string);
+    previous=units;
+    lastSource=text;
+    sourceText.starts=lineOffsets(units);
     [sourceText setNeedsDisplay:YES];
 }
 static CGFloat gutterWidth(void){
     if (![preferences[@"numbers"] boolValue]) return 20*zoom;
-    return (34+7*MAX(2,[@(sourceText.starts.count) stringValue].length))*zoom;
+    return (34+7*MAX(2,[@(lineCount(sourceText.starts)) stringValue].length))*zoom;
 }
 static void insertAt(NSRange,NSString *);
 extern Key fullbleed_format(STR(body),Key,Key,STR(op),STR(lang),bool,Key,Key);
@@ -161,11 +185,11 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     if(NSMaxRange(body)>self.string.length)return;
     NSFont *font=mono(12);
     NSDictionary *label=@{NSFontAttributeName:font,NSForegroundColorAttributeName:ink(@"muted")};
-    NSArray *lines=card[@"lines"];
-    CGFloat x=NSMinX(box)+(16+8*[@(lines.count) stringValue].length)*zoom;
+    NSData *lines=card[@"lines"];
+    CGFloat x=NSMinX(box)+(16+8*[@(lineCount(lines)) stringValue].length)*zoom;
     NSUInteger line=findLine(lines,MAX(visible.location,body.location)-body.location);
-    for(;line<lines.count;line++){
-        NSUInteger i=body.location+[lines[line] unsignedIntegerValue];
+    for(;line<lineCount(lines);line++){
+        NSUInteger i=body.location+startOfLine(lines,line);
         if(i>=MIN(NSMaxRange(body),NSMaxRange(visible)))break;
         NSUInteger g=[self.layoutManager glyphIndexForCharacterAtIndex:i];
         NSRect fragment=[self.layoutManager lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
@@ -229,7 +253,7 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
         }
         return;
     }
-    if (!self.starts.count) return;
+    if (!lineCount(self.starts)) return;
     NSLayoutManager *lm=self.layoutManager;
     NSPoint origin=self.textContainerOrigin;
     BOOL numbers=[preferences[@"numbers"] boolValue];
@@ -240,8 +264,8 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     NSRange glyphs=[lm glyphRangeForBoundingRect:bounds inTextContainer:self.textContainer];
     NSUInteger first=lineAt([lm characterRangeForGlyphRange:glyphs actualGlyphRange:NULL].location);
     NSUInteger current=lineAt(self.selectedRange.location);
-    for(NSUInteger i=first;i<self.starts.count;i++){
-        NSUInteger pos=self.starts[i].unsignedIntegerValue;
+    for(NSUInteger i=first;i<lineCount(self.starts);i++){
+        NSUInteger pos=startOfLine(self.starts,i);
         NSRect line;
         CGFloat baseline;
         if(pos<self.string.length){
@@ -359,18 +383,10 @@ static NSString *syntaxRuns(NSString *key,NSString *text){
 
 typedef struct {NSRange source,shown;} TextSpan;
 static NSUInteger translate(NSUInteger pos,BOOL toSource,BOOL trailing){
-    // A blank code line has a zero-width layout placeholder in Visual.
-    // Clamp to the real body so the caret never lands inside the closer.
-    for(NSDictionary *card in pageText.cards){
-        if(!card[@"body"] || [card[@"diagram"] boolValue])continue;
-        NSRange body=[card[@"body"] rangeValue],raw=[card[@"source"] rangeValue];
-        NSRange from=toSource?body:raw,to=toSource?raw:body;
-        if(pos>=from.location && pos<=NSMaxRange(from))
-            return to.location+MIN(pos-from.location,to.length);
-    }
     _Static_assert(sizeof(TextSpan)==4*sizeof(Key),"TextKit requires 64-bit ranges");
-    extern Key fullbleed_translate(const Key *,size_t,Key,bool,bool);
-    return ranges.length?fullbleed_translate(ranges.bytes,ranges.length/sizeof(Key),pos,toSource,trailing):0;
+    extern Key fullbleed_translate(const Key *,size_t,const Key *,size_t,Key,bool,bool);
+    return ranges.length?fullbleed_translate(ranges.bytes,ranges.length/sizeof(Key),
+        fences.bytes,fences.length/sizeof(Key),pos,toSource,trailing):0;
 }
 static NSRange mapped(NSRange r,BOOL toSource){
     NSUInteger a=translate(r.location,toSource,NO);
@@ -488,8 +504,8 @@ static void loadEditor(NSDictionary *cmd){
     history=saved[@"history"]?:[NSUndoManager new];
     history.groupsByEvent=NO;history.levelsOfUndo=250;
     updating=YES;
-    lastSource=cmd[@"text"];sourceText.string=lastSource;
-    indexLines();revision=NSUUID.UUID.UUIDString;
+    sourceText.string=cmd[@"text"];
+    indexLines(NO);revision=NSUUID.UUID.UUIDString;
     sourceText.selectedRange=safeRange([saved[@"selection"] rangeValue],lastSource.length);
     restoreSource=[saved[@"source"] pointValue];restorePage=[saved[@"page"] pointValue];restoring=YES;
     updating=NO;
@@ -508,7 +524,6 @@ static void editorCommand(NSDictionary *cmd){
             [sourceText.layoutManager ensureLayoutForTextContainer:sourceText.textContainer];
             [pageText.layoutManager ensureLayoutForTextContainer:pageText.textContainer];
             [sourceScroll.contentView scrollToPoint:restoreSource];[pageScroll.contentView scrollToPoint:restorePage];
-            NSString *loaded=revision;
             updating=NO;
         }else if(visual() && ![cmd[@"refresh"] boolValue])[pageText scrollRangeToVisible:pageText.selectedRange];
         return;
@@ -520,8 +535,8 @@ static void editorCommand(NSDictionary *cmd){
     }
     if([op isEqual:@"saved"]){pathForImages=cmd[@"text"];drawPage();return;}
     if([op isEqual:@"jump"]){
-        NSUInteger index=MIN(sourceText.starts.count,MAX(1,[cmd[@"index"] unsignedIntegerValue]))-1;
-        NSRange r=NSMakeRange(sourceText.starts[index].unsignedIntegerValue,0);
+        NSUInteger index=MIN(lineCount(sourceText.starts),MAX(1,[cmd[@"index"] unsignedIntegerValue]))-1;
+        NSRange r=NSMakeRange(startOfLine(sourceText.starts,index),0);
         selectSource(r,YES);
         [pageText scrollRangeToVisible:safeRange(mapped(r,NO),pageText.string.length)];return;
     }

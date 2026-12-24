@@ -1,0 +1,117 @@
+namespace fullbleed
+
+// TextKit supplies UTF-16 code units. The same packed index drives the
+// document gutter, status bar, outline jumps and individual code blocks.
+// Report the required length even if the first allocation was too small.
+@export("fullbleed_lines")
+pub fn line_offsets(text:[u16],mut starts:[u64]) -> u64 {
+    let count:u64=1
+    if starts.len()>0 {starts[0]=0}
+    for i in 0..text.len() {
+        if text[i]!=10 {continue}
+        if count<starts.len() {starts[count]=i+1}
+        count+=1
+    }
+    count
+}
+
+@export("fullbleed_line_at")
+pub fn line_at(starts:[u64],position:u64) -> u64 {
+    let lo:u64=0
+    let hi=starts.len()
+    while hi>lo+1 {
+        let mid=lo+(hi-lo)/2
+        if starts[mid]<=position {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+priv fn low_surrogate(c:u16) -> bool {c>=0xdc00 && c<=0xdfff}
+
+// Return the common start and both exclusive ends. Differing emoji
+// can share either half of a surrogate pair. Undo must replace both.
+@export("fullbleed_edit_bounds")
+pub fn edit_bounds(before:[u16],after:[u16],mut bounds:[u64]) {
+    if bounds.len()<3 {return}
+    let first:u64=0
+    let last=before.len()
+    let end=after.len()
+    while first<last && first<end && before[first]==after[first] {first+=1}
+    while last>first && end>first && before[last-1]==after[end-1] {last-=1;end-=1}
+    if first>0 && first<before.len() && low_surrogate(before[first]) {first-=1}
+    if last<before.len() && low_surrogate(before[last]) {last+=1;end+=1}
+    bounds[0]=first
+    bounds[1]=last
+    bounds[2]=end
+}
+
+test "line indexing handles a short buffer, UTF-16, empty lines and a trailing newline" {
+    let text:Vec<u16> =[0xd83e,0xde78,10,10,65,10]
+    let starts:Vec<u64> =Vec.filled(2,0)
+    assert line_offsets(text,mut starts)==4 && starts[1]==3
+    let all:Vec<u64> =Vec.filled(4,0)
+    assert line_offsets(text,mut all)==4
+    assert line_at(all,2)==0 && line_at(all,3)==1 && line_at(all,4)==2
+    assert line_at(all,6)==3 && line_at(all,100)==3
+}
+
+test "source undo never splits an emoji around a shared high or low surrogate" {
+    let original:Vec<u16> =[97,0xd83d,0xde00,98]
+    let same_high:Vec<u16> =[97,0xd83d,0xde01,98]
+    let same_low:Vec<u16> =[97,0xd83e,0xde00,98]
+    let shorter:Vec<u16> =[97,98]
+    let range:Vec<u64> =[0,0,0]
+    edit_bounds(original,same_high,mut range)
+    assert range[0]==1 && range[1]==3 && range[2]==3
+    edit_bounds(original,same_low,mut range)
+    assert range[0]==1 && range[1]==3 && range[2]==3
+    edit_bounds(original,shorter,mut range)
+    assert range[0]==1 && range[1]==3 && range[2]==1
+    edit_bounds(shorter,original,mut range)
+    assert range[0]==1 && range[1]==1 && range[2]==3
+}
+
+// Each fence has a source start/length, display start/length, opening
+// offset and a flag for rendered diagrams. Coordinates come from TextKit.
+priv fn fence_position(fences:[u64],pos:u64,to_source:bool) -> Option<u64> {
+    let i:u64=0
+    while i+6<=fences.len() {
+        let a=if to_source {i+2} else {i}
+        let b=if to_source {i} else {i+2}
+        if fences[i+5]==0 && pos>=fences[a] && pos-fences[a]<=fences[a+1] {
+            // An empty body can have a layout placeholder in Visual.
+            return .Some(fences[b]+std.num.min(pos-fences[a],fences[b+1]))
+        }
+        i+=6
+    }
+    .None
+}
+
+priv fn inside_fence(fences:[u64],pos:u64,include_header:bool) -> bool {
+    let i:u64=0
+    while i+6<=fences.len() {
+        let start=if include_header {fences[i+4]} else {fences[i]}
+        if pos>=start && pos<=fences[i]+fences[i+1] {return true}
+        i+=6
+    }
+    false
+}
+
+@export("fullbleed_in_draft")
+pub fn in_draft(fences:[u64],opening:u64,pos:u64) -> bool {
+    let i:u64=0
+    while i+6<=fences.len() {
+        if fences[i+4]==opening {return pos>=fences[i] && pos<=fences[i]+fences[i+1]}
+        i+=6
+    }
+    false
+}
+
+test "fence mapping clamps empty code, excludes rendered diagrams and honors header boundaries" {
+    let spans:Vec<u64> =[4,0,3,1,0,0, 20,7,8,1,12,1]
+    assert fence_position(spans,4,true)==.Some(4)
+    assert fence_position(spans,4,false)==.Some(3)
+    assert fence_position(spans,8,true).is_none()
+    assert inside_fence(spans,12,true) && !inside_fence(spans,12,false)
+    assert in_draft(spans,12,27) && !in_draft(spans,12,28)
+}

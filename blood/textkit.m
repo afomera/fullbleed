@@ -249,7 +249,7 @@ static void drawPage(void){
     NSMutableArray *cards=[NSMutableArray array];
     NSUInteger cardStart=NSNotFound,alertStart=NSNotFound,fence=0;
     NSString *alertTone=@"muted",*alertKind=nil;
-    ranges=[NSMutableData data];
+    ranges=[NSMutableData data];fences=[NSMutableData data];
     NSUInteger offset=0;
     NSTextTable *table=nil,*currentTable=nil;
     NSString *columns=nil;
@@ -336,7 +336,9 @@ static void drawPage(void){
             if([kind isEqual:@"break"]){row++;col=0;table=nil;}
         }
         if(([kind isEqual:@"code"]||[kind isEqual:@"diagram"]) && cardStart!=NSNotFound){
-            [cards addObject:@{@"range":[NSValue valueWithRange:NSMakeRange(cardStart,shown.length-cardStart)],@"copy":run[@"text"],@"lines":lineOffsets(run[@"text"]),
+            Key block[]={raw.location,raw.length,span.shown.location,span.shown.length,fence,[kind isEqual:@"diagram"]};
+            [fences appendBytes:block length:sizeof(block)];
+            [cards addObject:@{@"range":[NSValue valueWithRange:NSMakeRange(cardStart,shown.length-cardStart)],@"copy":run[@"text"],@"lines":lineOffsets(textUnits(run[@"text"])),
                 @"source":[NSValue valueWithRange:raw],@"diagram":@([kind isEqual:@"diagram"]),@"fence":@(fence),@"opening":@(fence==openingFence),
                 @"body":[NSValue valueWithRange:span.shown]}];
             cardStart=NSNotFound;

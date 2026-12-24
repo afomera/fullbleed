@@ -2,14 +2,12 @@ static void notifyEditor(BOOL change){
     if(updating || !generation)return;
     if(change){
         revision=NSUUID.UUID.UUIDString;
-        lastSource=sourceText.string.copy;
-        indexLines();
         page=nil;
     }
     NSUInteger pos=sourceText.selectedRange.location,line=lineAt(pos);
     [sourceText setNeedsDisplay:YES];
     NSMutableDictionary *event=[@{@"op":change?@"change":@"cursor",@"line":@(line+1),
-        @"column":@(1+pos-sourceText.starts[line].unsignedIntegerValue),@"generation":generation} mutableCopy];
+        @"column":@(1+pos-startOfLine(sourceText.starts,line)),@"generation":generation} mutableCopy];
     if(change)event[@"text"]=lastSource;
     enqueue(event);
 }
@@ -45,6 +43,7 @@ static void edit(NSRange range,NSString *replacement,NSRange selected){
         if(line.location!=openingFence || ![[header stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] hasPrefix:@"```"])openingFence=NSNotFound;
     }
     updating=NO;
+    indexLines(NO);
     notifyEditor(YES);
     if(sourceText.window.isKeyWindow && !sourceScroll.hidden)[sourceText scrollRangeToVisible:sourceText.selectedRange];
 }
@@ -64,40 +63,30 @@ static void exitBlock(NSDictionary *card){
         [pageText scrollRangeToVisible:pageText.selectedRange];
     }
 }
-extern Key fullbleed_visual_input(STR(row),STR(input),Key,bool);
+extern Key fullbleed_visual_input(STR(row),STR(input),Key,Key,bool,const Key *,size_t);
+extern bool fullbleed_in_draft(const Key *,size_t,Key,Key);
 static BOOL visualInput(NSRange raw,NSString *input){
     if(raw.length || !input.length || input.length>3)return NO;
-    BOOL newline=[input isEqual:@"\n"];
-    if(!newline && [input characterAtIndex:0]!='`')return NO;
-    NSString *s=sourceText.string;
-    NSUInteger start=[s lineRangeForRange:raw].location;
-    for(NSDictionary *card in pageText.cards){
-        if(!card[@"source"])continue;
-        NSRange body=[card[@"source"] rangeValue];
-        NSUInteger pos=newline?raw.location:start;
-        if(pos>=(newline?body.location:[card[@"fence"] unsignedIntegerValue]) && pos<=NSMaxRange(body))return NO;
-    }
-    NSString *prefix=[s substringWithRange:NSMakeRange(start,raw.location-start)];
-    BOOL trailing=raw.location<s.length && [s characterAtIndex:raw.location]!='\n';
-    NSDictionary *plan=bloodJSON(fullbleed_visual_input(FB_TEXT(prefix),FB_TEXT(input),raw.location,trailing));
-    if(!plan)return NO;
-    if(!newline)openingFence=start;
-    else quickPending=YES;
-    applyChange(plan);
-    return YES;
-}
-static BOOL finishFence(NSRange raw,NSString *input){
-    if(openingFence==NSNotFound)return NO;
+    if(![input isEqual:@"\n"] && [input characterAtIndex:0]!='`')return NO;
     NSString *s=sourceText.string;
     NSRange line=[s lineRangeForRange:raw];
-    if(line.location!=openingFence || raw.length || ![input isEqual:@"\n"])return NO;
-    NSString *header=[[s substringWithRange:line] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if([header hasPrefix:@"```"] && [[[header substringFromIndex:3] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] isEqual:@"mermaid"])
-        diagramDraft=openingFence;
-    openingFence=NSNotFound;
-    selectSource(NSMakeRange(NSMaxRange(line),0),NO);
-    drawPage();
-    [pageText scrollRangeToVisible:pageText.selectedRange];
+    NSString *row=[s substringWithRange:line];
+    NSDictionary *plan=bloodJSON(fullbleed_visual_input(FB_TEXT(row),FB_TEXT(input),line.location,raw.location,
+        line.location==openingFence,fences.bytes,fences.length/sizeof(Key)));
+    if(!plan)return NO;
+    NSString *op=plan[@"op"];
+    NSDictionary *change=plan[@"change"];
+    if([op isEqual:@"enter"] || [op isEqual:@"diagram"]){
+        if([op isEqual:@"diagram"])diagramDraft=openingFence;
+        openingFence=NSNotFound;
+        selectSource(NSMakeRange([change[@"caret"] unsignedIntegerValue],0),NO);
+        drawPage();
+        [pageText scrollRangeToVisible:pageText.selectedRange];
+    }else{
+        if([op isEqual:@"open"])openingFence=line.location;
+        else quickPending=YES;
+        applyChange(change);
+    }
     return YES;
 }
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
@@ -113,15 +102,8 @@ static EditorDelegate *editorDelegate;
             if(openingFence!=NSNotFound && [sourceText.string lineRangeForRange:raw].location!=openingFence){
                 openingFence=NSNotFound;drawPage();
             }
-            if(diagramDraft!=NSNotFound){
-                for(NSDictionary *card in pageText.cards){
-                    if(![card[@"fence"] isEqual:@(diagramDraft)])continue;
-                    NSRange body=[card[@"source"] rangeValue];
-                    if(raw.location<body.location || raw.location>NSMaxRange(body)){
-                        diagramDraft=NSNotFound;drawPage();
-                    }
-                    break;
-                }
+            if(diagramDraft!=NSNotFound && !fullbleed_in_draft(fences.bytes,fences.length/sizeof(Key),diagramDraft,raw.location)){
+                diagramDraft=NSNotFound;drawPage();
             }
         }
     } else if([lastSource isEqual:sourceText.string]) notifyEditor(NO);
@@ -134,7 +116,7 @@ static EditorDelegate *editorDelegate;
         if(!page && (r.length || !text.length || r.location!=v.selectedRange.location))return NO;
         NSRange raw=page?mapped(r,YES):sourceText.selectedRange;
         if(r.length==v.string.length && r.length) raw=NSMakeRange(0,sourceText.string.length);
-        if(finishFence(raw,text) || visualInput(raw,text))return NO;
+        if(visualInput(raw,text))return NO;
         quickPending=YES;
         insertAt(raw,text);
     }
@@ -142,14 +124,8 @@ static EditorDelegate *editorDelegate;
 }
 - (void)textDidChange:(NSNotification *)n {
     if(updating || !generation || n.object!=sourceText || sourceText.hasMarkedText)return;
-    NSString *after=sourceText.string,*before=lastSource;
-    if([before isEqual:after])return;
-    NSUInteger first=0,last=before.length,end=after.length;
-    while(first<MIN(last,end) && [before characterAtIndex:first]==[after characterAtIndex:first])first++;
-    while(last>first && end>first && [before characterAtIndex:last-1]==[after characterAtIndex:end-1]){last--;end--;}
-    if(first && first<before.length && CFStringIsSurrogateLowCharacter([before characterAtIndex:first]))first--;
-    if(last<before.length && CFStringIsSurrogateLowCharacter([before characterAtIndex:last])){last++;end++;}
-    rememberEdit(NSMakeRange(first,end-first),[before substringWithRange:NSMakeRange(first,last-first)],NSMakeRange(last,0));
+    if([lastSource isEqual:sourceText.string])return;
+    indexLines(YES);
     notifyEditor(YES);
     updateQuick();
 }

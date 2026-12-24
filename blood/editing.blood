@@ -161,11 +161,40 @@ priv fn visual_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> 
     .None
 }
 
+@derive(std.Json)
+priv struct VisualKey {
+    op:str
+    change:Change
+}
+
+priv fn visual_key(row:str,key:str,start:u64,pos:u64,opening:bool,fences:[u64]) -> Option<VisualKey> {
+    if key=="\n" && opening {
+        let header=row.trim()
+        let mermaid=header.starts_with("```") && header[3..header.len()].trim()=="mermaid"
+        return .Some(VisualKey {op:if mermaid {"diagram"} else {"enter"},
+            change:Change {start,length:0,text:"",caret:start+units(row)}})
+    }
+    let newline=key=="\n"
+    if inside_fence(fences,if newline {pos} else {start},!newline) || pos<start {return .None}
+    let i=byte_at_unit(row,pos-start)
+    if i>row.len() {return .None}
+    let .Some(change)=visual_input(row[0..i],key,pos,i<row.len() && row.byte(i)!=10) else {return .None}
+    .Some(VisualKey {op:if newline {"continue"} else {"open"},change:move change})
+}
+
 @export("fullbleed_visual_input")
-pub fn input_request(line:[u8],input:[u8],pos:u64,trailing:bool) -> u64 {
-    let .Some(plan)=visual_input(std.text.from_utf8_slice(line) ?? return 0,
-        std.text.from_utf8_slice(input) ?? return 0,pos,trailing) else {return 0}
+pub fn input_request(line:[u8],input:[u8],start:u64,pos:u64,opening:bool,fences:[u64]) -> u64 {
+    let .Some(plan)=visual_key(std.text.from_utf8_slice(line) ?? return 0,
+        std.text.from_utf8_slice(input) ?? return 0,start,pos,opening,fences) else {return 0}
     provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+test "Return enters the pre-inserted body and leaves syntax inside fences alone" {
+    let spans:Vec<u64> =[15,8,8,8,3,0]
+    let .Some(plan)=visual_key("```mermaid\n","\n",3,13,true,spans) else {assert false;return}
+    assert plan.op=="diagram" && plan.change.caret==14
+    assert visual_key("- x","\n",15,18,false,spans).is_none()
+    assert visual_key("``","`",15,17,false,spans).is_none()
 }
 
 priv fn fence_mark(s:str) -> str {
@@ -225,7 +254,11 @@ test "fences respect marker width, indentation and UTF-16 positions" {
 // Hidden markup has no width on one side. A trailing selection includes
 // the last visible run, while a caret stays with the following run.
 @export("fullbleed_translate")
-pub fn translate_position(spans:[u64],pos:u64,to_source:bool,trailing:bool) -> u64 {
+pub fn map_position(spans:[u64],fences:[u64],pos:u64,to_source:bool,trailing:bool) -> u64 {
+    if fence_position(fences,pos,to_source) is .Some(mapped) {return mapped}
+    translate_position(spans,pos,to_source,trailing)
+}
+priv fn translate_position(spans:[u64],pos:u64,to_source:bool,trailing:bool) -> u64 {
     let i:u64=0
     let fallback:u64=0
     while i+4<=spans.len() {
