@@ -156,6 +156,7 @@ priv fn render(s:State,mut v:ui.View<Action>) {
         }
         if s.find.open {find_bar(mut v,s.find,t,side,top,end-side)}
         if s.stats {bottom_bar(mut v,s,t,side,end,h)}
+        pane_handles(mut v,s,t,w,h,side,right,top)
         render_popover(mut v,s.popup,t,w,h,false)
     }
 }

@@ -36,7 +36,7 @@ priv extern service Mac {
     fn scan_locations(snapshot:[u8],reveal:bool,persist:bool) = "fullbleed_scan_locations"
     fn store_recents(paths:[u8]) = "fullbleed_store_recents"
     fn title(name:[u8],path:[u8],dirty:bool,dark:bool) = "fullbleed_title"
-    fn place(x:f64,y:f64,bottom:f64,right:f64) = "fullbleed_place"
+    fn place(x:f64,y:f64,bottom:f64,right:f64,ratio:f64) = "fullbleed_place"
     fn finish() = "fullbleed_finish"
 }
 
@@ -336,10 +336,6 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
             if updated.len()>=2 {s.themes=move updated}
         }
         if e.op!="system" || s.system {choose_theme(mut s,e.text,e.dark);configure(mut s)}
-    } else if e.op=="sidebarWidth" {
-        s.sidebar_width=e.line
-    } else if e.op=="outlineWidth" {
-        s.outline_width=e.line
     } else if e.op=="pinFolder" || e.op=="unpinFolder" || e.op=="toggleFolder" {
         scan_locations(mut s.locations,e.op,e.path)
     } else if e.op=="folderOpened" || e.op=="folderUpdated" {
@@ -384,6 +380,17 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
         }
     }
     else if a.op=="find:replacement" {s.find.replacement=move a.text}
+    // A single poll may include the entire press, drag and release.
+    else if a.op=="beginHandle" {s.resizing=move a.text}
+    else if a.op=="moveHandle" || a.op=="endHandle" {
+        if a.text==s.resizing {
+            if a.op=="endHandle" {s.resizing=""}
+            s.clicks.push(move a)
+        }
+    }
+    else if a.op=="dropHint" {s.preview_drop=move a.text}
+    else if a.op=="dropPreview" {s.preview_drop="";s.clicks.push(Action {op:move a.text})}
+    else if a.op=="paneMenu" {s.preview_drop="";s.clicks.push(move a)}
     else if a.op=="dragTab" {s.dragging=true;s.drop=a.target}
     else if a.op=="dropTab" {s.dragging=false;move_tab(mut s,a.index,a.target)}
     else if a.op=="dragCancel" {s.dragging=false}
@@ -411,7 +418,10 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
         let edits=std.mem.take(mut s.settings_actions)
         for edit in edits {settings_action(mut s,edit,mut form)}
         let actions=std.mem.take(mut s.clicks)
-        for a in actions {if !popover_action(mut s,a) {action(mut s,a.op,a.index,"")}}
+        for a in actions {
+            if a.op=="paneMenu" {send(a.op,"",0)}
+            else if !handle_resize(mut s,a) && !popover_action(mut s,a) {action(mut s,a.op,a.index,"")}
+        }
         loop {
             let n=Mac.next()
             if n==0 {break}
@@ -455,8 +465,9 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
         let _=win.present(mut scene,kind,scene.wants_frame())
         for slot in scene.surfaces() {
             let b=slot.rect
-            Mac.place(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64())
+            Mac.place(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64(),s.prefs.ratio.to_f64())
         }
+        pane_cursor(s,scene,mut win)
         find_frame(mut s,mut scene)
         if !shown {win.set_visible(true);Mac.shown();shown=true}
         if !s.detached.is_empty() || pane.is_open() {

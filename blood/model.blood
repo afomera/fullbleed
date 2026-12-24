@@ -157,6 +157,8 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    resizing:str=""
+    preview_drop:str=""
     locations:Locations=Locations {}
     popup:Popover=Popover {}
     nav:SettingsNavigationState=SettingsNavigationState {}

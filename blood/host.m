@@ -321,9 +321,9 @@ Key fullbleed_next(void) {
     return buffer.length;
 }
 void fullbleed_read(void *dst,size_t len) {if (len==buffer.length && len) memcpy(dst,buffer.bytes,len);}
-void fullbleed_place(double x,double y,double bottom,double right) {
-    if(leftInset==x && rightInset==right && topInset==y && bottomInset==bottom && !NSEqualRects(slot,NSZeroRect))return;
-    leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
+void fullbleed_place(double x,double y,double bottom,double right,double splitRatio) {
+    if(ratio==splitRatio && leftInset==x && rightInset==right && topInset==y && bottomInset==bottom && !NSEqualRects(slot,NSZeroRect))return;
+    ratio=splitRatio;leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
     placePanes();
 }
 void fullbleed_store_recents(STR(paths)) {
@@ -376,6 +376,17 @@ void fullbleed_send(STR(payload)) {
     NSDictionary *cmd=json(data(READ(payload)));
     NSString *op=cmd[@"op"];
 
+    if([op isEqual:@"paneMenu"]){paneMenu();return;}
+    if([op isEqual:@"storeRatio"]){
+        NSMutableDictionary *updated=preferences.mutableCopy;
+        updated[@"ratio"]=cmd[@"index"];preferences=updated;
+        if(!testing)[defaults setObject:preferences forKey:@"Editor"];
+        drawPage();return;
+    }
+    if([op isEqual:@"sidebarWidth"] || [op isEqual:@"outlineWidth"]){
+        if(!testing)[defaults setObject:cmd[@"index"] forKey:[op isEqual:@"sidebarWidth"]?@"SidebarWidth":@"OutlineWidth"];
+        drawPage();return;
+    }
     if([op isEqual:@"folderAppearance"]){saveFolderAppearance(json(data(cmd[@"text"])));return;}
     if([op isEqual:@"unpinLocation"]){removeLocation(cmd[@"text"]);return;}
     if([op isEqual:@"quickPick"]){if(quick && !quick.cols)quickEvent(YES,0,NSMakePoint(10,18+29*[cmd[@"index"] integerValue]));return;}

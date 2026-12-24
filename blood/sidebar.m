@@ -1,34 +1,3 @@
-// The edge overlays the Blood sidebar and the TextKit pane, so dragging
-// continues to work as the pointer crosses between the two views.
-@interface SidebarEdge : NSView
-@property BOOL right;
-@property CGFloat offset;
-@property NSInteger width;
-@end
-static SidebarEdge *sidebarEdge,*outlineEdge;
-@implementation SidebarEdge
-- (void)resetCursorRects {[self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor];}
-- (void)resizeTo:(CGFloat)width {
-    self.width=fullbleed_resize_sidebar(width,window.contentView.bounds.size.width,self.right?leftInset:rightInset);
-    enqueue(@{@"op":self.right?@"outlineWidth":@"sidebarWidth",@"line":@(self.width)});
-}
-- (CGFloat)pointer:(NSEvent *)event {
-    return self.right?window.contentView.bounds.size.width-event.locationInWindow.x:event.locationInWindow.x;
-}
-- (void)mouseDown:(NSEvent *)event {
-    self.width=self.right?rightInset:leftInset;
-    self.offset=[self pointer:event]-self.width;
-    if(event.clickCount==2)[self resizeTo:240];
-}
-- (void)mouseDragged:(NSEvent *)event {
-    [self resizeTo:[self pointer:event]-self.offset];
-}
-- (void)mouseUp:(NSEvent *)event {
-    if(!testing)[defaults setInteger:self.width forKey:self.right?@"OutlineWidth":@"SidebarWidth"];
-    drawPage();
-}
-@end
-
 static NSArray<NSString *> *locations;
 static NSSet<NSString *> *expandedFolders;
 static NSMutableDictionary *folderStyles;

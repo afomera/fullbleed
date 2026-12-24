@@ -254,16 +254,28 @@ static void smoke(int step){
         case 49:CHECK([quick.items.firstObject[2] isEqual:@"callout:NOTE"],"note search");acceptQuick();break;
         case 50:CHECK([s hasSuffix:@"> [!NOTE]\n> "],"note inserted");ACT(@"split");break;
         case 51:{
-            CHECK(!grip.hidden,"split grip");
-            NSPoint start=[grip convertPoint:NSMakePoint(8,18) toView:nil];
-            NSPoint end=[window.contentView convertPoint:NSMakePoint(NSMidX(slot),NSMinY(slot)+8) toView:nil];
-            [grip mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:start modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1]];
-            [grip mouseDragged:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:end modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:2 clickCount:1 pressure:1]];
+            int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(slot)+44;
+            int target=NSMinX(slot)+NSWidth(slot)*.6;
+            blood_ui_post_event(testHost,4,0,x*16,y*16);
+            blood_ui_post_event(testHost,3,0,target*16,y*16);
+            blood_ui_post_event(testHost,5,0,target*16,y*16);
+            step=263;break;
+        }
+        case 264:{
+            CHECK(ratio==60 && [preferences[@"ratio"] intValue]==60,"drag split divider");
+            int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(slot)+44;
+            sidebarClick(x,y);sidebarClick(x,y);break;
+        }
+        case 265:{
+            CHECK(ratio==50 && [preferences[@"ratio"] intValue]==50,"double click to balance");
+            step=51;
+            int x=NSMidX(slot),y=NSHeight(window.contentView.bounds)-NSMidY(slot);
+            blood_ui_post_event(testHost,4,0,x*16,y*16);
+            blood_ui_post_event(testHost,3,0,x*16,(NSHeight(window.contentView.bounds)-NSMinY(slot)-8)*16);
             SHOT("drag");break;
         }
         case 52:{
-            NSPoint end=[window.contentView convertPoint:NSMakePoint(NSMidX(slot),NSMinY(slot)+8) toView:nil];
-            [grip mouseUp:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:end modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:3 clickCount:1 pressure:0]];
+            blood_ui_post_event(testHost,5,0,NSMidX(slot)*16,(NSHeight(window.contentView.bounds)-NSMinY(slot)-8)*16);
             break;
         }
         case 53:CHECK(stacked && !reverse && NSMaxY(pageScroll.frame)==NSMinY(sourceScroll.frame),"drag preview below");testSettings(@"open");testSettings(@"Panes");break;
@@ -404,7 +416,17 @@ static void smoke(int step){
             sidebarClick(90,145);break;
         case 97:
             CHECK(expandedFolders.count==4,"expand folder");
-            [sidebarEdge resizeTo:268];[outlineEdge resizeTo:218];break;
+            blood_ui_post_event(testHost,4,0,240*16,300*16);
+            blood_ui_post_event(testHost,3,0,268*16,300*16);
+            blood_ui_post_event(testHost,5,0,268*16,300*16);
+            step=262;break;
+        case 263:{
+            int w=NSWidth(window.contentView.bounds);
+            blood_ui_post_event(testHost,4,0,(w-240)*16,300*16);
+            blood_ui_post_event(testHost,3,0,(w-218)*16,300*16);
+            blood_ui_post_event(testHost,5,0,(w-218)*16,300*16);
+            step=97;break;
+        }
         case 98:
             CHECK(leftInset==268 && rightInset==218 && NSMinX(pageScroll.frame)==268,"resize sidebars");
             SHOT("locations");break;

@@ -1,16 +1,26 @@
 static CGFloat leftInset,rightInset,topInset=55,bottomInset,ratio=50;
 static BOOL stacked,reverse;
-static NSView *lineDivider;
 extern void fullbleed_panes(double *,size_t,double,double,double,double,double,double,bool,bool,double,bool,bool);
-extern double fullbleed_drag_ratio(double,double,double,double,bool,bool);
 extern double fullbleed_scroll_target(double,double,double,double,double);
-extern double fullbleed_resize_sidebar(double,double,double);
 static NSRect paneRect(const double *frames,int index){
     const double *r=frames+index*4;
     return NSMakeRect(r[0],r[1],r[2],r[3]);
 }
 #include "sidebar.m"
-#include "grip.m"
+// The system menu stays native for keyboard navigation and VoiceOver.
+extern Key fullbleed_pane_menu(bool,bool);
+static void paneMenu(void){
+    NSMenu *menu=[NSMenu new];
+    NSArray *rows=bloodJSON(fullbleed_pane_menu(stacked,reverse));
+    for(NSUInteger i=1;i<rows.count;i++){
+        NSArray *pair=rows[i];
+        if(!pair.count){[menu addItem:NSMenuItem.separatorItem];continue;}
+        NSMenuItem *item=[menu addItemWithTitle:pair[0] action:@selector(invoke:) keyEquivalent:@""];
+        item.target=bridge;item.representedObject=pair[1];
+        if([pair[1] isEqual:rows[0][0]])item.state=NSControlStateValueOn;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:window.mouseLocationOutsideOfEventStream inView:window.contentView];
+}
 static void placePanes(void);
 #include "find.m"
 static void scrollSync(NSScrollView *from){
@@ -34,24 +44,6 @@ static void scrollSync(NSScrollView *from){
 @end
 static PaneDelegate *paneDelegate;
 
-@interface SplitHandle:NSView
-@end
-@implementation SplitHandle
-- (void)resetCursorRects {[self addCursorRect:self.bounds cursor:stacked?NSCursor.resizeUpDownCursor:NSCursor.resizeLeftRightCursor];}
-- (void)drawRect:(NSRect)dirty {
-    [ink(@"line") setFill];
-    NSRectFill(stacked?NSMakeRect(0,4,self.bounds.size.width,1):NSMakeRect(4,0,1,self.bounds.size.height));
-}
-- (void)mouseDown:(NSEvent *)event {
-    if(event.clickCount==2){ratio=50;placePanes();enqueue(@{@"op":@"ratio",@"line":@50});}
-}
-- (void)mouseDragged:(NSEvent *)event {
-    NSPoint p=[window.contentView convertPoint:event.locationInWindow fromView:nil];
-    ratio=fullbleed_drag_ratio(p.x-slot.origin.x,p.y-slot.origin.y,slot.size.width,slot.size.height,stacked,reverse);
-    placePanes();
-}
-- (void)mouseUp:(NSEvent *)event{enqueue(@{@"op":@"ratio",@"line":@(ratio)});}
-@end
 static void attachScroll(NSScrollView *scroll,NSWindow *parent,NSRect rect,BOOL visible){
     if(scroll.superview!=parent.contentView){
         [scroll removeFromSuperview];
@@ -73,7 +65,6 @@ static void placePanes(void){
     if(!sourceScroll)return;
     if([mode isEqual:@"start"]){
         sourceScroll.hidden=pageScroll.hidden=YES;
-        sidebarEdge.hidden=outlineEdge.hidden=lineDivider.hidden=grip.hidden=YES;
         return;
     }
     NSSize size=window.contentView.bounds.size;
@@ -85,23 +76,6 @@ static void placePanes(void){
     slot=paneRect(frames,0);
     attachScroll(sourceScroll,outSource?floating:window,outSource?floating.contentView.bounds:paneRect(frames,1),[mode isEqual:@"write"]||[mode isEqual:@"split"]);
     attachScroll(pageScroll,outRead?floating:window,outRead?floating.contentView.bounds:paneRect(frames,2),![mode isEqual:@"write"]);
-    for(SidebarEdge *edge in @[sidebarEdge,outlineEdge]){
-        CGFloat width=edge.right?rightInset:leftInset;
-        edge.hidden=width<=0;
-        if(width<=0)continue;
-        edge.frame=paneRect(frames,edge.right?7:6);
-        if(!edge.superview)[window.contentView addSubview:edge];
-    }
-    lineDivider.hidden=!split;
-    grip.hidden=!split;
-    if(split){
-        lineDivider.frame=paneRect(frames,3);
-        grip.frame=paneRect(frames,4);
-        if(!grip.highlight && window.contentView.subviews.lastObject!=grip){
-            [window.contentView addSubview:lineDivider positioned:NSWindowAbove relativeTo:nil];
-            [window.contentView addSubview:grip positioned:NSWindowAbove relativeTo:nil];
-        }
-    }
 }
 static void setPane(NSString *side){
     if([side isEqual:detached])return;

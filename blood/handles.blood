@@ -1,0 +1,133 @@
+namespace fullbleed
+
+// Reuse the TextKit frame calculation. Convert to top-left coordinates
+// only when presenting the hit rectangles in the Blood scene.
+priv fn pane_rect(f:Vec<f64>,i:u64,height:f32) -> ui.Rect {
+    let j=i*4
+    ui.Rect {x:f[j].to_f32(),y:height-(f[j+1]+f[j+3]).to_f32(),w:f[j+2].to_f32(),h:f[j+3].to_f32()}
+}
+
+priv fn resize_control(mut v:ui.View<Action>,name:str,r:ui.Rect,slot:ui.Rect,p:Preferences,width:f32) {
+    let vertical=p.vertical
+    let reverse=p.reverse
+    let divider=name=="divider"
+    let style=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack(name,at(r.x,r.y,r.w,r.h)) {mut v =>
+        v.stack("handle",ui.Box {style,h:.Fill}) {mut v =>
+            v.describe(ui.SELECTABLE,if divider {"Resize panes"} else if name=="sidebarWidth" {"Resize sidebar"} else {"Resize outline"})
+        }
+        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+            if e.kind is .Down {button: .Left,clicks:n} {
+                return .Send(Action {op:if n==2 {"resetHandle"} else {"beginHandle"},text:name.clone()})
+            }
+            if e.kind is .Cancel || e.kind is .Up {button:_} {return .Send(Action {op:"endHandle",text:name.clone()})}
+            if !(e.kind is .Move) {return .Pass}
+            let x=e.x+e.rect.x
+            let y=e.y+e.rect.y
+            let value=if divider {
+                drag_ratio((x-slot.x).to_f64(),(slot.y+slot.h-y).to_f64(),slot.w.to_f64(),slot.h.to_f64(),vertical,reverse)
+            } else {
+                let right=name=="outlineWidth"
+                let other=if right {slot.x} else {width-slot.x-slot.w}
+                resize_sidebar((if right {width-x} else {x}).to_f64(),width.to_f64(),other.to_f64())
+            }
+            .Send(Action {op:"moveHandle",text:name.clone(),index:value.to_u64()})
+        })
+    }
+}
+
+priv fn handle_resize(mut s:State,a:Action) -> bool needs {Mac} {
+    if a.op!="moveHandle" && a.op!="resetHandle" && a.op!="endHandle" {return false}
+    let reset=a.op=="resetHandle"
+    if a.op!="endHandle" {
+        if a.text=="divider" {s.prefs.ratio=if reset {50} else {a.index}}
+        else if a.text=="sidebarWidth" {s.sidebar_width=if reset {240} else {a.index}}
+        else {s.outline_width=if reset {240} else {a.index}}
+    }
+    if a.op!="moveHandle" {
+        if a.text=="divider" {send("storeRatio","",s.prefs.ratio)}
+        else {send(a.text,"",if a.text=="sidebarWidth" {s.sidebar_width} else {s.outline_width})}
+    }
+    true
+}
+
+priv fn pane_cursor(s:State,scene:ui.Scene<Action>,mut win:ui.Window) needs {ui.WindowHost} {
+    let id=scene.hovered()
+    for name in ["divider","sidebarWidth","outlineWidth"] {
+        if name==s.resizing || id==ui.key("main").child(name).child("handle") {
+            let _=win.set_cursor(if name=="divider" && s.prefs.vertical {.ResizeNS} else {.ResizeEW})
+            return
+        }
+    }
+}
+
+priv fn move_preview(mut v:ui.View<Action>,s:State,t:Theme,slot:ui.Rect,r:ui.Rect) {
+    let stacked=s.prefs.vertical
+    let st=v.style(ui.Style {overlay:true,blocks_input:true,radius:8.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.panel))})
+    v.stack("grip",at(r.x,r.y,r.w,r.h)) {mut v =>
+        v.stack("handle",ui.Box {style:st,h:.Fill}) {mut v =>
+            v.describe(ui.SELECTABLE,"Move Preview. Drag to an edge or click for pane options.")
+            v.on_drag(|e:ui.DragEvent| -> Option<Action> {
+                if e.kind is .Cancel {return .Some(Action {op:"dropHint"})}
+                let end=e.kind is .End
+                if e.dx*e.dx+e.dy*e.dy<16.0 {
+                    if end {return .Some(Action {op:"paneMenu"})}
+                    return .None
+                }
+                let side=drop_side(((e.x-slot.x)/slot.w).to_f64(),(1.0-(e.y-slot.y)/slot.h).to_f64())
+                .Some(Action {op:if end {"dropPreview"} else {"dropHint"},text:side})
+            })
+            for i in 0..6 {
+                let a=(i/2).to_f32()*5.0-5.0
+                let b=(i%2).to_f32()*5.0-2.5
+                let x=r.w/2.0-1.25+if stacked {a} else {b}
+                let y=r.h/2.0-1.25+if stacked {b} else {a}
+                fill(mut v,"dot-$i",x,y,2.5,2.5,t.muted,1.25)
+            }
+        }
+    }
+    if s.preview_drop.is_empty() {return}
+    let side=s.preview_drop
+    let outside=side=="detachRead"
+    let dest=slot
+    if !outside {
+        let frames:Vec<f64> =Vec.filled(20,0.0)
+        split_frames(mut frames.slice_mut(0,20),PaneBox {x:slot.x.to_f64(),y:0.0,w:slot.w.to_f64(),h:slot.h.to_f64()},
+            s.prefs.ratio.to_f64(),side=="top" || side=="bottom",side=="top" || side=="left")
+        dest=pane_rect(frames,2,slot.y+slot.h)
+    }
+    let highlight=v.style(ui.Style {overlay:true,blocks_input:false,radius:12.0,border_w:2.0,
+        border:.Some(color(t.accent)),bg:.Some(ui.Color.from_rgb(hex(t.accent),0.16))})
+    v.stack("proposal",at(dest.x+8.0,dest.y+8.0,dest.w-16.0,dest.h-16.0)) {mut v =>
+        v.stack("shade",ui.Box {style:highlight,h:.Fill}) {mut v =>
+            let w=std.num.min(154.0f32,dest.w-16.0)
+            let x=(dest.w-w)/2.0-8.0
+            let y=dest.h/2.0-22.0
+            let title=if outside {"Pop Out Preview"} else {"Preview"}
+            let pad=std.num.max(0.0f32,(w-v.measure_text(title,ui.Font.sized(15.0,ui.FACE_SEMIBOLD)))/2.0)
+            fill(mut v,"pill",x,y,w,28.0,t.panel,8.0)
+            label(mut v,"title",title,x+pad,y,w-pad,28.0,15.0,t.ink,ui.FACE_SEMIBOLD)
+        }
+    }
+}
+
+priv fn pane_handles(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32,left:f32,right:f32,top:f32) {
+    let split=s.mode=="split" && s.detached.is_empty()
+    if !split && left==0.0 && right==0.0 {return}
+    let f:Vec<f64> =Vec.filled(32,0.0)
+    pane_frames(mut f.slice_mut(0,32),w.to_f64(),h.to_f64(),left.to_f64(),right.to_f64(),top.to_f64(),
+        if s.stats {42.0} else {0.0},s.find.open,split,s.prefs.ratio.to_f64(),s.prefs.vertical,s.prefs.reverse)
+    let slot=pane_rect(f,0,h)
+    if left>0.0 {resize_control(mut v,"sidebarWidth",pane_rect(f,6,h),slot,s.prefs,w)}
+    if right>0.0 {resize_control(mut v,"outlineWidth",pane_rect(f,7,h),slot,s.prefs,w)}
+    if !split {return}
+    let bar=pane_rect(f,3,h)
+    let style=v.style(ui.Style {overlay:true,blocks_input:false,bg:.Some(color(t.line))})
+    let stacked=s.prefs.vertical
+    v.stack("dividerLine",at(bar.x+if stacked {0.0} else {4.0},bar.y+if stacked {4.0} else {0.0},
+        if stacked {bar.w} else {1.0},if stacked {1.0} else {bar.h})) {mut v =>
+        v.rect("line",ui.Box {style,h:.Fill})
+    }
+    resize_control(mut v,"divider",bar,slot,s.prefs,w)
+    move_preview(mut v,s,t,slot,pane_rect(f,4,h))
+}

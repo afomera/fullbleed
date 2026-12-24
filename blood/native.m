@@ -434,15 +434,7 @@ static void startEditor(void){
     NSData *badges=[packed decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZMA error:nil];
     icons=badges?[NSPropertyListSerialization propertyListWithData:badges options:0 format:nil error:nil]:nil;
     sessions=[NSMutableDictionary dictionary];editorDelegate=[EditorDelegate new];
-    outlineEdge=[SidebarEdge new];outlineEdge.right=YES;
-    outlineEdge.toolTip=@"Drag to resize the outline. Double-click to reset.";
-    sidebarEdge=[SidebarEdge new];
-    sidebarEdge.toolTip=@"Drag to resize the sidebar. Double-click to reset.";
-    sourceScroll=makeEditor(YES);pageScroll=makeEditor(NO);lineDivider=[SplitHandle new];
-    [window.contentView addSubview:lineDivider];
-    grip=[PaneGrip new];grip.toolTip=@"Drag to move Preview to an edge or out of the window. Click for pane options.";
-    grip.accessibilityLabel=@"Move Preview";
-    [window.contentView addSubview:grip];
+    sourceScroll=makeEditor(YES);pageScroll=makeEditor(NO);
     [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(resized:) name:NSWindowDidResizeNotification object:nil];
 }
 static void focusEditor(void){
@@ -475,7 +467,6 @@ static void configureEditor(NSDictionary *cmd){
     sourceText.autoresizingMask=wrap?NSViewWidthSizable:NSViewNotSizable;
     [sourceText setFrameSize:NSMakeSize(sourceScroll.contentSize.width,sourceText.frame.size.height)];
     setPane(cmd[@"detached"]);placePanes();
-    [grip setNeedsDisplay:YES];[lineDivider setNeedsDisplay:YES];[window invalidateCursorRectsForView:lineDivider];
     updating=NO;
     drawPage();
     // The previously hidden pane may still have a scroll offset from Visual

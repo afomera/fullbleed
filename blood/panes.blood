@@ -32,7 +32,12 @@ priv fn split_frames(mut output:[f64],box:PaneBox,ratio:f64,vertical:bool,revers
 }
 
 @export("fullbleed_panes")
-pub fn pane_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:f64,bottom:f64,
+pub fn host_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:f64,bottom:f64,
+    search:bool,split:bool,ratio:f64,vertical:bool,reverse:bool) {
+    pane_frames(mut output,width,height,left,right,top,bottom,search,split,ratio,vertical,reverse)
+}
+
+priv fn pane_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:f64,bottom:f64,
     search:bool,split:bool,ratio:f64,vertical:bool,reverse:bool) {
     if output.len()<32 {return}
     let find_h:f64=if search {74.0} else {0.0}
@@ -49,8 +54,7 @@ pub fn pane_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:
     write_frame(mut output,7,PaneBox {x:width-right-5.0,y:0.0,w:10.0,h})
 }
 
-@export("fullbleed_drag_ratio")
-pub fn drag_ratio(x:f64,y:f64,w:f64,h:f64,vertical:bool,reverse:bool) -> f64 {
+priv fn drag_ratio(x:f64,y:f64,w:f64,h:f64,vertical:bool,reverse:bool) -> f64 {
     if w<=0.0 || h<=0.0 {return 50.0}
     let fraction=if vertical {(h-y)/h} else {x/w}
     std.num.clamp(100.0*(if reverse {1.0-fraction} else {fraction}),20.0f64,80.0f64).round()
@@ -64,8 +68,7 @@ pub fn scroll_target(from:f64,to:f64,y:f64,current:f64,pixels:f64) -> f64 {
     if (target-current).abs()<0.5/scale {current} else {target}
 }
 
-@export("fullbleed_resize_sidebar")
-pub fn resize_sidebar(width:f64,window:f64,opposite:f64) -> f64 {
+priv fn resize_sidebar(width:f64,window:f64,opposite:f64) -> f64 {
     std.num.max(184.0f64,std.num.min(width,window-440.0-opposite)).round()
 }
 
@@ -86,17 +89,6 @@ priv fn drop_side(x:f64,y:f64) -> str {
     if x<0.0 || y<0.0 || x>=1.0 || y>=1.0 {return "detachRead"}
     if std.num.min(x,1.0-x)<std.num.min(y,1.0-y) {return preview_side(false,x<0.5)}
     preview_side(true,y>=0.5)
-}
-
-@export("fullbleed_drop")
-pub fn preview_drop(mut output:[f64],x:f64,y:f64,w:f64,h:f64,ratio:f64) -> u64 {
-    if w<=0.0 || h<=0.0 || output.len()<20 {return 0}
-    let side=drop_side(x/w,y/h)
-    let box=PaneBox {x:0.0,y:0.0,w,h}
-    if side=="detachRead" {write_frame(mut output,2,box)}
-    else {split_frames(mut output,box,ratio,side=="top" || side=="bottom",side=="top" || side=="left")}
-    let target:Vec<str> =[side.clone()]
-    provide {Mac} {Mac.copy_json(std.json.encode(target))}
 }
 
 test "pane geometry respects both sidebars, search and source fraction in all orientations" {
