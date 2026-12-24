@@ -173,31 +173,34 @@ for title,aliases in profiles:
         catalog.append([title,labels])
 catalog.sort(key=lambda x:x[0].lower())
 (out/'catalog.json').write_text(json.dumps(catalog,indent=2))
-# One compressed constant, no runtime access to Cargo or external grammar files.
+# Index exact UTF-8 aliases by byte order. Store them with the grammar
+# words so the Blood reader needs neither native strings nor pointer fixups.
+alias_start = len(words)
+words.extend([len(tokens)] + [0]*len(tokens))
+for pos,(tag,i) in enumerate(sorted(tokens.items())):
+    key = tag.encode()
+    words[alias_start+1+pos] = len(words)
+    words.extend([starts[i],len(key),*key])
+
 raw = bytearray(struct.pack('<%dI'%len(words),*words))
-offsets = []
+raw.extend(json.dumps(catalog,separators=(',',':')).encode())
+raw.append(0)
+pattern_start = len(raw)
 for pattern in regexes:
-    offsets.append(len(raw))
+    assert '\0' not in pattern
     raw.extend(pattern.encode())
     raw.append(0)
-offsets.append(len(raw))
-# Place the regex index after the patterns on a uint32 boundary.
-raw.extend(bytes(-len(raw) % 4))
-index_start = len(raw) // 4
-raw.extend(struct.pack('<%dI' % len(offsets), *offsets))
+assert len(raw) < 2**32
 blob = lzma.compress(raw)
 assert lzma.decompress(blob) == raw
 with (out/'rules.h').open('w') as f:
     print('#define RAW_SIZE',len(raw),file=f)
     print('#define RX_COUNT',len(regexes),file=f)
-    print('#define INDEX_START',index_start,file=f)
+    print('#define WORD_COUNT',len(words),file=f)
+    print('#define ALIAS_START',alias_start,file=f)
+    print('#define PATTERN_START',pattern_start,file=f)
     print('static const unsigned char packed[] = {',file=f)
     for i in range(0,len(blob),32):
         print(','.join(map(str,blob[i:i+32]))+',',file=f)
-    print('};',file=f)
-    print('static const char catalog[] =',json.dumps(json.dumps(catalog,separators=(',',':'))),';',file=f)
-    print('static const struct {const char *tag; uint32_t start;} tags[] = {',file=f)
-    for tag,i in sorted(tokens.items()):
-        print('{',json.dumps(tag),',',starts[i],'},',file=f)
     print('};',file=f)
 print(len(catalog),'visible languages,',len(contexts)-1,'contexts,',len(regexes),'patterns,',len(blob),'compressed bytes')
