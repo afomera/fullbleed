@@ -1,0 +1,110 @@
+namespace fullbleed
+
+// Register before pkg/ui finishes launching. Finder can deliver a file list
+// before the editor and its event queue exist.
+priv extern service Lifecycle {
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(token:u64) = "objc_autoreleasePoolPop"
+    fn home() -> Cocoa = "NSHomeDirectory"
+    fn access(level:u64) -> bool = "fullbleed_set_agent_access"
+    @objc_class("Bridge") fn bridge() -> Cocoa
+    @objc_class("OffscreenApplication") fn offscreen() -> Cocoa
+    @objc_class("NSAppleEventManager") fn events() -> Cocoa
+    @objc("sharedAppleEventManager") fn manager(cls:Cocoa) -> Cocoa
+    @objc("setEventHandler:andSelector:forEventClass:andEventID:") fn listen(manager:Cocoa,handler:Cocoa,selector:u64,kind:u32,id:u32)
+    @objc("numberOfItems") fn count(items:Cocoa) -> i64
+    @objc("descriptorAtIndex:") fn descriptor(items:Cocoa,i:i64) -> Option<Cocoa>
+    @objc("fileURLValue") fn file(item:Cocoa) -> Option<Cocoa>
+    @objc("isFileURL") fn local(url:Cocoa) -> bool
+    @objc_class("NSBundle") fn bundles() -> Cocoa
+    @objc("mainBundle") fn main_bundle(cls:Cocoa) -> Cocoa
+    @objc("bundleIdentifier") fn identifier(bundle:Cocoa) -> Option<Cocoa>
+    @objc("resourceURL") fn resources(bundle:Cocoa) -> Cocoa
+    @objc_class("NSFileManager") fn managers() -> Cocoa
+    @objc("defaultManager") fn shared(cls:Cocoa) -> Cocoa
+    @objc("createDirectoryAtURL:withIntermediateDirectories:attributes:error:") fn mkdir(manager:Cocoa,folder:Cocoa,parents:bool,attrs:u64,error:u64) -> bool
+    @objc("removeObjectAtIndex:") fn remove(array:Cocoa,index:u64)
+    @objc("copy") fn copy(obj:Cocoa) -> Cocoa
+}
+
+priv fn prepare_application() -> Cocoa needs {Lifecycle,Mac,Foundation} {
+    let env=Foundation.env(Foundation.process(Foundation.process_class()))
+    let testing=Foundation.get(env,ns("FULLBLEED_TEST")).is_some()
+    let _=Foundation.application(if testing {Lifecycle.offscreen()} else {Foundation.application_class()})
+    let bridge=temporary(Lifecycle.bridge())
+    let paths=Mac.prepare(bridge,testing)
+    let manager=Lifecycle.manager(Lifecycle.events())
+    // Apple event codes aevt/odoc and GURL/GURL.
+    Lifecycle.listen(manager,bridge,Foundation.selector(c"openDocuments:reply:"),0x61657674,0x6f646f63)
+    Lifecycle.listen(manager,bridge,Foundation.selector(c"openTheme:reply:"),0x4755524c,0x4755524c)
+    paths
+}
+
+priv fn host_command(op:str) -> Cocoa needs {Foundation} {
+    let cmd=Foundation.dict(Foundation.dict_class())
+    Foundation.put(cmd,ns(op),ns("op"))
+    cmd
+}
+
+priv fn route_file(path:Cocoa,launch:Cocoa,tab:bool) needs {Foundation,Mac} {
+    if launch.raw!=0 {Foundation.append(launch,path);return}
+    let cmd=host_command(if tab {"openTab"} else {"open"})
+    Foundation.put(cmd,path,ns("path"))
+    Mac.enqueue(cmd)
+}
+
+@export("fullbleed_open_file")
+pub fn receive_file(path:Cocoa,launch:Cocoa) {
+    provide {Foundation,Mac} {route_file(path,launch,false)}
+}
+
+@export("fullbleed_open_documents")
+pub fn receive_files(items:Cocoa,launch:Cocoa) {
+    if items.raw==0 {return}
+    provide {Foundation,Mac,Lifecycle} {
+        let n=Lifecycle.count(items)
+        if n<=0 {return}
+        for i in 0..n.to_u64() {
+            let item=Lifecycle.descriptor(items,i.to_i64()+1) ?? continue
+            let url=Lifecycle.file(item) ?? continue
+            if Lifecycle.local(url) {route_file(Foundation.path(url),launch,n>1)}
+        }
+    }
+}
+
+priv fn start_application(host:u64,files:Cocoa) -> bool needs {Lifecycle,Mac,Foundation} {
+    let bundle=Lifecycle.main_bundle(Lifecycle.bundles())
+    let id=cocoa_text(Lifecycle.identifier(bundle) ?? Cocoa {})
+    let store=Foundation.standard(Foundation.defaults_class())
+    let home=Foundation.file(Foundation.url_class(),Lifecycle.home())
+    let (setup,folder)=startup(store,Lifecycle.resources(bundle),home,files,Mac.testing(),id=="app.fullbleed")
+    let _=Lifecycle.mkdir(Lifecycle.shared(Lifecycle.managers()),folder,true,0,0)
+    let paths=Foundation.pool(Lifecycle.copy(files))
+    let roots=Mac.start(host,setup,folder)
+    if Mac.testing() {Foundation.origin(Mac.desktop().window,CocoaPoint {x:-4000.0,y:-4000.0})}
+    let dark=Mac.dark()
+    Foundation.put(setup,ns("setup"),ns("op"))
+    Foundation.put(setup,Mac.local_themes(),ns("themes"))
+    put_flag(setup,"dark",dark)
+    Foundation.put(setup,roots,ns("roots"))
+    Mac.enqueue(setup)
+    for i in 1..Foundation.count(paths) {route_file(Foundation.at(paths,i),Cocoa {},true)}
+    Mac.enqueue(host_command("ready"))
+    dark
+}
+
+priv fn next_event(mut dark:bool) -> Option<Event> needs {Lifecycle,Mac,Foundation} {
+    let current=Mac.dark()
+    if current!=dark {
+        dark=current
+        let cmd=host_command("system")
+        put_flag(cmd,"dark",dark)
+        Mac.enqueue(cmd)
+    }
+    let queue=Mac.queue()
+    if Foundation.count(queue)==0 {return .None}
+    let payload=Foundation.json_text(Foundation.at(queue,0))
+    Lifecycle.remove(queue,0)
+    let event=std.json.decode<Event>(cocoa_text(payload)) ?? Event {op:"invalid"}
+    .Some {value:move event}
+}

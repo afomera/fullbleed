@@ -77,7 +77,7 @@ static BOOL launchDemo(int step) {
                      @"```python\nfrom datetime import date\n\ndef publish(title: str) -> str:\n    return f\"{title} ships on {date.today()}\"\n```\n\n");
             break;
         }
-        case 29:enqueue(@{@"op":@"openTab",@"path":[document.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Field notes.md"]});break;
+        case 29:enqueue(@{@"op":@"openTab",@"path":[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Field notes.md"]});break;
     }
     return NO;
 }
@@ -129,7 +129,7 @@ static BOOL filmActions(int step){
         NSString *diagram=[[lines subarrayWithRange:NSMakeRange(0,n+1)] componentsJoinedByString:@"\n"];
         NSString *md=[NSString stringWithFormat:@"# Launch notes\n\n## Release pipeline\n\n```mermaid\n%@\n```\n",diagram];
         insertAt(NSMakeRange(0,sourceText.string.length),md);
-    }else if(n==4)enqueue(@{@"op":@"openTab",@"path":[document.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Field notes.md"]});
+    }else if(n==4)enqueue(@{@"op":@"openTab",@"path":[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Field notes.md"]});
     else enqueue(@{@"op":@"prevTab"});
     return NO;
 }

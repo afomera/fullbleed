@@ -45,7 +45,7 @@ void fullbleed_make_default(void){
         }];
 }
 bool fullbleed_access(Key level){
-    BOOL ok=setAgentAccess(level);
+    BOOL ok=fullbleed_set_agent_access(level);
     if(ok && !testing)[defaults setInteger:agentAccess forKey:@"AgentAccess"];
     fullbleed_settings_access();
     return ok;
@@ -56,5 +56,5 @@ void fullbleed_tool_copied(void){
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{enqueue(@{@"op":@"settingsMessage"});});
 }
 void fullbleed_load_theme(STR(name)){
-    enqueue(@{@"op":@"theme",@"text":nameLen?READ(name):appearance,@"themes":themes(),@"dark":@(dark())});
+    enqueue(@{@"op":@"theme",@"text":nameLen?READ(name):appearance,@"themes":fullbleed_local_themes(),@"dark":@(dark())});
 }

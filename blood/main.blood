@@ -42,9 +42,9 @@ priv extern service Mac {
     fn dark() -> bool = "fullbleed_is_dark"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
     @objc("allValues") fn all_values(dict:Cocoa) -> Cocoa
-    fn theme_folder() -> u64 = "fullbleed_theme_folder"
-    fn prepare() = "fullbleed_prepare"
-    fn start(host:u64) = "fullbleed_start"
+    fn theme_folder() -> Cocoa = "fullbleed_theme_folder"
+    fn prepare(bridge:Cocoa,testing:bool) -> Cocoa = "fullbleed_prepare"
+    fn start(host:u64,setup:Cocoa,folder:Cocoa) -> Cocoa = "fullbleed_start"
     fn picker_catalog() -> u64 = "fullbleed_picker_catalog"
     fn picker_icon(host:u64,alias:[u8]) -> u64 = "fullbleed_picker_icon"
     fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
@@ -52,13 +52,12 @@ priv extern service Mac {
     fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) -> u64 = "fullbleed_settings_host"
     fn shown() = "fullbleed_shown"
-    fn next() -> u64 = "fullbleed_next"
+    fn queue() -> Cocoa = "fullbleed_queue"
     fn read(mut data:[u8]) = "fullbleed_read"
     fn desktop() -> Desktop = "fullbleed_desktop"
     fn access_level() -> u64 = "fullbleed_access_level"
     fn begin_menu(menu:Cocoa) = "fullbleed_begin_menu"
     fn context_choice() -> u64 = "fullbleed_context_choice"
-    fn document(path:Cocoa) = "fullbleed_document"
     fn preferences(prefs:Cocoa) = "fullbleed_preferences"
     fn redraw() = "fullbleed_redraw"
     fn configure(payload:Cocoa) = "fullbleed_configure"
@@ -422,12 +421,14 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,Foundation,Bitmap,EditorKit,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
-    Mac.prepare()
+priv fn run() -> u8 needs {Mac,Foundation,Lifecycle,Bitmap,EditorKit,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    let pool=Lifecycle.pool()
+    defer {Lifecycle.drain(pool)}
+    let files=prepare_application()
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
     let scene=ui.Scene.new<Action>(1260.0,830.0)
-    Mac.start(win.host_handle())
+    let system_dark=start_application(win.host_handle(),files)
     let s=State {}
     let pane=ui.Window.headless(.Dark)
     let detached_scene=ui.Scene.new<Action>(620.0,680.0)
@@ -452,9 +453,9 @@ priv fn run() -> u8 needs {Mac,Foundation,Bitmap,EditorKit,ui.WindowHost,std.os.
             else if !handle_resize(mut s,a) && !popover_action(mut s,a) {action(mut s,a.op,a.index,"")}
         }
         loop {
-            let n=Mac.next()
-            if n==0 {break}
-            let e=std.json.decode<Event>(read(n)) ?? Event {op:"invalid"}
+            Lifecycle.drain(pool)
+            pool=Lifecycle.pool()
+            let .Some(e)=next_event(mut system_dark) else {break}
             if e.op=="invalid" {s.waiting=false;continue}
             if e.op=="contextSidebar" {
                 let key=ui.key("main").child("navigation").child("files")
@@ -485,7 +486,7 @@ priv fn run() -> u8 needs {Mac,Foundation,Bitmap,EditorKit,ui.WindowHost,std.os.
                     save_preference("Recent",Foundation.json_value(std.json.encode(s.recent)))
                 }
             }
-            window_title(s.doc.name,s.doc.path,s.doc.dirty,dark)
+            window_title(s.doc.name,s.doc.dirty,dark)
             scene.invalidate()
         }
         let kind=scene.step_host_with(s,mut win,render)
@@ -515,5 +516,5 @@ pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,Foundation,Bitmap,EditorKit,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
+    provide {Mac,Foundation,Lifecycle,Bitmap,EditorKit,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
 }

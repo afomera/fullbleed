@@ -31,63 +31,59 @@ priv fn env_text(env:Cocoa,key:str) -> str needs {Foundation} {
     cocoa_text(Foundation.get(env,ns(key)) ?? Cocoa {})
 }
 
-@export("fullbleed_startup")
-pub fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,can_migrate:bool) -> Cocoa {
-    provide {Foundation} {
-        let process=Foundation.process(Foundation.process_class())
-        let env=Foundation.env(process)
-        let args=Foundation.args(process)
-        let options=Foundation.dict(Foundation.dict_class())
-        let folder=Foundation.child(home,ns("Library/Application Support/FullBleed/Themes"))
-        let recent=Foundation.empty_array(Foundation.array_class())
-        let prefs=Foundation.dict(Foundation.dict_class())
-        let theme=ns("Dark")
-        let access=0u64
-        if testing {
-            let socket=env_text(env,"FULLBLEED_SOCKET")
-            let root=if socket.is_empty() {Foundation.parent(Foundation.parent(Foundation.parent(resources)))}
-                else {Foundation.file(Foundation.url_class(),Foundation.parent_path(ns(socket)))}
-            folder=Foundation.child(root,ns("TestThemes"))
-            access=defaults_number(env,"FULLBLEED_TEST_ACCESS")
-            theme=Foundation.get(env,ns("FULLBLEED_SITE_THEME")) ?? theme
-            if Foundation.get(env,ns("FULLBLEED_TEST_SKIP_START")) is .Some(_) {
-                put_flag(prefs,"start_screen",false)
-            }
-            if Foundation.get(env,ns("FULLBLEED_MANUAL_IMAGES")) is .Some(_) {
-                put_flag(prefs,"remote_images",false)
-            }
-            let start=env_text(env,"FULLBLEED_START_TEST")
-            if start=="skip" {
-                put_flag(prefs,"start_screen",false)
-                Foundation.put(prefs,ns("read"),ns("initial"))
-            } else if start=="recent" {
-                recent=Foundation.parts(ns(env_text(env,"FULLBLEED_RECENTS")),ns("\n"))
-                put_flag(prefs,"tabs",true)
-            }
-        } else {
-            if can_migrate {migrate_defaults(store)}
-            access=defaults_number(store,"AgentAccess")
-            theme=Foundation.value(store,ns("Appearance")) ?? theme
-            recent=Foundation.strings(store,ns("Recent")) ?? recent
-            prefs=Foundation.prefs(store,ns("Editor")) ?? prefs
+priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,can_migrate:bool) -> (Cocoa,Cocoa) needs {Foundation,Lifecycle} {
+    let process=Foundation.process(Foundation.process_class())
+    let env=Foundation.env(process)
+    let args=Foundation.args(process)
+    let options=Foundation.dict(Foundation.dict_class())
+    let folder=Foundation.child(home,ns("Library/Application Support/FullBleed/Themes"))
+    let recent=Foundation.empty_array(Foundation.array_class())
+    let prefs=Foundation.dict(Foundation.dict_class())
+    let theme=ns("Dark")
+    let access=0u64
+    if testing {
+        let socket=env_text(env,"FULLBLEED_SOCKET")
+        let root=if socket.is_empty() {Foundation.parent(Foundation.parent(Foundation.parent(resources)))}
+            else {Foundation.file(Foundation.url_class(),Foundation.parent_path(ns(socket)))}
+        folder=Foundation.child(root,ns("TestThemes"))
+        access=defaults_number(env,"FULLBLEED_TEST_ACCESS")
+        theme=Foundation.get(env,ns("FULLBLEED_SITE_THEME")) ?? theme
+        if Foundation.get(env,ns("FULLBLEED_TEST_SKIP_START")) is .Some(_) {
+            put_flag(prefs,"start_screen",false)
         }
-        let path=if Foundation.count(files)>0 {Foundation.at(files,0)} else {ns("")}
-        if Foundation.count(args)>1 {
-            let arg=Foundation.at(args,1)
-            if !cocoa_text(arg).starts_with("-") {path=Foundation.path(Foundation.file(Foundation.url_class(),arg))}
+        if Foundation.get(env,ns("FULLBLEED_MANUAL_IMAGES")) is .Some(_) {
+            put_flag(prefs,"remote_images",false)
         }
-        Foundation.put(options,path,ns("path"))
-        Foundation.put(options,prefs,ns("prefs"))
-        Foundation.put(options,recent,ns("recent"))
-        Foundation.put(options,theme,ns("text"))
-        Foundation.put(options,folder,ns("folder"))
-        put_number(options,"access",if access<=2 {access} else {0})
-        let sidebar=if testing {0} else {defaults_number(store,"SidebarWidth")}
-        let outline=if testing {0} else {defaults_number(store,"OutlineWidth")}
-        put_number(options,"line",if sidebar==0 {240} else {sidebar})
-        put_number(options,"column",if outline==0 {240} else {outline})
-        options
+        let start=env_text(env,"FULLBLEED_START_TEST")
+        if start=="skip" {
+            put_flag(prefs,"start_screen",false)
+            Foundation.put(prefs,ns("read"),ns("initial"))
+        } else if start=="recent" {
+            recent=Foundation.parts(ns(env_text(env,"FULLBLEED_RECENTS")),ns("\n"))
+            put_flag(prefs,"tabs",true)
+        }
+    } else {
+        if can_migrate {migrate_defaults(store)}
+        access=defaults_number(store,"AgentAccess")
+        theme=Foundation.value(store,ns("Appearance")) ?? theme
+        recent=Foundation.strings(store,ns("Recent")) ?? recent
+        prefs=Foundation.prefs(store,ns("Editor")) ?? prefs
     }
+    let path=if Foundation.count(files)>0 {Foundation.at(files,0)} else {ns("")}
+    if Foundation.count(args)>1 {
+        let arg=Foundation.at(args,1)
+        if !cocoa_text(arg).starts_with("-") {path=Foundation.path(Foundation.file(Foundation.url_class(),arg))}
+    }
+    Foundation.put(options,path,ns("path"))
+    Foundation.put(options,prefs,ns("prefs"))
+    Foundation.put(options,recent,ns("recent"))
+    Foundation.put(options,theme,ns("text"))
+    if access>0 && access<=2 {let _=Lifecycle.access(access)}
+    let sidebar=if testing {0} else {defaults_number(store,"SidebarWidth")}
+    let outline=if testing {0} else {defaults_number(store,"OutlineWidth")}
+    put_number(options,"line",if sidebar==0 {240} else {sidebar})
+    put_number(options,"column",if outline==0 {240} else {outline})
+    (options,folder)
 }
 
 priv fn context_menu(labels:Vec<str>,checked:u64,anchor:str) -> u64 needs {Mac,Foundation} {
@@ -145,8 +141,7 @@ priv fn caption(view:Cocoa,title:str,style:Cocoa) needs {Foundation} {
     if current.raw!=style.raw {Foundation.style(view,style)}
 }
 
-priv fn window_title(doc:str,path:str,dirty:bool,night:bool) needs {Mac,Foundation} {
-    Mac.document(ns(path))
+priv fn window_title(doc:str,dirty:bool,night:bool) needs {Mac,Foundation} {
     let desktop=Mac.desktop()
     let start=Foundation.equal(desktop.mode,ns("start"))
     let editor=Foundation.equal(desktop.side,ns("write"))
@@ -202,7 +197,7 @@ priv fn copy_plain_text(value:Cocoa) -> bool needs {Foundation} {
 
 priv fn browse_themes(gallery:bool) needs {Mac,Foundation} {
     let url=if gallery {Foundation.url(Foundation.url_class(),ns("https://fullbleed.app/themes/"))}
-        else {Foundation.file(Foundation.url_class(),ns(read(Mac.theme_folder())))}
+        else {Mac.theme_folder()}
     let _=Foundation.open(Foundation.workspace(Foundation.workspace_class()),url)
 }
 

@@ -1,7 +1,7 @@
 extern bool fullbleed_agent_access(int *,size_t,bool,bool);
 static int agentSockets[2]={-1,-1};
 static Key accessEpoch;
-static BOOL setAgentAccess(NSInteger level) {
+bool fullbleed_set_agent_access(Key level) {
     accessEpoch++;
     if(!fullbleed_agent_access(agentSockets,2,testing,level!=0))return NO;
     agentAccess=level;

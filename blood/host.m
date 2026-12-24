@@ -7,9 +7,6 @@ typedef uint64_t Key;
 #define STR(x) const char *x, size_t x##Len
 #define READ(x) ([[NSString alloc] initWithBytes:x length:x##Len encoding:NSUTF8StringEncoding] ?: @"")
 extern void *blood_mac_nswindow(Key);
-extern void *objc_autoreleasePoolPush(void);
-extern void objc_autoreleasePoolPop(void *);
-static void *pool;
 static NSWindow *window;
 static NSWindow *floating;
 static NSString *detached=@"", *mode=@"split";
@@ -21,10 +18,8 @@ static NSString *testContextChoice;
 #endif
 static NSMutableArray *queue;
 static NSData *buffer;
-static NSString *document;
 static NSMutableArray<NSString *> *launchPaths;
 static NSURL *resources, *themeFolder;
-static BOOL systemDark;
 static NSString *appearance;
 static id oldDelegate;
 static NSUserDefaults *defaults;
@@ -62,9 +57,6 @@ static void external(NSURL *url) {
 static Bridge *bridge;
 static NSDictionary *preferences;
 static NSWindow *settingsWindow;
-#ifdef FULLBLEED_UI_TESTS
-static void testSettings(NSString *);
-#endif
 static void offerTheme(NSString *);
 static NSString *pendingTheme;
 static BOOL windowShown;
@@ -85,17 +77,12 @@ static BOOL windowShown;
     enqueue(@{@"op":@"quit"});return NSTerminateCancel;
 }
 - (void)openDocuments:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
-    NSAppleEventDescriptor *items=[event paramDescriptorForKeyword:keyDirectObject];
-    for (NSInteger i=1;i<=items.numberOfItems;i++) {
-        NSURL *url=[items descriptorAtIndex:i].fileURLValue;
-        if (!url.isFileURL) continue;
-        if (queue) enqueue(@{@"op":items.numberOfItems>1?@"openTab":@"open",@"path":url.path});
-        else [launchPaths addObject:url.path];
-    }
+    extern void fullbleed_open_documents(id,id);
+    fullbleed_open_documents([event paramDescriptorForKeyword:keyDirectObject],launchPaths);
 }
 - (BOOL)application:(NSApplication *)app openFile:(NSString *)path {
-    if (queue) enqueue(@{@"op":@"open",@"path":path});
-    else [launchPaths addObject:path];
+    extern void fullbleed_open_file(id,id);
+    fullbleed_open_file(path,launchPaths);
     return YES;
 }
 - (void)invoke:(NSMenuItem *)item {
@@ -119,14 +106,11 @@ void fullbleed_begin_menu(NSMenu *menu){
     }
 #endif
 }
-extern Key fullbleed_themes(STR(bundle),STR(library));
-static NSArray *themes(void) {
-    return bloodJSON(fullbleed_themes(FB_TEXT(resources.path),FB_TEXT(themeFolder.path)))?:@[];
-}
+extern NSArray *fullbleed_local_themes(void);
 bool fullbleed_testing(void){return testing;}
-Key fullbleed_theme_folder(void){buffer=data(themeFolder.path);return buffer.length;}
+NSURL *fullbleed_theme_folder(void){return themeFolder;}
 static NSInteger agentAccess;
-static BOOL setAgentAccess(NSInteger);
+bool fullbleed_set_agent_access(Key);
 static NSColor *rgb(NSString *hex) {
     unsigned int v=0;
     if (hex.length==7) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];
@@ -158,43 +142,25 @@ NSString *fullbleed_json_text(id value){
 - (void)activate {}
 @end
 
-// Catch Finder and theme links during Blood's finishLaunching.
-void fullbleed_prepare(void) {
-    pool=objc_autoreleasePoolPush();
-    if(getenv("FULLBLEED_TEST")){
-        [OffscreenApplication sharedApplication];
-#ifdef FULLBLEED_UI_TESTS
-        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
-            usingBlock:^(NSNotification *note){
-                fprintf(stderr,"TEST FAIL offscreen app activated\n");
-                _exit(1);
-            }];
-#endif
-    }
-    else [NSApplication sharedApplication];
+id fullbleed_prepare(Bridge *handler,BOOL test){
+    testing=test;
+    bridge=handler;
     launchPaths=[NSMutableArray array];
-    bridge=[Bridge new];
-    [NSAppleEventManager.sharedAppleEventManager setEventHandler:bridge andSelector:@selector(openDocuments:reply:)
-       forEventClass:kCoreEventClass andEventID:kAEOpenDocuments];
-    [NSAppleEventManager.sharedAppleEventManager setEventHandler:bridge andSelector:@selector(openTheme:reply:)
-       forEventClass:kInternetEventClass andEventID:kAEGetURL];
+    return launchPaths;
 }
-void fullbleed_start(Key host) {
+id fullbleed_start(Key host,NSDictionary *setup,NSURL *folder){
     queue=[NSMutableArray array];
     window=(__bridge NSWindow *)blood_mac_nswindow(host);
     oldDelegate=window.delegate;window.delegate=bridge;NSApp.delegate=bridge;
     resources=NSBundle.mainBundle.resourceURL;
-    testing=getenv("FULLBLEED_TEST")!=NULL;
-    if (testing) {testHost=host;[window setFrameOrigin:NSMakePoint(-4000,-4000)];}
+    if(testing)testHost=host;
+#ifdef FULLBLEED_UI_TESTS
+    if(testing)testInactive();
+#endif
     defaults=NSUserDefaults.standardUserDefaults;
-    extern NSMutableDictionary *fullbleed_startup(id,id,id,id,bool,bool);
-    NSMutableDictionary *setup=fullbleed_startup(defaults,resources,[NSURL fileURLWithPath:NSHomeDirectory()],
-        launchPaths,testing,[NSBundle.mainBundle.bundleIdentifier isEqual:@"app.fullbleed"]);
-    NSInteger access=[setup[@"access"] integerValue];
-    if(access)setAgentAccess(access);
-    themeFolder=setup[@"folder"];
-    [setup removeObjectsForKeys:@[@"access",@"folder"]];
-    [NSFileManager.defaultManager createDirectoryAtURL:themeFolder withIntermediateDirectories:YES attributes:nil error:nil];
+    themeFolder=folder;
+    preferences=setup[@"prefs"];
+    appearance=setup[@"text"];
     loadLocations();
     installShortcuts();
     extern NSDictionary *fullbleed_mouse(id,double,double,double,double,double);
@@ -207,16 +173,11 @@ void fullbleed_start(Key host) {
         enqueue(command);
         return nil;
     }];
-    preferences=setup[@"prefs"];
-    appearance=setup[@"text"];
-    systemDark=dark();
-    [setup addEntriesFromDictionary:@{@"op":@"setup",@"themes":themes(),@"dark":@(systemDark),@"roots":locations}];
-    enqueue(setup);
-    for (NSUInteger i=1;i<launchPaths.count;i++) enqueue(@{@"op":@"openTab",@"path":launchPaths[i]});
     launchPaths=nil;
     startEditor();
-    enqueue(@{@"op":@"ready"});
+    return locations;
 }
+NSMutableArray *fullbleed_queue(void){return queue;}
 // Blood focuses its Metal view when showing the window. Return keyboard
 // input to TextKit once the first frame and native panes are in place.
 void fullbleed_shown(void) {
@@ -228,24 +189,12 @@ void fullbleed_shown(void) {
     if (testing && getenv("FULLBLEED_SMOKE")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{smoke(0);});
 #endif
 }
-Key fullbleed_next(void) {
-    objc_autoreleasePoolPop(pool);pool=objc_autoreleasePoolPush();
-    if (systemDark!=dark()) {
-        systemDark=dark();
-        enqueue(@{@"op":@"system",@"dark":@(systemDark)});
-    }
-    if (!queue.count) return 0;
-    buffer=[NSJSONSerialization dataWithJSONObject:queue.firstObject options:0 error:nil];
-    [queue removeObjectAtIndex:0];
-    return buffer.length;
-}
 void fullbleed_read(void *dst,size_t len) {if (len==buffer.length && len) memcpy(dst,buffer.bytes,len);}
 void fullbleed_place(double x,double y,double bottom,double right,double splitRatio) {
     if(ratio==splitRatio && leftInset==x && rightInset==right && topInset==y && bottomInset==bottom && !NSEqualRects(slot,NSZeroRect))return;
     ratio=splitRatio;leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
     placePanes();
 }
-void fullbleed_document(NSString *path){document=path;}
 Key fullbleed_access_level(void){return agentAccess;}
 // Let Foundation preserve macOS save semantics, including permissions and
 // metadata handling. Blood checks the saved bytes before authorizing this write.
@@ -264,10 +213,9 @@ void fullbleed_configure(NSDictionary *cmd){
     configureEditor(cmd);
 }
 void fullbleed_finish(void) {
-    setAgentAccess(0);
+    fullbleed_set_agent_access(0);
     if (floating) setPane(@"");
     window.delegate=oldDelegate;
-    objc_autoreleasePoolPop(pool);
 }
 NSString *fullbleed_string(STR(value)) NS_RETURNS_NOT_RETAINED;
 NSString *fullbleed_string(STR(value)){return READ(value);}

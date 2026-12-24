@@ -19,11 +19,13 @@ priv fn discover_palettes(bundle:str,folder:str) -> Vec<Theme> needs {std.sys.Fs
     move library
 }
 
-@export("fullbleed_themes")
-pub fn local_palettes(bundle:[u8],folder:[u8]) -> u64 {
-    let root=std.text.from_utf8_slice(bundle) ?? return 0
-    let path=std.text.from_utf8_slice(folder) ?? return 0
-    provide {Mac,std.sys.SystemFs} {Mac.copy_json(std.json.encode(discover_palettes(root,path)))}
+@export("fullbleed_local_themes")
+pub fn local_palettes() -> Cocoa {
+    provide {Mac,Foundation,std.sys.SystemFs} {
+        let bundle=cocoa_text(Foundation.path(Mac.resources()))
+        let path=cocoa_text(Foundation.path(Mac.theme_folder()))
+        Foundation.json_value(std.json.encode(discover_palettes(bundle,path)))
+    }
 }
 
 // Create exclusively, so an existing file is never overwritten and rollback
@@ -48,8 +50,8 @@ priv fn save_palettes(paths:Vec<str>,entries:Vec<Theme>) -> str needs {std.sys.F
     ""
 }
 
-priv fn write_palettes(entries:Vec<Theme>) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
-    let folder=read(Mac.theme_folder())
+priv fn write_palettes(entries:Vec<Theme>) -> str needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
+    let folder=cocoa_text(Foundation.path(Mac.theme_folder()))
     if folder.is_empty() {return "Could not locate the Themes folder."}
     let paths:Vec<str> =[]
     for entry in entries {

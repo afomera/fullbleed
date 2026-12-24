@@ -1,6 +1,14 @@
+static void testInactive(void){
+    if(NSApp.active){fprintf(stderr,"TEST FAIL offscreen app already active\n");_exit(1);}
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
+        usingBlock:^(NSNotification *note){
+            fprintf(stderr,"TEST FAIL offscreen app activated\n");
+            _exit(1);
+        }];
+}
 static NSDictionary *galleryTheme(NSString *url){return [galleryOffer(url)[@"palettes"] firstObject];}
 static void applyGalleryTheme(NSDictionary *entry){enqueue(@{@"op":@"installThemes",@"themes":@[entry]});}
-static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":themes(),@"dark":@(dark())});}
+static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":fullbleed_local_themes(),@"dark":@(dark())});}
 #include "scroll.m"
 // Compare visible capital tops, including the clip view's scroll position.
 static CGFloat firstCapitalTop(NativeText *text){
@@ -431,7 +439,7 @@ static void smoke(int step){
             CHECK(fabs(firstCapitalTop(sourceText)-firstCapitalTop(pageText))<=1,"split top after zoom");
             fprintf(stderr,"TEST PASS\n");return;
         case 95:{
-            NSString *root=[document.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Writing"];
+            NSString *root=[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Writing"];
             folderStyles[[root stringByAppendingPathComponent:@"Notes"]]=@{@"symbol":@"archivebox",@"tint":@"#d8ab21"};
             folderStyles[[root stringByAppendingPathComponent:@"Projects"]]=@{@"symbol":@"paintbrush",@"tint":@"#9762dc"};
             folderStyles[[root stringByAppendingPathComponent:@"Research"]]=@{@"symbol":@"graduationcap",@"tint":@"#57b863"};
@@ -494,7 +502,7 @@ static void smoke(int step){
             [window setContentSize:NSMakeSize(840,640)];break;
         }
         case 104:
-            CHECK(!locations.count && [NSFileManager.defaultManager fileExistsAtPath:document],"unpin preserves the file");
+            CHECK(!locations.count && [NSFileManager.defaultManager fileExistsAtPath:pathForImages],"unpin preserves the file");
             CHECK(NSWidth(slot)>=440 && rightInset>=184 && leftInset>=184,"protect editor width");
             ACT(@"sidebar");ACT(@"outline");break;
         case 105:
@@ -722,12 +730,12 @@ static void smoke(int step){
             CHECK(![preferences[@"start_screen"] boolValue] && [mode isEqual:@"start"],"opt out");
             sidebarClick(window.contentView.bounds.size.width/2,window.contentView.bounds.size.height/2+16);break;
         case 153:
-            CHECK([mode isEqual:@"write"] && window.firstResponder==sourceText && !s.length && !document.length,"new blank draft");
+            CHECK([mode isEqual:@"write"] && window.firstResponder==sourceText && !s.length && !pathForImages.length,"new blank draft");
             fprintf(stderr,"TEST PASS\n");return;
         case 155:
             sidebarClick(window.contentView.bounds.size.width/2+115,window.contentView.bounds.size.height/2-96);break;
         case 156:
-            CHECK([mode isEqual:@"split"] && [s hasPrefix:@"# Editor test"] && [document.lastPathComponent isEqual:@"Field Notes.md"],"open recent");
+            CHECK([mode isEqual:@"split"] && [s hasPrefix:@"# Editor test"] && [pathForImages.lastPathComponent isEqual:@"Field Notes.md"],"open recent");
             fprintf(stderr,"TEST PASS\n");return;
         case 157:
             CHECK(onSettingsPage(@"General") && ![preferences[@"start_screen"] boolValue],"startup switch");
@@ -750,21 +758,21 @@ static void smoke(int step){
             CHECK(!err,"send theme event");break;
         }
         case 161:
-            CHECK(window.attachedSheet && themes().count==2,"confirm before import");
+            CHECK(window.attachedSheet && fullbleed_local_themes().count==2,"confirm before import");
             SHOT("gallery-confirm");break;
         case 162:
             [window endSheet:window.attachedSheet returnCode:NSAlertFirstButtonReturn];break;
         case 163:{
             CHECK([appearance isEqual:@"Tokyo Night"] && [palette[@"editor"] isEqual:@"#1a1b26"],"apply theme");
             applyGalleryTheme(galleryTheme(@"fullbleed://theme/tokyo-night"));
-            CHECK(themes().count==3,"repeat link");
+            CHECK(fullbleed_local_themes().count==3,"repeat link");
             offerTheme(@"fullbleed://theme/nord");break;
         }
         case 164:
             CHECK(window.attachedSheet,"second theme");
             [window endSheet:window.attachedSheet returnCode:NSAlertSecondButtonReturn];break;
         case 165:
-            CHECK([s isEqual:original] && [appearance isEqual:@"Tokyo Night"] && themes().count==3,"cancel leaves theme and document alone");
+            CHECK([s isEqual:original] && [appearance isEqual:@"Tokyo Night"] && fullbleed_local_themes().count==3,"cancel leaves theme and document alone");
             SHOT("gallery-installed");break;
         case 166:
             testSettings(@"open");testSettings(@"Appearance");break;
@@ -777,17 +785,17 @@ static void smoke(int step){
             CHECK(!window.attachedSheet,"reject unknown family keys");
             offerTheme(@"fullbleed://family/github");break;
         case 201:
-            CHECK(window.attachedSheet && themes().count==3,"confirm family before installing");
+            CHECK(window.attachedSheet && fullbleed_local_themes().count==3,"confirm family before installing");
             SHOT("family-confirm");break;
         case 202:
             [window endSheet:window.attachedSheet returnCode:NSAlertSecondButtonReturn];break;
         case 203:
-            CHECK(themes().count==3 && [appearance isEqual:@"Tokyo Night"],"cancel family");
+            CHECK(fullbleed_local_themes().count==3 && [appearance isEqual:@"Tokyo Night"],"cancel family");
             offerTheme(@"fullbleed://family/github");break;
         case 204:
             [window endSheet:window.attachedSheet returnCode:NSAlertFirstButtonReturn];break;
         case 205:
-            CHECK(themes().count==5 && [appearance isEqual:@"System"] && [palette[@"name"] isEqual:@"GitHub Light"],"family applies light theme");
+            CHECK(fullbleed_local_themes().count==5 && [appearance isEqual:@"System"] && [palette[@"name"] isEqual:@"GitHub Light"],"family applies light theme");
             CHECK([preferences[@"light_theme"] isEqual:@"GitHub Light"] && [preferences[@"dark_theme"] isEqual:@"GitHub Dark"],"pair menus");
             SHOT("settings-family");break;
         case 206:
@@ -817,7 +825,7 @@ static void smoke(int step){
             enqueue(@{@"op":@"installThemes",@"themes":pair});break;
         }
         case 214:{
-            CHECK(themes().count==6,"repeat family reuses files");
+            CHECK(fullbleed_local_themes().count==6,"repeat family reuses files");
             NSMutableDictionary *edited=[galleryTheme(@"fullbleed://theme/github-light") mutableCopy];
             edited[@"ink"]=@"#010203";
             applyGalleryTheme(edited);break;
@@ -829,7 +837,7 @@ static void smoke(int step){
             applyGalleryTheme(edited);break;
         }
         case 216:{
-            CHECK([appearance isEqual:@"GitHub Light 2"] && themes().count==7,"reuse suffixed install");
+            CHECK([appearance isEqual:@"GitHub Light 2"] && fullbleed_local_themes().count==7,"reuse suffixed install");
             enqueue(@{@"op":@"pair",@"text":@"System",@"prefs":@{@"light_theme":@"Missing Light",@"dark_theme":@"Dracula"},@"dark":@(dark())});
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];break;
         }

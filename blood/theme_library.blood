@@ -50,13 +50,13 @@ priv struct ThemeSnapshot {local:Vec<Theme>,stock:Vec<Theme>,rules:Vec<ContrastR
 priv struct ThemeRequest {draft:Option<Theme> = .None,error:str=""}
 
 // All install entry points use the same conflict rules and rollback boundary.
-priv fn install_themes(local:Vec<Theme>,incoming:Vec<Theme>) -> ThemeInstall needs {Mac,std.sys.Fs,std.sys.Random} {
+priv fn install_themes(local:Vec<Theme>,incoming:Vec<Theme>) -> ThemeInstall needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
     let plan=theme_install(local,incoming) ?? return ThemeInstall {writes:[],names:[],error:"Invalid theme."}
     if !plan.writes.is_empty() {plan.error=write_palettes(plan.writes)}
     move plan
 }
 
-priv fn save_palette(library:Vec<Theme>,draft:Theme,name:str) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
+priv fn save_palette(library:Vec<Theme>,draft:Theme,name:str) -> str needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
     let plan=std.json.decode<ThemeRequest>(theme_save(library,draft,name)) ?? return "Invalid theme."
     let entry=plan.draft ?? return plan.error
     let entries:Vec<Theme> =[entry]
