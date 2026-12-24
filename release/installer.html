@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>FullBleed disk image background</title>
+<style>
+@font-face{font-family:Atlas;src:url(../site/fonts/AtlasSans-Variable.ttf);font-weight:100 950}
+@font-face{font-family:Serif;src:url(../site/fonts/AtlasSerif-Italic-Variable.ttf);font-weight:100 950;font-style:italic}
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#121114;color:#faf6ef;font:16px Atlas,sans-serif}
+main{position:relative;width:660px;height:420px;background:radial-gradient(ellipse at 79% 6%,#36101888,transparent 41%),linear-gradient(#171519,#100f11);overflow:hidden}
+main:before,main:after{content:"";position:absolute;inset:145px -10px -15px;background:#d81f3c;transform:rotate(-1.1deg)}
+main:after{top:150px;background:linear-gradient(105deg,#faf8f3,#efe9e0);transform:rotate(.45deg)}
+#art{position:absolute;right:23px;top:8px;width:215px;transform:rotate(-5deg);z-index:1}
+h1{position:absolute;left:45px;top:36px;font:810 62px/1 Atlas,sans-serif;margin:0;letter-spacing:-.078em}
+h1 span,em{color:#ff4058}
+p{position:absolute;left:49px;top:105px;font-size:23px;font-weight:610;letter-spacing:-.05em;margin:0}
+em{font:italic 530 25px/1 Serif;letter-spacing:-.055em}
+.arrow,footer,.rule,.cross{position:absolute;z-index:1}
+.arrow{left:247px;top:204px;fill:#cb1938}
+footer{left:0;width:100%;top:337px;text-align:center;font-size:17px;color:#54474a;letter-spacing:-.025em}
+strong{font-weight:660;color:#1a1417}
+.rule{top:323px;left:44px;width:572px;border-top:1px solid #24121733}
+.cross{top:316px;color:#cb1938}
+.cross:last-child{right:30px}
+.cross:first-child{left:30px}
+</style>
+<main>
+  <div id="art"></div>
+  <h1>FullBleed<span>.</span></h1>
+  <p>Bloody good <em>Markdown.</em></p>
+  <svg class="arrow" width="166" height="44" viewBox="0 0 166 44" fill="#ff4058">
+    <path d="M1 24Q65 9 147 21L139 10Q149 17 165 23L139 35L147 25Q69 15 1 24Z"/>
+  </svg>
+  <div class="rule"></div>
+  <div aria-hidden="true">
+    <svg class="cross" height="14" width="14"><path stroke="currentColor" d="M7 1v12M1 7h12"/></svg>
+    <svg class="cross" height="14" width="14"><path stroke="currentColor" d="M7 1v12M1 7h12"/></svg>
+  </div>
+  <footer>Drag <strong>FullBleed</strong> to <strong>Applications</strong> to install.</footer>
+</main>
+</html>

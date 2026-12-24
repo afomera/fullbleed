@@ -45,7 +45,7 @@ Click any swatch in **Appearance → Theme builder** to drag the hue and color m
 
 Browse [Themes](https://fullbleed.app/themes/) or use **Settings → Appearance → Browse Themes**. Choose **Open in FullBleed** and confirm **Use Theme**. Choose **Install family** for two variants and confirm **Use Family**. Links use built-in IDs such as `fullbleed://theme/tokyo-night` or `fullbleed://family/github`. The app resolves it offline and keeps local edits if a theme name is already taken. To install manually, download the JSON file, move it into the themes folder, and click Reload.
 
-The gallery and release share [palettes](site/themes/palettes.json), [family mappings](site/themes/families.json) and [contrast checks](site/themes/contrast.json). After editing it, run `make test` to check palette fields and text contrast, then `make download` to package the new catalog with the app.
+The gallery and release share [palettes](site/themes/palettes.json), [family mappings](site/themes/families.json) and [contrast checks](site/themes/contrast.json). After editing the catalog, run `make test` to check palette fields and text contrast, then `make build` to package it with the app.
 
 - **General** lets you turn **Show start screen on launch** back on, set the default application, control remote images and manage local agent access. The CLI path and MCP configuration can be copied here.
 - **Appearance** lets you select a fixed theme or follow macOS with **System**. Choose light and dark themes independently from the bundled gallery and installed palettes. FullBleed remembers both when you switch to a fixed theme. A missing variant falls back to the built-in color scheme for that side.
@@ -126,6 +126,6 @@ The bundle ID is `app.fullbleed`. The first launch imports previous FullBleed pr
 
 See the [launch film guide](launch/README.md) to refresh the native editor footage, render the movie and generate both animated banner editions.
 
-- Run `make download` to package the signed app in `site/downloads` and update all installed-size labels using the bundle’s total file size in decimal MB. The archive stays out of Git. This development build is ad hoc signed and has not been notarized.
+- Run `make dmg` for a local installer preview. For distribution, see [Signing and notarizing FullBleed](release/README.md). Use `make release` to create the signed, stapled DMG and stage the website download. Neither command publishes anything to GitHub.
 - Run `make screenshots` from a graphical session to capture all four modes in dark and light. Each capture waits for the correct view and resets both scroll positions. Supply `SHOT_ARGS="--themes dark --modes split preview"` for a subset. Use `python3 tests/screenshots.py --themes /path/to/Theme.json --output .build/shots` to try a custom palette with an existing build.
 - Run `python3 -m http.server 4182 --bind 127.0.0.1 --directory site` to preview [the site](http://127.0.0.1:4182/). Click the pages to riffle them, or pull and release the dot in the nib. Space launches it while the illustration has keyboard focus.

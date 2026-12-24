@@ -8,6 +8,7 @@ extras/target/
 __pycache__/
 *.pyc
 site/downloads/
+/release.local.mk
 TestThemes/
 # Local editable copies of the examples
 /FullBleed Playground.md

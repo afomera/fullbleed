@@ -1,4 +1,5 @@
-BLOOD ?= blood
+PINNED_BLOOD := $(HOME)/.blood/toolchains/v0.0.22/blood
+BLOOD ?= $(if $(wildcard $(PINNED_BLOOD)),$(PINNED_BLOOD),blood)
 RELEASE_FLAGS := --release --opt z
 APP ?= FullBleed.app
 GRAMMAR := blood/.blood/syntax/rules.h
@@ -84,11 +85,17 @@ finder-test: build
 	/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(CURDIR)/$(APP)"
 	swift -module-cache-path .build/modules tests/finder.swift
 
-.PHONY: download screenshots
-download: build
-	mkdir -p site/downloads
-	ditto -c -k --keepParent $(APP) site/downloads/FullBleed-0.1-arm64.zip
-	python3 app_size.py "$(APP)"
+-include release.local.mk
+export SIGN_IDENTITY NOTARY_KEYCHAIN_PROFILE NOTARY_TIMEOUT BLOOD
+.PHONY: dmg dmg-art sign notarize release download screenshots
+dmg sign notarize download:
+	bash release/release.sh $@
+
+release: test
+	bash release/release.sh release
+
+dmg-art:
+	node release/artwork.mjs
 
 screenshots: build
 	python3 tests/screenshots.py $(SHOT_ARGS)
