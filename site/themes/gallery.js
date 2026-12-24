@@ -119,6 +119,8 @@ function showPreview(name, palettes) {
 }
 function addCard(slug, palette) {
   const card = cardFor(palette)
+  // Family names can differ from their members, e.g. IntelliJ and Darcula.
+  card.dataset.family = pairs.get(slug)?.name || ''
   card.querySelector('.sample').onclick = () => {
     styleSample(preview, palette)
     links(preview, slug, palette)
@@ -174,7 +176,7 @@ function filter() {
   const cards = paired ? families : singles
   if (gallery.firstElementChild !== cards[0]) gallery.replaceChildren(...cards)
   for (const card of gallery.children) {
-    const names = card.querySelector('h2').textContent + ' ' + (card.dataset.variants || '')
+    const names = [card.querySelector('h2').textContent, card.dataset.variants, card.dataset.family].join(' ')
     card.hidden = (!paired && tone !== 'all' && tone !== card.dataset.tone) ||
       !normalize(names).includes(normalize(search.value))
     if (!card.hidden) visible++
@@ -183,13 +185,20 @@ function filter() {
   statusLine.textContent = visible ? visible + unit : 'No matching themes. Try another name or filter.'
   statusLine.classList.toggle('visually-hidden', visible > 0)
 }
+function selectFilter() {
+  tone = [...filters].find(button => '#' + button.dataset.filter === location.hash)?.dataset.filter || 'all'
+  for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.filter === tone))
+  filter()
+}
 for (const button of filters) {
   button.onclick = () => {
-    tone = button.dataset.filter
-    for (const other of filters) other.setAttribute('aria-pressed', String(other === button))
-    filter()
+    const url = new URL(location.href)
+    url.hash = button.dataset.filter === 'all' ? '' : button.dataset.filter
+    history.replaceState(null, '', url)
+    selectFilter()
   }
 }
+window.addEventListener('hashchange', selectFilter)
 search.oninput = filter
 
 async function loadGallery() {
@@ -220,7 +229,7 @@ async function loadGallery() {
     strip.style.setProperty('--angle', (i * 27 - 55) + 'deg')
     document.querySelector('.fan').append(strip)
   }
-  filter()
+  selectFilter()
 }
 loadGallery().catch(() => {
   statusLine.textContent = 'Couldn’t load the themes. Refresh the page to try again.'

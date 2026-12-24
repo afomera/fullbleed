@@ -5,5 +5,20 @@
   "rose-pine": { "name": "Rosé Pine", "light": "rose-pine-dawn", "dark": "rose-pine" },
   "solarized": { "name": "Solarized", "light": "solarized-light", "dark": "solarized-dark" },
   "gruvbox": { "name": "Gruvbox", "light": "gruvbox-light", "dark": "gruvbox-dark" },
-  "one": { "name": "One", "light": "one-light", "dark": "one-dark" }
+  "one": { "name": "One", "light": "one-light", "dark": "one-dark" },
+  "ayu": { "name": "Ayu", "light": "ayu-light", "dark": "ayu-mirage" },
+  "everforest": { "name": "Everforest", "light": "everforest-light", "dark": "everforest-dark" },
+  "kanagawa": { "name": "Kanagawa", "light": "kanagawa-lotus", "dark": "kanagawa-wave" },
+  "flexoki": { "name": "Flexoki", "light": "flexoki-light", "dark": "flexoki-dark" },
+  "night-owl": { "name": "Night Owl", "light": "light-owl", "dark": "night-owl" },
+  "nightfox": { "name": "Nightfox", "light": "dayfox", "dark": "nightfox" },
+  "tomorrow": { "name": "Tomorrow", "light": "tomorrow", "dark": "tomorrow-night" },
+  "horizon": { "name": "Horizon", "light": "horizon-light", "dark": "horizon-dark" },
+  "material": { "name": "Material", "light": "material-lighter", "dark": "material-palenight" },
+  "vitesse": { "name": "Vitesse", "light": "vitesse-light", "dark": "vitesse-dark" },
+  "papercolor": { "name": "PaperColor", "light": "papercolor-light", "dark": "papercolor-dark" },
+  "bluloco": { "name": "Bluloco", "light": "bluloco-light", "dark": "bluloco-dark" },
+  "xcode": { "name": "Xcode", "light": "xcode-light", "dark": "xcode-dark" },
+  "vs-code": { "name": "VS Code", "light": "vs-code-light-plus", "dark": "vs-code-dark-plus" },
+  "intellij": { "name": "IntelliJ", "light": "intellij-light", "dark": "darcula" }
 }
