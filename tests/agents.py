@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 from smoke import test_app
+import socket
 import subprocess
 import tempfile
 import time
@@ -76,11 +77,25 @@ def result(response):
     return json.loads(response['result']['content'][0]['text'])
 
 
+def request(env, payload):
+    # Exercise the editor's request boundary independently of client validation.
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(10)
+        client.connect(env['FULLBLEED_SOCKET'])
+        client.sendall(payload)
+        client.shutdown(socket.SHUT_WR)
+        with client.makefile('rb') as stream:
+            return json.load(stream)
+
+
 with editor(1, blank=True) as (cli,env,program):
     tab=cli('list')['tabs'][0]
     assert tab['name']=='Untitled.md' and not tab['path'] and not tab['dirty'],tab
     assert 'Read only' in cli('new',fail=True)
     assert 'Read only' in cli('theme-create','--base','Dark','--name','Nope',fail=True)
+    assert 'Read only' in request(env,b'{"op":"new"}')['error']
+    assert 'Read only' in request(env,b'{"op":"append","text":"changed"}')['error']
+    assert cli('read')['text']==''
     with mcp(env,program,True) as call:
         assert call('new')['result']['isError']
         assert call('theme_pair',light='Light',dark='Dark')['result']['isError']
@@ -89,6 +104,9 @@ with editor(1, blank=True) as (cli,env,program):
 
 with editor(2) as (cli,env,program):
     original=cli('read')
+    for payload in (b'{',b'[]',b'{"op":"activate","id":true}',b'{"op":"activate","id":0}'):
+        assert 'error' in request(env,payload)
+    assert cli('read')==original
     with mcp(env,program,False) as call:
         assert 'error' in call('new')
         assert 'error' in call('theme_create',name='Nope',base='Light')
