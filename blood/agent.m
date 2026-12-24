@@ -42,13 +42,12 @@ static dispatch_source_t listener;
 
 static NSUInteger agentSerial;
 static int agentClient=-1;
-static NSDictionary *agentRequest;
+static NSData *agentRequest;
 static NSString *agentPath;
 static NSDictionary *failure(NSString *reason) {return @{@"error":reason};}
 
-static void replyTo(int fd,NSDictionary *result) {
+static void replyBytes(int fd,NSData *bytes) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        NSData *bytes=[NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
         NSUInteger at=0;
         while (at<bytes.length) {
             ssize_t n=send(fd,(const char *)bytes.bytes+at,bytes.length-at,0);
@@ -58,6 +57,9 @@ static void replyTo(int fd,NSDictionary *result) {
         close(fd);
     });
 }
+static void replyTo(int fd,NSDictionary *result) {
+    replyBytes(fd,[NSJSONSerialization dataWithJSONObject:result options:0 error:nil]);
+}
 static BOOL currentAgent(NSUInteger serial) {
     return serial==agentSerial && agentClient>=0;
 }
@@ -66,63 +68,28 @@ static void answer(NSUInteger serial,NSDictionary *result) {
     replyTo(agentClient,result);
     agentClient=-1;agentRequest=nil;
 }
-static void agentResponse(NSDictionary *cmd) {
-    NSUInteger serial=[cmd[@"index"] unsignedIntegerValue];
-    if (!currentAgent(serial)) return;
-    NSString *op=cmd[@"op"];
-    if ([op isEqual:@"agentMissing"]) {answer(serial,failure(@"Tab not found. List the open tabs again."));return;}
-    if ([op isEqual:@"agentBusy"]) {answer(serial,failure(@"Editor busy. Try again."));return;}
-    NSDictionary *tabs=@{@"tabs":cmd[@"tabs"],@"active":cmd[@"active"]};
-    if ([agentRequest[@"op"] isEqual:@"list"]) {answer(serial,tabs);return;}
-    NSDictionary *active=nil;
-    for (NSDictionary *tab in cmd[@"tabs"]) if ([tab[@"id"] isEqual:cmd[@"active"]]) active=tab;
-    answer(serial,nativeAgent(agentRequest,active));
+// Blood consumes the request after the editor event queue has drained.
+// Changing access, timing out or closing the socket invalidates its serial.
+Key fullbleed_agent_input(Key serial){
+    if(!currentAgent(serial))return 0;
+    buffer=agentRequest;return buffer.length;
 }
-extern Key fullbleed_agent_theme(STR(request),STR(context));
-static NSDictionary *themeAgent(NSDictionary *request) {
-    NSDictionary *catalog=galleryCatalog();
-    NSDictionary *context=@{@"local":themes(),@"stock":[catalog[@"palettes"] allValues]?:@[],
-        @"rules":catalog[@"contrast"]?:@[],@"appearance":appearance,@"active":palette[@"name"]?:@"",
-        @"light":preferences[@"light_theme"]?:@"Light",@"dark":preferences[@"dark_theme"]?:@"Dark"};
-    NSData *args=[NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
-    NSData *snapshot=[NSJSONSerialization dataWithJSONObject:context options:0 error:nil];
-    NSDictionary *plan=bloodJSON(fullbleed_agent_theme(args.bytes,args.length,snapshot.bytes,snapshot.length));
-    if(!plan)return failure(@"Invalid theme request.");
-    if(plan[@"error"])return plan;
-    if([request[@"op"] isEqual:@"theme_create"]){
-        NSString *issue=saveTheme(plan[@"palette"],plan[@"palette"][@"name"]);
-        if(issue)return failure(issue);
-        enqueue(@{@"op":@"theme",@"text":appearance,@"themes":themes(),@"dark":@(dark())});
-    }else if([request[@"op"] isEqual:@"theme_pair"]){
-        NSArray *names=installPalettes(plan[@"install"]);
-        if(names.count!=2)return failure(@"Could not install the pair.");
-        useThemePair(names[0],names[1]);
-        return @{@"appearance":@"System",@"light":names[0],@"dark":names[1]};
-    }else if([request[@"op"] isEqual:@"theme_use"]){
-        NSString *name=plan[@"appearance"]?:installPalettes(plan[@"install"]).firstObject;
-        if(!name)return failure(@"Could not install the theme.");
-        enqueue(@{@"op":@"theme",@"text":name,@"themes":themes(),@"dark":@(dark())});
-        return @{@"appearance":name};
-    }
-    return plan;
+void fullbleed_agent_reply(Key serial,STR(result)){
+    if(!currentAgent(serial))return;
+    replyBytes(agentClient,[NSData dataWithBytes:result length:resultLen]);
+    agentClient=-1;agentRequest=nil;
 }
-extern Key fullbleed_command_access(const char *,size_t);
-static void processAgent(NSUInteger serial,id request) {
-    if (!currentAgent(serial)) return;
-    if (![request isKindOfClass:NSDictionary.class]) {answer(serial,failure(@"Invalid request."));return;}
-    NSString *op=request[@"op"];
-    Key required=[op isKindOfClass:NSString.class]?fullbleed_command_access(op.UTF8String,[op lengthOfBytesUsingEncoding:NSUTF8StringEncoding]):0;
-    if(!required){answer(serial,failure(@"Unknown command."));return;}
-    if(agentAccess<required){
-        answer(serial,failure(@"Read only. Choose Read & Edit in Settings → General."));return;
-    }
-    if([op hasPrefix:@"theme"]){answer(serial,themeAgent(request));return;}
-    NSNumber *target=request[@"id"]?:@0;
-    if (![target isKindOfClass:NSNumber.class] || target.doubleValue!=target.unsignedIntValue) {
-        answer(serial,failure(@"Invalid tab ID."));return;
-    }
-    agentRequest=request;
-    enqueue(@{@"op":@"agent",@"text":op,@"line":@(serial),@"generation":target});
+Key fullbleed_agent_selection(Key tab,STR(body)){
+    if(generation.unsignedLongLongValue!=tab || sourceText.hasMarkedText || pageText.hasMarkedText ||
+        ![sourceText.string isEqual:READ(body)])return 0;
+    NSRange r=sourceText.selectedRange;
+    buffer=[NSJSONSerialization dataWithJSONObject:@{@"revision":revision,@"from":@(r.location),
+        @"to":@(NSMaxRange(r)),@"text":[sourceText.string substringWithRange:r]} options:0 error:nil];
+    return buffer.length;
+}
+Key fullbleed_agent_apply(STR(plan)){
+    applyChange(json(data(READ(plan))));
+    buffer=data(revision);return buffer.length;
 }
 static void acceptAgent(int fd) {
     int client=accept(fd,NULL,NULL);
@@ -148,8 +115,12 @@ static void acceptAgent(int fd) {
             if (n>0) [input appendBytes:buf length:n];
         } while (n>0 && input.length<=4*1024*1024);
         close(reader);
-        id request=n==0?json(input):nil;
-        dispatch_async(dispatch_get_main_queue(),^{processAgent(serial,request);});
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!currentAgent(serial))return;
+            if(n!=0 || !input.length){answer(serial,failure(@"Invalid request."));return;}
+            agentRequest=input;
+            enqueue(@{@"op":@"agent",@"line":@(serial)});
+        });
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         answer(serial,failure(@"Timed out. Read the document again before retrying."));

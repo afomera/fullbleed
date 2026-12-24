@@ -41,7 +41,42 @@ priv fn theme_save(library:Vec<Theme>,draft:Theme,title:str) -> str {
 }
 
 @derive(std.Json)
-priv struct ThemeInstall {writes:Vec<Theme>,names:Vec<str>}
+priv struct ThemeInstall {writes:Vec<Theme>,names:Vec<str>,error:str=""}
+
+@derive(std.Json)
+priv struct ThemeSnapshot {local:Vec<Theme>,stock:Vec<Theme>,rules:Vec<ContrastRule>}
+
+@derive(std.Json)
+priv struct ThemeRequest {draft:Option<Theme> = .None,error:str=""}
+
+// All install entry points use the same conflict rules and rollback boundary.
+priv fn install_themes(local:Vec<Theme>,incoming:Vec<Theme>) -> ThemeInstall needs {Mac} {
+    let plan=theme_install(local,incoming) ?? return ThemeInstall {writes:[],names:[],error:"Invalid theme."}
+    if !plan.writes.is_empty() {plan.error=read(Mac.write_palettes(std.json.encode(plan.writes)))}
+    move plan
+}
+
+priv fn save_palette(library:Vec<Theme>,draft:Theme,name:str) -> str needs {Mac} {
+    let plan=std.json.decode<ThemeRequest>(theme_save(library,draft,name)) ?? return "Invalid theme."
+    let entry=plan.draft ?? return plan.error
+    let entries:Vec<Theme> =[entry]
+    read(Mac.write_palettes(std.json.encode(entries)))
+}
+
+priv fn choose_variant(s:State,name:str,night:bool) needs {Mac} {
+    if night {Mac.theme_pair(s.prefs.light_theme,name)}
+    else {Mac.theme_pair(name,s.prefs.dark_theme)}
+}
+
+priv fn apply_themes(s:State,incoming:Vec<Theme>,variant:bool) needs {Mac} {
+    if incoming.len()!=1 && incoming.len()!=2 {return}
+    let snapshot=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return
+    let plan=install_themes(snapshot.local,incoming)
+    if !plan.error.is_empty() {send("themeError",plan.error,0);return}
+    if plan.names.len()==2 {Mac.theme_pair(plan.names[0],plan.names[1])}
+    else if variant {choose_variant(s,plan.names[0],incoming[0].dark)}
+    else {send("useTheme",plan.names[0],0)}
+}
 
 // Plan the whole batch before the host creates any files. Reserve names across
 // the batch and reuse an existing install only when all its colors match.

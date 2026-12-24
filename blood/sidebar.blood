@@ -146,3 +146,34 @@ test "sidebar opens Markdown and extensionless text but reveals media" {
     classify_file(mut row)
     assert row.reveal && row.symbol=="photo"
 }
+
+// Finder enumerates expanded folders in display order. Resolve inherited
+// colors here so two roots can show the same directory with different tints.
+priv fn classify_entries(mut entries:Vec<FileEntry>) {
+    let ancestors:Vec<str> =[]
+    for entry in mut entries {
+        while ancestors.len()>entry.depth {let _=ancestors.pop() ?? ""}
+        if entry.tint.is_empty() && !ancestors.is_empty() {entry.tint=ancestors[ancestors.len()-1].clone()}
+        if entry.folder {
+            if entry.symbol.is_empty() {
+                entry.symbol=if entry.depth==0 {"bookmark"} else {"folder"}
+            }
+            ancestors.push(entry.tint.clone())
+        } else {classify_file(mut entry)}
+    }
+}
+
+test "folder tints inherit down the tree and reset at siblings and new roots" {
+    let entries:Vec<FileEntry> =[
+        FileEntry {path:"/a",depth:0,folder:true,symbol:"",tint:"#123456"},
+        FileEntry {path:"/a/b",depth:1,folder:true,tint:"#654321",symbol:"star"},
+        FileEntry {path:"/a/b/one.md",depth:2},
+        FileEntry {path:"/a/c",depth:1,folder:true,symbol:""},
+        FileEntry {path:"/a/two.md",depth:1},
+        FileEntry {path:"/x",depth:0,folder:true,symbol:""}]
+    classify_entries(mut entries)
+    assert entries[0].symbol=="bookmark" && entries[1].symbol=="star"
+    assert entries[2].tint=="#654321" && entries[2].symbol=="doc.text"
+    assert entries[3].symbol=="folder" && entries[3].tint=="#123456"
+    assert entries[4].tint=="#123456" && entries[5].tint.is_empty()
+}

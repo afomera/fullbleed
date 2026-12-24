@@ -11,8 +11,6 @@ priv struct TabInfo {
 
 @derive(std.Json)
 priv struct AgentReply {
-    op:str="agentReply"
-    index:u64
     active:u64
     tabs:Vec<TabInfo>
 }
@@ -29,19 +27,77 @@ priv fn tab_for_id(s:State,id:u64) -> Option<u64> {
     .None
 }
 
-priv fn agent_action(mut s:State,op:str,index:u64) needs {Mac} {
+@derive(std.Json)
+priv struct AgentSelection {revision:str,from:u64,to:u64,text:str}
+
+// Every socket caller, including clients that bypass the CLI, goes through
+// the same command table before it can activate tabs, edit or install themes.
+priv fn request_error(req:std.json.Value,access:u64) -> str {
+    if !req.is_object() {return "Invalid request."}
+    let op=field_text(req,"op")
+    let .Some(tool)=tool_for(op,true) else {return "Unknown command."}
+    if access==0 || (access<2 && !tool.read_only) {return "Read only. Choose Read & Edit in Settings → General."}
+    if op=="activate" || (try req.get("id")).is_ok() {
+        let id=std.num.parse_u64(std.json.encode(req.get("id") ?? std.json.Value.Null)) ?? 0
+        if id==0 || id>4294967295 {return "Invalid tab ID."}
+    }
+    ""
+}
+
+priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac} {
+    let n=Mac.agent_input(index)
+    if n==0 {return}
+    let req=std.json.decode<std.json.Value>(read(n)) ?? std.json.Value.Null
+    let error=request_error(req,access)
+    if !error.is_empty() {Mac.agent_reply(index,problem(error));return}
+    let result=agent_dispatch(mut s,req)
+    Mac.agent_reply(index,result)
+}
+
+priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac} {
+    let op=field_text(req,"op")
+    if op.starts_with("theme") {return agent_theme(s,req)}
     if op=="new" {file_action(mut s,"newTab","")}
     if op=="activate" {
-        let .Some(i)=tab_for_id(s,s.action_target) else {send("agentMissing","",index);return}
+        let id=std.num.parse_u64(std.json.encode(req.get("id") ?? std.json.Value.Null)) ?? 0
+        let .Some(i)=tab_for_id(s,id) else {return problem("Tab not found. List the open tabs again.")}
         activate(mut s,i)
         enter_editor(mut s)
         display(mut s)
     }
-    let tabs:Vec<TabInfo> = []
-    for i in 0..s.others.len()+1 {
-        tabs.push(if i==s.active {tab_info(s.doc)} else {tab_info(s.others[other(s,i)])})
+    if op=="list" {
+        let tabs:Vec<TabInfo> = []
+        for i in 0..s.others.len()+1 {
+            tabs.push(if i==s.active {tab_info(s.doc)} else {tab_info(s.others[other(s,i)])})
+        }
+        return std.json.encode(AgentReply {active:s.doc.generation,tabs:move tabs})
     }
-    Mac.send(std.json.encode(AgentReply {index,active:s.doc.generation,tabs:move tabs}))
+    let d=s.doc
+    let id=d.generation
+    let sel=std.json.decode<AgentSelection>(read(Mac.agent_selection(id,d.source))) ?? return problem("Editor changed or busy. Read again.")
+    if op=="read" || op=="new" || op=="activate" {
+        let result="{\"id\":$id,\"name\":${quote_json(d.name)},\"path\":${quote_json(d.path)},\"dirty\":${std.json.encode(d.dirty)},\"revision\":${quote_json(sel.revision)}"
+        if op=="read" {
+            result.push(",\"text\":${quote_json(d.source)},\"selection\":{\"from\":${sel.from},\"to\":${sel.to},\"text\":${quote_json(sel.text)}}")
+        }
+        result.push("}")
+        return move result
+    }
+    let plan=agent_plan(d.source,sel.revision,req,sel.from,sel.to-sel.from)
+    let change=std.json.decode<Change>(plan) ?? return plan
+    let length=units(d.source)-change.length+units(change.text)
+    let version=read(Mac.agent_apply(plan))
+    "{\"id\":$id,\"revision\":${quote_json(version)},\"length\":$length}"
+}
+
+test "direct socket callers cannot bypass tool permissions or supply malformed IDs" {
+    for raw in ["{\"op\":\"new\"}","{\"op\":\"theme_create\"}","{\"op\":\"append\"}"] {
+        let req=std.json.decode<std.json.Value>(raw) ?? {assert false;return}
+        assert request_error(req,1).contains("Read only") && request_error(req,2).is_empty()
+    }
+    for raw in ["[]","{\"op\":\"unknown\"}","{\"op\":\"activate\",\"id\":true}","{\"op\":\"activate\",\"id\":4294967296}"] {
+        assert !request_error(std.json.decode<std.json.Value>(raw) ?? std.json.Value.Null,2).is_empty()
+    }
 }
 
 test "agent tab IDs follow drafts across moves and become invalid on close" {
@@ -81,13 +137,6 @@ priv fn agent_plan(body:str,revision:str,request:std.json.Value,caret:u64,select
     std.json.encode(plan)
 }
 
-@export("fullbleed_agent_edit")
-pub fn agent_edit(body:[u8],revision:[u8],request:[u8],caret:u64,selected:u64) -> u64 {
-    let args=std.json.decode_bytes<std.json.Value>(request) ?? return 0
-    let result=agent_plan(std.text.from_utf8_slice(body) ?? return 0,std.text.from_utf8_slice(revision) ?? return 0,args,caret,selected)
-    provide {Mac} {Mac.copy_json(result)}
-}
-
 test "agent replacements reject stale or ambiguous edits and track emoji" {
     let request=std.json.decode<std.json.Value>("{\"op\":\"replace\",\"revision\":\"r\",\"find\":\"aa\",\"text\":\"😀x\"}") ?? return
     assert agent_plan("aaa","r",request,3,0).contains("exactly once")
@@ -97,26 +146,16 @@ test "agent replacements reject stale or ambiguous edits and track emoji" {
     assert plan.start==2 && plan.caret==5 && plan.selected==1
 }
 
-// The listener supplies a snapshot. Only the host can commit an install,
-// so a rejected request or a preview never changes the user's theme.
-@derive(std.Json)
-priv struct AgentThemes {
-    local:Vec<Theme>
-    stock:Vec<Theme>
-    rules:Vec<ContrastRule>
-    appearance:str
-    active:str
-    light:str="Light"
-    dark:str="Dark"
-}
-
 @derive(std.Json)
 priv struct ThemeInfo {name:str,dark:bool,installed:bool}
 
 @derive(std.Json)
 priv struct ThemeListing {themes:Vec<ThemeInfo>,appearance:str,active:str,light:str,dark:str}
 
-priv fn agent_theme(req:std.json.Value,state:AgentThemes) -> str {
+priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac} {
+    let state=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return problem("Cannot read theme library.")
+    let active=s.themes[s.theme].name.clone()
+    let appearance=if s.system {"System"} else {active.clone()}
     let op=field_text(req,"op")
     let library=theme_library(state.local,state.stock)
     if op=="themes" {
@@ -124,8 +163,8 @@ priv fn agent_theme(req:std.json.Value,state:AgentThemes) -> str {
         for t in library {
             items.push(ThemeInfo {name:t.name.clone(),dark:t.dark,installed:named_theme(state.local,t.name).is_some()})
         }
-        return std.json.encode(ThemeListing {themes:move items,appearance:state.appearance.clone(),
-            active:state.active.clone(),light:state.light.clone(),dark:state.dark.clone()})
+        return std.json.encode(ThemeListing {themes:move items,appearance,active,
+            light:s.prefs.light_theme.clone(),dark:s.prefs.dark_theme.clone()})
     }
     if op=="theme_pair" {
         let err=problem("Choose one light theme and one dark theme from themes.")
@@ -133,14 +172,20 @@ priv fn agent_theme(req:std.json.Value,state:AgentThemes) -> str {
         let .Some(night)=named_theme(library,field_text(req,"dark")) else {return err}
         if day.dark || !night.dark {return err}
         let install:Vec<Theme> = [day,night]
-        return "{\"install\":${std.json.encode(install)}}"
+        let plan=install_themes(state.local,install)
+        if !plan.error.is_empty() {return problem(plan.error)}
+        Mac.theme_pair(plan.names[0],plan.names[1])
+        return "{\"appearance\":\"System\",\"light\":${quote_json(plan.names[0])},\"dark\":${quote_json(plan.names[1])}}"
     }
     let name=field_text(req,"name")
     if op=="theme_use" {
-        if name=="System" {return "{\"appearance\":\"System\"}"}
+        if name=="System" {send("useTheme",name,0);return "{\"appearance\":\"System\"}"}
         let .Some(item)=named_theme(library,name) else {return problem("Unknown theme. Use themes to list names.")}
         let install:Vec<Theme> = [item]
-        return "{\"install\":${std.json.encode(install)}}"
+        let plan=install_themes(state.local,install)
+        if !plan.error.is_empty() {return problem(plan.error)}
+        send("useTheme",plan.names[0],0)
+        return "{\"appearance\":${quote_json(plan.names[0])}}"
     }
     if op!="theme_preview" && op!="theme_create" {return problem("Unknown theme command.")}
     let .Some(base)=named_theme(library,field_text(req,"base")) else {return problem("Choose a base from themes.")}
@@ -156,13 +201,12 @@ priv fn agent_theme(req:std.json.Value,state:AgentThemes) -> str {
         palette.push(k,colors.get(k) ?? (theme.get(k) ?? return err))
     }
     let draft=std.json.encode(palette.finish())
-    let checks=theme_checks(std.json.decode<Theme>(draft) ?? return err,state.rules)
+    let item=std.json.decode<Theme>(draft) ?? return err
+    let checks=theme_checks(item,state.rules)
+    if op=="theme_create" {
+        let issue=save_palette(library,item,item.name)
+        if !issue.is_empty() {return problem(issue)}
+        send("reloadThemes","",0)
+    }
     "{\"palette\":$draft,\"contrast\":${std.json.encode(checks)}}"
-}
-
-@export("fullbleed_agent_theme")
-pub fn agent_theme_request(raw:[u8],context:[u8]) -> u64 {
-    let req=std.json.decode_bytes<std.json.Value>(raw) ?? return 0
-    let state=std.json.decode_bytes<AgentThemes>(context) ?? return 0
-    provide {Mac} {Mac.copy_json(agent_theme(req,state))}
 }

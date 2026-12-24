@@ -1,7 +1,15 @@
 // Keep typing in the document. Escape or an unmatched query leaves the text
 // untouched, so a line starting with a path is still normal Markdown.
-extern Key fullbleed_quick_items(STR(line));
-extern Key fullbleed_quick_move(STR(line),Key,bool);
+extern Key fullbleed_quick_items(STR(line),bool,Key *,size_t);
+extern void fullbleed_overlay_frame(double *,size_t,STR(kind),Key);
+extern Key fullbleed_quick_step(STR(line),bool,Key,double,double,Key,Key,Key);
+extern void fullbleed_quick_draw(Key,Key,Key,Key,Key);
+static NSRect overlayFrame(NSRect anchor,NSRect bounds,NSString *kind,NSUInteger count){
+    double f[]={NSMinX(anchor),NSMinY(anchor),NSWidth(anchor),NSHeight(anchor),
+                NSMinX(bounds),NSMinY(bounds),NSWidth(bounds),NSHeight(bounds)};
+    fullbleed_overlay_frame(f,8,FB_TEXT(kind),count);
+    return NSMakeRect(f[0],f[1],f[2],f[3]);
+}
 @interface SlashMenu:NSView
 @property NSArray *items;
 @property NSInteger index,cols,rows;
@@ -16,29 +24,48 @@ static SlashMenu *quick;
 static BOOL quickPending;
 static void dismissQuick(void){[quick removeFromSuperview];quick=nil;}
 static void setQuickFence(NSRange);
-static void acceptQuick(void){
-    if(!quick || ![quick.version isEqual:revision]){dismissQuick();return;}
-    NSString *op=quick.items[quick.index][2];
-    NSRange range=quick.query;
-    if([op isEqual:@"table"] && !quick.cols){
-        quick.cols=quick.rows=3;
-        [quick place];return;
+static BOOL quickEvent(BOOL pointer,NSUInteger key,NSPoint p){
+    if(!quick)return NO;
+    if(![quick.version isEqual:revision]){dismissQuick();return NO;}
+    NSString *line=[sourceText.string substringWithRange:quick.query];
+    NSDictionary *step=bloodJSON(fullbleed_quick_step(FB_TEXT(line),pointer,key,p.x,p.y,quick.index,quick.cols,quick.rows));
+    NSString *op=step[@"op"];
+    if(!op || [op isEqual:@"pass"])return NO;
+    if([op isEqual:@"show"]){
+        quick.index=[step[@"index"] integerValue];
+        quick.cols=[step[@"cols"] integerValue];quick.rows=[step[@"rows"] integerValue];
+        [quick place];return YES;
     }
+    NSRange range=quick.query;
     NSInteger cols=quick.cols,rows=quick.rows;
     dismissQuick();
-    if([op isEqual:@"fence"]){
-        chooseLanguage(range.location);
-        setQuickFence(range);
-    }else formatSelection(range,op,@"",YES,cols,rows);
+    if([op isEqual:@"leave"])return NO;
+    if([op isEqual:@"dismiss"])return YES;
+    if([op isEqual:@"fence"]){chooseLanguage(range.location);setQuickFence(range);}
+    else formatSelection(range,op,@"",YES,cols,rows);
+    return YES;
+}
+static void acceptQuick(void){quickEvent(NO,36,NSZeroPoint);}
+static BOOL quickKey(NSEvent *event){return quickEvent(NO,event.keyCode,NSZeroPoint);}
+
+void fullbleed_quick_box(Key x,Key y,Key w,Key h,Key radius,STR(fill),STR(stroke)){
+    NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,y,w,h) xRadius:radius yRadius:radius];
+    [ink(READ(fill)) setFill];[path fill];
+    if(strokeLen){[ink(READ(stroke)) setStroke];[path stroke];}
+}
+void fullbleed_quick_label(Key x,Key y,Key size,bool bold,STR(color),STR(text)){
+    NSFont *font=[NSFont systemFontOfSize:size weight:bold?NSFontWeightSemibold:NSFontWeightRegular];
+    [READ(text) drawAtPoint:NSMakePoint(x,y) withAttributes:@{NSForegroundColorAttributeName:ink(READ(color)),NSFontAttributeName:font}];
+}
+void fullbleed_quick_item(Key view,Key index,Key y){
+    NSArray *item=((__bridge SlashMenu *)(void *)view).items[index];
+    [symbol(item[1],item[0]) drawInRect:NSMakeRect(15,y+7,15,15) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    [item[0] drawAtPoint:NSMakePoint(41,y+6) withAttributes:@{NSForegroundColorAttributeName:ink(@"ink"),NSFontAttributeName:[NSFont systemFontOfSize:13]}];
 }
 @implementation SlashMenu
 - (BOOL)isFlipped{return YES;}
 - (void)place{
-    CGFloat h=self.cols?220:12+29*MIN(7,self.items.count);
-    CGFloat y=NSMinY(self.anchor)-h-5;
-    if(y<0)y=NSMaxY(self.anchor)+5;
-    NSSize size=self.superview.bounds.size;
-    self.frame=NSMakeRect(MAX(0,MIN(self.anchor.origin.x,size.width-230)),MAX(0,MIN(y,size.height-h)),230,h);
+    self.frame=overlayFrame(self.anchor,self.superview.bounds,self.cols?@"grid":@"slash",self.items.count);
     [self setNeedsDisplay:YES];
 }
 - (void)updateTrackingAreas{
@@ -48,10 +75,7 @@ static void acceptQuick(void){
     [self addTrackingArea:self.tracking];
 }
 - (BOOL)pointGrid:(NSEvent *)event{
-    NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
-    if(!NSPointInRect(p,NSMakeRect(15,34,200,160)))return NO;
-    self.cols=1+floor((p.x-15)/20);self.rows=1+floor((p.y-34)/20);
-    [self setNeedsDisplay:YES];return YES;
+    return quickEvent(YES,0,[self convertPoint:event.locationInWindow fromView:nil]);
 }
 - (void)mouseMoved:(NSEvent *)event{
     if(self.cols)[self pointGrid:event];
@@ -62,88 +86,35 @@ static void acceptQuick(void){
     self.dragging=NO;
 }
 - (void)drawRect:(NSRect)dirty{
-    NSBezierPath *box=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:10 yRadius:10];
-    [ink(@"panel") setFill];[box fill];[ink(@"line") setStroke];[box stroke];
-    if(self.cols){
-        NSString *title=[NSString stringWithFormat:@"%ld %@ × %ld %@",(long)self.cols,self.cols==1?@"column":@"columns",(long)self.rows,self.rows==1?@"row":@"rows"];
-        [title drawAtPoint:NSMakePoint(15,10) withAttributes:@{NSForegroundColorAttributeName:ink(@"ink"),NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]}];
-        for(int y=0;y<8;y++)for(int x=0;x<10;x++){
-            BOOL active=x<self.cols && y<self.rows;
-            NSBezierPath *cell=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(16+20*x,35+20*y,16,16) xRadius:3 yRadius:3];
-            [ink(active?@"selected":@"hover") setFill];[cell fill];
-            [ink(active?@"accent":@"line") setStroke];[cell stroke];
-        }
-        [@"Plus a header  ·  Esc to go back" drawAtPoint:NSMakePoint(15,196) withAttributes:@{NSForegroundColorAttributeName:ink(@"muted"),NSFontAttributeName:[NSFont systemFontOfSize:11]}];
-        return;
-    }
-    NSInteger first=MAX(0,self.index-6);
-    for(NSInteger i=first;i<MIN(self.items.count,first+7);i++){
-        CGFloat y=6+29*(i-first);
-        if(i==self.index){
-            [ink(@"selected") setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6,y,218,29) xRadius:6 yRadius:6] fill];
-        }
-        NSArray *item=self.items[i];
-        [symbol(item[1],item[0]) drawInRect:NSMakeRect(15,y+7,15,15) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-        [item[0] drawAtPoint:NSMakePoint(41,y+6) withAttributes:@{NSForegroundColorAttributeName:ink(@"ink"),NSFontAttributeName:[NSFont systemFontOfSize:13]}];
-    }
+    fullbleed_quick_draw((Key)(__bridge void *)self,self.items.count,self.index,self.cols,self.rows);
 }
 - (void)mouseDown:(NSEvent *)event{
-    if(self.cols){self.dragging=[self pointGrid:event];return;}
-    CGFloat y=[self convertPoint:event.locationInWindow fromView:nil].y-6;
-    NSInteger i=MAX(0,self.index-6)+(NSInteger)(y/29);
-    if(y>=0 && i<self.items.count){self.index=i;acceptQuick();}
+    BOOL grid=self.cols>0;
+    self.dragging=[self pointGrid:event] && grid;
 }
 @end
 static void updateQuick(void){
     NSRange cursor=sourceText.selectedRange;
     if(![preferences[@"slash"] boolValue] || (sourceScroll.hidden && !visual()) || cursor.length || !cursor.location || sourceText.hasMarkedText){dismissQuick();return;}
     NSString *s=sourceText.string;
-    NSUInteger first=[s lineRangeForRange:cursor].location;
-    while(first<cursor.location && ([s characterAtIndex:first]==' '||[s characterAtIndex:first]=='\t'))first++;
-    if(first>=cursor.location || cursor.location-first>24 || [s characterAtIndex:first]!='/' ||
-       (!quick && cursor.location-first!=1)){dismissQuick();return;}
+    // Avoid extracting long lines on ordinary keystrokes.
+    if(!quick && [s characterAtIndex:cursor.location-1]!='/')return;
+    NSUInteger start=[s lineRangeForRange:cursor].location;
+    NSString *line=[s substringWithRange:NSMakeRange(start,cursor.location-start)];
+    Key length=0;
+    NSArray *matches=bloodJSON(fullbleed_quick_items(FB_TEXT(line),quick!=nil,&length,1));
+    if(!matches.count){dismissQuick();return;}
+    NSRange range=NSMakeRange(cursor.location-length,length);
     if(!quick){
         for(NSDictionary *card in pageText.cards){
             NSRange body=[card[@"source"] rangeValue];
-            if(card[@"source"] && first>=body.location && first<=NSMaxRange(body)+1)return;
+            if(card[@"source"] && range.location>=body.location && range.location<=NSMaxRange(body)+1)return;
         }
     }
-    NSRange range=NSMakeRange(first,cursor.location-first);
-    NSString *query=[s substringWithRange:range];
-    NSArray *matches=bloodJSON(fullbleed_quick_items(FB_TEXT(query)));
-    if(!matches.count){dismissQuick();return;}
     NativeText *editor=visual()?pageText:sourceText;
     NSWindow *host=editor.window;
     NSRect anchor=[host.contentView convertRect:[host convertRectFromScreen:[editor firstRectForCharacterRange:editor.selectedRange actualRange:NULL]] fromView:nil];
     if(!quick){quick=[SlashMenu new];[host.contentView addSubview:quick];}
     quick.items=matches;quick.index=0;quick.query=range;quick.version=revision;
     quick.anchor=anchor;quick.cols=quick.rows=0;[quick place];
-}
-static BOOL quickKey(NSEvent *event){
-    if(!quick)return NO;
-    if(quick.cols){
-        switch(event.keyCode){
-            case 53:quick.cols=quick.rows=0;[quick place];return YES;
-            case 123:quick.cols=MAX(1,quick.cols-1);break;
-            case 124:quick.cols=MIN(24,quick.cols+1);break;
-            case 125:quick.rows=MIN(100,quick.rows+1);break;
-            case 126:quick.rows=MAX(1,quick.rows-1);break;
-            case 36:case 76:case 48:acceptQuick();return YES;
-            default:return NO;
-        }
-        [quick setNeedsDisplay:YES];return YES;
-    }
-    switch(event.keyCode){
-        case 53:dismissQuick();return YES;
-        case 36:case 76:case 48:acceptQuick();return YES;
-        case 125:case 126:{
-            if(![quick.version isEqual:revision]){dismissQuick();return YES;}
-            NSString *line=[sourceText.string substringWithRange:quick.query];
-            quick.index=fullbleed_quick_move(FB_TEXT(line),quick.index,event.keyCode==125);
-            [quick setNeedsDisplay:YES];return YES;
-        }
-        case 123:case 124:dismissQuick();break;
-    }
-    return NO;
 }

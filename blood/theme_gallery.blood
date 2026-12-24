@@ -93,25 +93,10 @@ priv fn gallery_sample(left:Theme,right:Theme) -> str {
     move svg
 }
 
-@derive(std.Json)
-priv struct ThemeRequest {
-    local:Vec<Theme> = []
-    stock:Vec<Theme> = []
-    name:str=""
-    draft:Option<Theme> = .None
-    palettes:std.json.Value=std.json.Value.Null
-    families:std.json.Value=std.json.Value.Null
-}
-
-@export("fullbleed_theme_model")
-pub fn build_theme_model(action:[u8],input:[u8]) -> u64 {
-    let op=std.text.from_utf8_slice(action) ?? return 0
-    let q=std.json.decode_bytes<ThemeRequest>(input) ?? return 0
-    let result=match op {
-        "offer"=>std.json.encode(gallery_offer(q.palettes,q.families,q.name) ?? return 0)
-        "install"=>std.json.encode(theme_install(q.local,q.stock) ?? return 0)
-        "save"=>theme_save(theme_library(q.local,q.stock),q.draft ?? return 0,q.name)
-        _=>return 0
-    }
-    provide {Mac} {Mac.copy_json(result)}
+@export("fullbleed_gallery_offer")
+pub fn offer_from_link(url:[u8],input:[u8]) -> u64 {
+    let catalog=std.json.decode_bytes<std.json.Value>(input) ?? return 0
+    let offer=gallery_offer(catalog.get("palettes") ?? return 0,catalog.get("families") ?? return 0,
+        std.text.from_utf8_slice(url) ?? return 0) ?? return 0
+    provide {Mac} {Mac.copy_json(std.json.encode(offer))}
 }

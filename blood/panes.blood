@@ -1,0 +1,133 @@
+namespace fullbleed
+
+// All coordinates are in macOS content points (origin at the bottom left).
+// Write into caller-owned storage so live resize and scrolling need no JSON.
+priv struct PaneBox {x:f64,y:f64,w:f64,h:f64}
+
+priv fn write_frame(mut output:[f64],index:u64,r:PaneBox) {
+    let i=index*4
+    output[i]=r.x;output[i+1]=r.y
+    output[i+2]=r.w;output[i+3]=r.h
+}
+
+priv fn split_frames(mut output:[f64],box:PaneBox,ratio:f64,vertical:bool,reverse:bool) {
+    let extent=((if vertical {box.h} else {box.w})*ratio/100.0).round()
+    let first=if reverse {2u64} else {1u64}
+    let second=3-first
+    if vertical {
+        let h=if reverse {box.h-extent} else {extent}
+        let y=box.y+box.h-h
+        write_frame(mut output,first,PaneBox {x:box.x,y,w:box.w,h})
+        write_frame(mut output,second,PaneBox {x:box.x,y:box.y,w:box.w,h:box.h-h})
+        write_frame(mut output,3,PaneBox {x:box.x,y:y-4.0,w:box.w,h:9.0})
+        write_frame(mut output,4,PaneBox {x:(box.x+box.w/2.0-20.0).round(),y:y-9.0,w:40.0,h:19.0})
+    } else {
+        let w=if reverse {box.w-extent} else {extent}
+        let x=box.x+w
+        write_frame(mut output,first,PaneBox {x:box.x,y:box.y,w,h:box.h})
+        write_frame(mut output,second,PaneBox {x,y:box.y,w:box.w-w,h:box.h})
+        write_frame(mut output,3,PaneBox {x:x-4.0,y:box.y,w:9.0,h:box.h})
+        write_frame(mut output,4,PaneBox {x:x-9.0,y:(box.y+box.h/2.0-20.0).round(),w:19.0,h:40.0})
+    }
+}
+
+@export("fullbleed_panes")
+pub fn pane_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:f64,bottom:f64,
+    search:bool,split:bool,ratio:f64,vertical:bool,reverse:bool) {
+    if output.len()<32 {return}
+    let find_h:f64=if search {74.0} else {0.0}
+    let box=PaneBox {x:left,y:bottom,w:std.num.max(1.0f64,width-left-right),h:std.num.max(1.0f64,height-top-bottom-find_h)}
+    write_frame(mut output,0,box)
+    if split {split_frames(mut output,box,ratio,vertical,reverse)}
+    else {
+        write_frame(mut output,1,box)
+        write_frame(mut output,2,box)
+    }
+    write_frame(mut output,5,PaneBox {x:left,y:bottom+box.h,w:box.w,h:find_h})
+    let h=std.num.max(1.0f64,height-55.0)
+    write_frame(mut output,6,PaneBox {x:left-5.0,y:0.0,w:10.0,h})
+    write_frame(mut output,7,PaneBox {x:width-right-5.0,y:0.0,w:10.0,h})
+}
+
+@export("fullbleed_drag_ratio")
+pub fn drag_ratio(x:f64,y:f64,w:f64,h:f64,vertical:bool,reverse:bool) -> f64 {
+    if w<=0.0 || h<=0.0 {return 50.0}
+    let fraction=if vertical {(h-y)/h} else {x/w}
+    std.num.clamp(100.0*(if reverse {1.0-fraction} else {fraction}),20.0f64,80.0f64).round()
+}
+
+@export("fullbleed_scroll_target")
+pub fn scroll_target(from:f64,to:f64,y:f64,current:f64,pixels:f64) -> f64 {
+    if from<=0.0 || to<=0.0 {return current}
+    let scale=std.num.max(1.0f64,pixels)
+    let target=(std.num.clamp(y/from,0.0f64,1.0f64)*to*scale).round()/scale
+    if (target-current).abs()<0.5/scale {current} else {target}
+}
+
+@export("fullbleed_resize_sidebar")
+pub fn resize_sidebar(width:f64,window:f64,opposite:f64) -> f64 {
+    std.num.max(184.0f64,std.num.min(width,window-440.0-opposite)).round()
+}
+
+priv fn preview_side(vertical:bool,reverse:bool) -> str {
+    if vertical {if reverse {"top"} else {"bottom"}}
+    else if reverse {"left"} else {"right"}
+}
+
+@export("fullbleed_pane_menu")
+pub fn pane_menu(vertical:bool,reverse:bool) -> u64 {
+    let rows:Vec<Vec<str>> =[[preview_side(vertical,reverse)],
+        ["Preview on Left","left"],["Preview on Right","right"],["Preview Above","top"],["Preview Below","bottom"],
+        [],["Swap Panes","swap"],["Balance Panes","balance"],["Pop Out Preview","detachRead"],["Pop Out Source","detachWrite"]]
+    provide {Mac} {Mac.copy_json(std.json.encode(rows))}
+}
+
+priv fn drop_side(x:f64,y:f64) -> str {
+    if x<0.0 || y<0.0 || x>=1.0 || y>=1.0 {return "detachRead"}
+    if std.num.min(x,1.0-x)<std.num.min(y,1.0-y) {return preview_side(false,x<0.5)}
+    preview_side(true,y>=0.5)
+}
+
+@export("fullbleed_drop")
+pub fn preview_drop(mut output:[f64],x:f64,y:f64,w:f64,h:f64,ratio:f64) -> u64 {
+    if w<=0.0 || h<=0.0 || output.len()<20 {return 0}
+    let side=drop_side(x/w,y/h)
+    let box=PaneBox {x:0.0,y:0.0,w,h}
+    if side=="detachRead" {write_frame(mut output,2,box)}
+    else {split_frames(mut output,box,ratio,side=="top" || side=="bottom",side=="top" || side=="left")}
+    let target:Vec<str> =[side.clone()]
+    provide {Mac} {Mac.copy_json(std.json.encode(target))}
+}
+
+test "pane geometry respects both sidebars, search and source fraction in all orientations" {
+    let output:Vec<f64> =Vec.filled(32,0.0)
+    for vertical in [true,false] {
+        for reverse in [true,false] {
+            pane_frames(mut output.slice_mut(0,32),1201.0,900.0,188.0,200.0,55.0,41.0,true,true,65.0,vertical,reverse)
+            assert output[0]==188.0 && output[1]==41.0 && output[2]==813.0 && output[3]==730.0
+            assert output[21]==771.0 && output[23]==74.0 && output[24]==183.0 && output[28]==996.0
+            if vertical {
+                assert output[7]==475.0 && output[11]==255.0
+                assert output[5]==if reverse {41.0} else {296.0}
+                assert output[13]+4.0==output[17]+9.0
+            } else {
+                assert output[6]==528.0 && output[10]==285.0
+                assert output[4]==if reverse {473.0} else {188.0}
+                assert output[12]+4.0==output[16]+9.0
+            }
+        }
+    }
+}
+
+test "pane drag and scroll clamp, snap to physical pixels and avoid feedback" {
+    assert drag_ratio(5.0,10.0,100.0,100.0,false,true)==80.0
+    assert drag_ratio(5.0,10.0,100.0,100.0,true,true)==20.0
+    assert scroll_target(200.0,100.0,21.12,0.0,2.0)==10.5
+    assert scroll_target(200.0,100.0,21.12,10.6,2.0)==10.6
+    assert scroll_target(0.0,50.0,5.0,11.5,2.0)==11.5
+    assert resize_sidebar(800.0,995.0,200.0)==355.0
+    assert resize_sidebar(20.0,900.0,200.0)==184.0
+    assert drop_side(0.01,0.5)=="left" && drop_side(0.5,0.01)=="bottom"
+    assert drop_side(0.5,0.98)=="top" && drop_side(0.98,0.5)=="right"
+    assert drop_side(1.1,0.5)=="detachRead"
+}

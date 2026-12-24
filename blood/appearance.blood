@@ -70,7 +70,8 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac} {
     if op=="appearance:variant" {
         let options=appearance_choices(s,selection.pair,a.target==1)
         if a.index<options.items.len() {
-            send("useVariant",std.json.encode(options.items[a.index].theme),a.target)
+            let selected:Vec<Theme> =[options.items[a.index].theme.clone()]
+            apply_themes(s,selected,true)
             s.builder=AppearanceState {}
         }
         return
@@ -105,11 +106,11 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac} {
         let model=appearance_preview(base,s.builder.values,s.rules) ?? return
         if !model.valid {return}
         let name=s.builder.name.trim().clone()
-        let plan=std.json.decode<std.json.Value>(theme_save(library,model.draft,name)) ?? return
-        s.builder.error=field_text(plan,"error")
+        let snapshot=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return
+        s.builder.error=save_palette(theme_library(snapshot.local,snapshot.stock),model.draft,name)
         if !s.builder.error.is_empty() {return}
-        let draft=plan.get("draft") ?? return
-        send("saveTheme",std.json.encode(draft),if appearance_assign(s.builder,s.system) {1} else {0})
+        if appearance_assign(s.builder,s.system) {choose_variant(s,name,model.draft.dark)}
+        else {send("useTheme",name,0)}
         s.builder=AppearanceState {}
     } else if s.builder.picking is .Some(i) {
         if op=="appearance:cancel" {s.builder.values[i]=s.builder.original.clone();s.builder.picking=.None}

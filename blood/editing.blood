@@ -203,11 +203,6 @@ priv fn language_range(source:str,pos:u64) -> Vec<u64> {
     }
     move result
 }
-@export("fullbleed_language_range")
-pub fn find_language(body:[u8],pos:u64) -> u64 {
-    let range=language_range(std.text.from_utf8_slice(body) ?? return 0,pos)
-    provide {Mac} {Mac.copy_json(std.json.encode(range))}
-}
 
 test "format changes preserve UTF-16 selections and toggle multiple numbered lines" {
     let .Some(b)=format_edit("😀 abc",3,3,"bold","",false,0,0) else {assert false;return}

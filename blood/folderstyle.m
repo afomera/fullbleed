@@ -4,43 +4,33 @@
 @end
 // Folder appearance belongs to FullBleed. Nothing is written into the folder.
 static NSPopover *folderPopover;
-static NSArray *folderColors(void){
-    return @[@"",@"#ed6561",@"#e58a36",@"#d8ab21",@"#57b863",@"#38aeae",@"#548cde",@"#9762dc",@"#d3669b"];
+extern Key fullbleed_folder_choices(const void *,size_t,bool,int64_t);
+static id folderPlan(NSString *path,NSInteger tag){
+    NSData *raw=[NSJSONSerialization dataWithJSONObject:folderStyles[path]?:@{} options:0 error:nil];
+    return bloodJSON(fullbleed_folder_choices(raw.bytes,raw.length,[locations containsObject:path],tag));
 }
-static NSArray *folderIcons(void){
-    return @[@"folder",@"tray",@"star",@"archivebox",@"briefcase",
-        @"hammer",@"pencil.line",@"lightbulb",@"magnifyingglass",@"chevron.left.forwardslash.chevron.right",
-        @"paintbrush",@"graduationcap",@"house",@"airplane",@"heart",
-        @"music.note",@"photo",@"person",@"book",@"globe",
-        @"tag",@"bookmark",@"clock",@"bubble.left",@"link"];
-}
+#ifdef FULLBLEED_UI_TESTS
+static NSArray *folderColors(void){return [folderPlan(@"",-3) valueForKey:@"color"];}
+#endif
 @interface FolderStyleController:NSViewController
 @property NSString *path;
 @end
 @implementation FolderStyleController
 - (void)choose:(NSButton *)button {
-    NSMutableDictionary *style=[folderStyles[self.path] mutableCopy]?:[NSMutableDictionary dictionary];
-    if(button.tag==-2){
-        removeLocation(self.path);
-        [folderPopover close];return;
-    }else{
-        if(button.tag==-1)[style removeAllObjects];
-        else if(button.tag>=10)style[@"symbol"]=folderIcons()[button.tag-10];
-        else if(button.tag)style[@"tint"]=folderColors()[button.tag];
-        else [style removeObjectForKey:@"tint"];
-        if(style.count)folderStyles[self.path]=style;
-        else [folderStyles removeObjectForKey:self.path];
-        [self renderChoices];
-    }
+    if(button.tag==-2){removeLocation(self.path);[folderPopover close];return;}
+    NSMutableDictionary *style=[folderPlan(self.path,button.tag) mutableCopy];
+    if(!style)return;
+    for(NSString *key in style.allKeys)if(![style[key] length])[style removeObjectForKey:key];
+    if(style.count)folderStyles[self.path]=style;
+    else [folderStyles removeObjectForKey:self.path];
+    [self renderChoices];
     saveLocations();
     refreshFolder(NO);
 }
 - (void)renderChoices {
     self.view.subviews=@[];
-    NSDictionary *style=folderStyles[self.path];
-    NSString *tint=style[@"tint"]?:@"";
+    NSString *tint=folderStyles[self.path][@"tint"];
     NSColor *inkColor=tint.length?rgb(tint):NSColor.labelColor;
-    NSString *selected=style[@"symbol"]?:([locations containsObject:self.path]?@"bookmark":@"folder");
     for(NSString *title in @[@"Color",@"Icon"]){
         NSTextField *label=[NSTextField labelWithString:title];
         label.font=[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
@@ -48,39 +38,31 @@ static NSArray *folderIcons(void){
         label.frame=NSMakeRect(14,[title isEqual:@"Color"]?10:68,160,18);
         [self.view addSubview:label];
     }
-    for(NSInteger i=0;i<folderColors().count;i++){
-        NSString *value=folderColors()[i];
+    for(NSDictionary *choice in folderPlan(self.path,-3)){
+        NSString *name=choice[@"icon"],*value=choice[@"color"],*title=choice[@"title"];
+        BOOL selected=[choice[@"selected"] boolValue];
         NSButton *button=[NSButton buttonWithTitle:@"" target:self action:@selector(choose:)];
-        button.bordered=NO;button.tag=i;button.wantsLayer=YES;
-        button.frame=NSMakeRect(15+30*i,33,21,21);
-        button.layer.cornerRadius=10.5;
-        if(i)button.layer.backgroundColor=rgb(value).CGColor;
-        else {button.layer.borderWidth=1;button.layer.borderColor=NSColor.tertiaryLabelColor.CGColor;}
-        button.toolTip=@[@"Default",@"Red",@"Orange",@"Yellow",@"Green",@"Teal",@"Blue",@"Purple",@"Pink"][i];
-        if([value isEqual:tint]){
-            button.image=[NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:@"Selected"];
-            button.contentTintColor=i?NSColor.whiteColor:NSColor.labelColor;
-        }
-        [self.view addSubview:button];
-    }
-    for(NSInteger i=0;i<folderIcons().count;i++){
-        NSString *name=folderIcons()[i];
-        NSImage *image=[NSImage imageWithSystemSymbolName:name accessibilityDescription:name];
-        if(!image)continue;
-        NSButton *button=[NSButton buttonWithImage:image target:self action:@selector(choose:)];
-        button.frame=NSMakeRect(19+i%5*52,90+i/5*36,38,34);
-        button.tag=10+i;button.bordered=NO;button.contentTintColor=inkColor;
-        if([name isEqual:selected]){
-            button.wantsLayer=YES;button.layer.cornerRadius=7;
-            button.layer.backgroundColor=[inkColor colorWithAlphaComponent:.16].CGColor;
-        }
-        [self.view addSubview:button];
-    }
-    BOOL root=[locations containsObject:self.path];
-    for(NSInteger i=0;i<=(root?1:0);i++){
-        NSButton *button=[NSButton buttonWithTitle:i?@"Remove from Sidebar":@"Reset" target:self action:@selector(choose:)];
-        button.tag=-1-i;button.bordered=NO;
-        button.frame=NSMakeRect(i?102:10,276,i?178:root?80:270,28);
+        button.tag=[choice[@"tag"] integerValue];button.bordered=NO;
+        button.frame=NSMakeRect([choice[@"x"] doubleValue],[choice[@"y"] doubleValue],
+                                [choice[@"w"] doubleValue],[choice[@"h"] doubleValue]);
+        if(name.length){
+            button.image=[NSImage imageWithSystemSymbolName:name accessibilityDescription:name];
+            if(!button.image)continue;
+            button.contentTintColor=inkColor;
+            if(selected){
+                button.wantsLayer=YES;button.layer.cornerRadius=7;
+                button.layer.backgroundColor=[inkColor colorWithAlphaComponent:.16].CGColor;
+            }
+        }else if(button.tag>=0){
+            button.toolTip=title;button.wantsLayer=YES;button.layer.cornerRadius=button.frame.size.width/2;
+            if(value.length)button.layer.backgroundColor=rgb(value).CGColor;
+            else {button.layer.borderWidth=1;button.layer.borderColor=NSColor.tertiaryLabelColor.CGColor;}
+            if(selected){
+                button.image=[NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:@"Selected"];
+                button.contentTintColor=value.length?NSColor.whiteColor:NSColor.labelColor;
+            }
+        }else button.title=title;
+        if(button.image)button.imagePosition=NSImageOnly;
         [self.view addSubview:button];
     }
 }

@@ -400,7 +400,6 @@ void fullbleed_send(STR(payload)) {
     if(settingsCommand(op,cmd))return;
     if([op hasSuffix:@"Folder"] || [op isEqual:@"revealFile"] || [op isEqual:@"contextFile"]){folderCommand(op,cmd[@"text"]);return;}
     if ([op isEqual:@"settings"]) {showSettings();return;}
-    if ([op hasPrefix:@"agent"]) {agentResponse(cmd);return;}
     if ([op isEqual:@"duplicate"]) {error(@"That file is already open in another tab.");return;}
     if ([op isEqual:@"configure"]) {
         appearance=cmd[@"text"];
@@ -414,7 +413,7 @@ void fullbleed_send(STR(payload)) {
     }
     if ([op hasPrefix:@"flush:"]) {
         if ([op isEqual:@"flush:agent"] && !currentAgent([cmd[@"index"] unsignedIntegerValue])) {enqueue(@{@"op":@"cancel"});return;}
-        enqueue(@{@"op":@"flushed",@"text":[op substringFromIndex:6],@"path":cmd[@"text"],@"line":cmd[@"index"]});
+        enqueue(@{@"op":@"flushed",@"text":[op substringFromIndex:6],@"path":cmd[@"text"],@"line":cmd[@"index"],@"column":@(agentAccess)});
     } else editorCommand(cmd);
 }
 void fullbleed_finish(void) {

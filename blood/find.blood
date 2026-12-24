@@ -1,0 +1,227 @@
+namespace fullbleed
+
+// Search coordinates are UTF-16, just like TextKit's selection and edit
+// history. A row is the whole match followed by any captured groups.
+priv const find_limit:u64=100000
+
+priv fn ascii_document(text:str) -> bool {
+    for i in 0..text.len() {if text.byte(i)>=128 {return false}}
+    true
+}
+
+// Literal search needs neither a pattern nor a capture engine. Keep ICU's
+// full Unicode folding for insensitive searches outside the ASCII fast path.
+priv fn literal_hits(body:str,query:str,exact:bool,mut spans:[u64]) -> u64 {
+    if query.is_empty() {return 0}
+    if exact {return literal_scan(body,query,mut spans)}
+    if !ascii_document(query) || !ascii_document(body) {return std.u64.MAX}
+    literal_scan(std.text.ascii_lower_str(body),std.text.ascii_lower_str(query),mut spans)
+}
+
+priv fn literal_scan(input:str,needle:str,mut spans:[u64]) -> u64 {
+    let width=units(needle)
+    let cursor:u64=0
+    let offset:u64=0
+    let n:u64=0
+    while cursor<input.len() {
+        let start=input.find_from(needle,cursor) ?? break
+        if n>=find_limit || 2*n+1>=spans.len() {return find_limit+1}
+        offset+=units(input[cursor..start])
+        spans[2*n]=offset
+        spans[2*n+1]=width
+        n+=1
+        cursor=start+needle.len()
+        offset+=width
+    }
+    n
+}
+
+@export("fullbleed_find_literal")
+pub fn find_literal(body:[u8],query:[u8],exact:bool,mut spans:[u64]) -> u64 {
+    // Very large inputs need the system matcher’s progress cancellation.
+    if body.len()>4_000_000 {return std.u64.MAX}
+    let text=std.text.from_utf8_slice(body) ?? return std.u64.MAX
+    let needle=std.text.from_utf8_slice(query) ?? return std.u64.MAX
+    literal_hits(text,needle,exact,mut spans)
+}
+
+@derive(std.Json)
+priv struct FindState {
+    index:u64=0
+    status:str=""
+    source:bool=false
+    preview:bool=false
+    editable:bool=false
+}
+
+priv fn find_state(spans:[u64],stride:u64,pos:u64,step:i64,read:bool) -> FindState {
+    if stride<2 || spans.len()<stride {return FindState {status:"No matches"}}
+    let count=spans.len()/stride
+    let index:u64=0
+    if step==0 {
+        while index<count && spans[index*stride]<pos {index+=1}
+        if index==count {index=0}
+    } else if step<0 {index=(pos+count-1)%count}
+    else {index=(pos+1)%count}
+    FindState {index,status:"${index+1} of $count",source:count<2000,preview:count<250,editable:!read}
+}
+
+@export("fullbleed_find_state")
+pub fn find_state_request(spans:[u64],stride:u64,pos:u64,step:i64,read:bool) -> u64 {
+    provide {Mac} {Mac.copy_json(std.json.encode(find_state(spans,stride,pos,step,read)))}
+}
+
+// Convert the immutable UTF-16 capture offsets once, including lookbehind
+// captures that can precede the match. ASCII positions are already bytes.
+priv fn find_byte_table(body:str) -> Vec<u64> {
+    let offsets:Vec<u64> = []
+    if !ascii_document(body) {
+        for i in 0..body.len() {
+            if body.is_char_boundary(i) {
+                offsets.push(i)
+                if body.byte(i)>=240 {offsets.push(i)}
+            }
+        }
+        offsets.push(body.len())
+    }
+    move offsets
+}
+
+priv fn find_byte(offsets:[u64],at:u64) -> u64 {
+    if offsets.len()==0 {at} else {offsets[at]}
+}
+
+// Cocoa templates consume at most as many digits as the capture count.
+// An unmatched group expands to nothing. A backslash quotes one character.
+priv fn expand_find(mut out:str,body:str,offsets:[u64],row:[u64],value:str) {
+    let digits:u64=1
+    let groups=row.len()/2-1
+    while groups>=10 {groups/=10;digits+=1}
+    let i:u64=0
+    while i<value.len() {
+        let c=value.byte(i)
+        if c==36 && i+1<value.len() && value.byte(i+1)>=48 && value.byte(i+1)<=57 {
+            i+=1
+            let capture:u64=0
+            for _ in 0..digits {
+                if i>=value.len() || value.byte(i)<48 || value.byte(i)>57 {break}
+                capture=capture*10+value.byte(i).to_u64()-48
+                i+=1
+            }
+            if capture<row.len()/2 {
+                let start=row[2*capture]
+                let length=row[2*capture+1]
+                if length>0 {out.push(body[find_byte(offsets,start)..find_byte(offsets,start+length)])}
+            }
+        } else {
+            if c==92 {i+=1;if i==value.len() {break}}
+            let start=i
+            i+=1
+            while i<value.len() && !value.is_char_boundary(i) {i+=1}
+            out.push(value[start..i])
+        }
+    }
+}
+
+// All uses the original match snapshot. Re-running the regex here used to
+// repeat potentially expensive work outside the search timeout.
+priv fn replace_hits(body:str,value:str,spans:[u64],stride:u64,index:u64,all:bool,pattern:bool) -> Option<Change> {
+    if stride<2 || index>=spans.len()/stride || spans.len()%stride!=0 {return .None}
+    if !all && !pattern {
+        let start=spans[index*stride]
+        return .Some(Change {start,length:spans[index*stride+1],caret:start+units(value),text:value.clone()})
+    }
+    let offsets=find_byte_table(body)
+    let size=if offsets.is_empty() {body.len()} else {offsets.len()-1}
+    let first=if all {0} else {index}
+    let last=if all {spans.len()/stride} else {index+1}
+    let text=""
+    let cursor:u64=0
+    for i in first..last {
+        let row=spans[i*stride..(i+1)*stride]
+        if row[0]<cursor || row[0]>size || row[1]>size-row[0] {return .None}
+        if all {text.push(body[find_byte(offsets,cursor)..find_byte(offsets,row[0])])}
+        if pattern {expand_find(mut text,body,offsets,row,value)}
+        else {text.push(value)}
+        cursor=row[0]+row[1]
+    }
+    if all {
+        text.push(body[find_byte(offsets,cursor)..body.len()])
+        return .Some(Change {start:0,length:size,caret:0,text:move text})
+    }
+    let start=spans[first*stride]
+    .Some(Change {start,length:cursor-start,caret:start+units(text),text:move text})
+}
+
+@export("fullbleed_find_replace")
+pub fn find_replace(body:[u8],value:[u8],spans:[u64],stride:u64,index:u64,all:bool,pattern:bool) -> u64 {
+    let text=std.text.from_utf8_slice(body) ?? return 0
+    let replacement=std.text.from_utf8_slice(value) ?? return 0
+    let .Some(plan)=replace_hits(text,replacement,spans,stride,index,all,pattern) else {return 0}
+    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+test "literal Find respects exact UTF-16 positions, nonoverlap, case and capacity" {
+    let spans:Vec<u64> =Vec.filled(4,0)
+    assert literal_hits("🩸a.🩸a.", "a.", true, mut spans)==2
+    assert spans[0]==2 && spans[1]==2 && spans[2]==6 && spans[3]==2
+    assert literal_hits("aaAAa","aa",false,mut spans)==2
+    assert spans[0]==0 && spans[2]==2
+    assert literal_hits("aAa","a",true,mut spans)==2
+    assert literal_hits("","",false,mut spans)==0
+    assert literal_hits("Ä","ä",false,mut spans)==std.u64.MAX
+    assert literal_hits("aaa","a",true,mut spans)==find_limit+1
+}
+
+test "Find wraps from the selection and caps drawing separately for each pane" {
+    let rows:Vec<u64> =[2,4,5,1,10,4,13,1]
+    let state=find_state(rows,4,4,0,false)
+    assert state.index==1 && state.status=="2 of 2" && state.editable
+    assert find_state(rows,4,0,-1,false).index==1
+    assert find_state(rows,4,1,1,false).index==0
+    assert find_state(rows,4,11,0,false).index==0
+    assert !find_state(rows,4,0,0,true).editable
+    let many:Vec<u64> = Vec.filled(4000,0)
+    assert !find_state(many,2,0,0,false).source
+    assert !find_state(many.slice(0,500),2,0,0,false).preview
+}
+
+test "Replace all uses original captures, Unicode lengths and one undoable change" {
+    let rows:Vec<u64> =[2,4,4,2,8,3,10,1]
+    let .Some(plan)=replace_hits("😀v-12, v-3","$$1🌟",rows,4,1,true,true) else {assert false;return}
+    assert plan.text=="😀12🌟, 3🌟" && plan.caret==0 && plan.start==0 && plan.length==11
+    let .Some(one)=replace_hits("😀v-12, v-3","$$1🌟",rows,4,1,false,true) else {assert false;return}
+    assert one.start==8 && one.length==3 && one.text=="3🌟" && one.caret==11
+    let .Some(literal)=replace_hits("🩸wow","$$1\\", [2u64,3u64],2,0,true,false) else {assert false;return}
+    assert literal.text=="🩸$$1\\"
+}
+
+test "Replace supports zero-width hits, lookbehind captures and Foundation escaping" {
+    let rows:Vec<u64> =[2,0,0,2,std.u64.MAX,0]
+    let .Some(plan)=replace_hits("😀x","$$1/$$2/$$10/\\$$1/\\🩸/$$0",rows,6,0,true,true) else {assert false;return}
+    assert plan.text=="😀😀//😀0/$$1/🩸/x"
+}
+
+// Negative x values anchor to the right edge. Fields stretch to the first
+// control column. AppKit owns focus, key equivalents, and the field editor.
+@derive(std.Json)
+priv struct FindControl {
+    id:str,label:str="",action:str="",hint:str="",check:bool=false
+    x:i64,y:u64,w:u64,h:u64
+}
+@export("fullbleed_find_controls")
+pub fn find_controls() -> u64 {
+    let items:Vec<FindControl> = [
+        FindControl {id:"query",label:"Find in Markdown",x:12,y:40,w:290,h:24},
+        FindControl {id:"replacement",label:"Replace with",x:12,y:9,w:290,h:24},
+        FindControl {id:"matchCase",label:"Match Case",action:"refresh",check:true,x:-268,y:43,w:94,h:20},
+        FindControl {id:"regex",label:"Regex",action:"refresh",check:true,x:-172,y:43,w:64,h:20},
+        FindControl {id:"previous",label:"↑",action:"navigate:",hint:"Previous match (Shift-Return)",x:-98,y:39,w:40,h:26},
+        FindControl {id:"next",label:"↓",action:"navigate:",hint:"Next match (Return)",x:-56,y:39,w:40,h:26},
+        FindControl {id:"status",x:-277,y:13,w:78,h:18},
+        FindControl {id:"replace",label:"Replace",action:"replaceMatches:",x:-193,y:8,w:75,h:26},
+        FindControl {id:"all",label:"All",action:"replaceMatches:",hint:"Replace all matches in this document",x:-118,y:8,w:46,h:26},
+        FindControl {id:"done",label:"Done",action:"dismiss:",x:-72,y:8,w:60,h:26}
+    ]
+    provide {Mac} {Mac.copy_json(std.json.encode(items))}
+}

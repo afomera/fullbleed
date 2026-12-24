@@ -179,10 +179,3 @@ priv fn is_cli() -> bool needs {std.sys.Env} {
     let path=raw.to_str() ?? ""
     path=="fullbleed" || path.ends_with("/fullbleed")
 }
-
-// The socket listener enforces the same permissions as MCP even for direct callers.
-@export("fullbleed_command_access")
-pub fn command_access(raw:[u8]) -> u64 {
-    let .Some(tool)=tool_for(std.text.from_utf8_slice(raw) ?? "",true) else {return 0}
-    if tool.read_only {1} else {2}
-}

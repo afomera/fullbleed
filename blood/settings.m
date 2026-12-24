@@ -80,7 +80,8 @@ static BOOL settingsCommand(NSString *op,NSDictionary *cmd){
     }else if([op isEqual:@"browseThemes"])external([NSURL URLWithString:@"https://fullbleed.app/themes/"]);
     else if([op isEqual:@"themesFolder"])[NSWorkspace.sharedWorkspace openURL:themeFolder];
     else if([op isEqual:@"reloadThemes"])enqueue(@{@"op":@"theme",@"text":appearance,@"themes":themes(),@"dark":@(dark())});
-    else if([op isEqual:@"useTheme"] || [op isEqual:@"useVariant"] || [op isEqual:@"saveTheme"])themeAction(op,cmd[@"text"],index);
+    else if([op isEqual:@"useTheme"])enqueue(@{@"op":@"theme",@"text":cmd[@"text"],@"themes":themes(),@"dark":@(dark())});
+    else if([op isEqual:@"themeError"])error(cmd[@"text"]);
     else return NO;
     return YES;
 }

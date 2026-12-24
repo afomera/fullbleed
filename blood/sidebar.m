@@ -9,7 +9,7 @@ static SidebarEdge *sidebarEdge,*outlineEdge;
 @implementation SidebarEdge
 - (void)resetCursorRects {[self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor];}
 - (void)resizeTo:(CGFloat)width {
-    self.width=round(MAX(184,MIN(width,window.contentView.bounds.size.width-440-(self.right?leftInset:rightInset))));
+    self.width=fullbleed_resize_sidebar(width,window.contentView.bounds.size.width,self.right?leftInset:rightInset);
     enqueue(@{@"op":self.right?@"outlineWidth":@"sidebarWidth",@"line":@(self.width)});
 }
 - (CGFloat)pointer:(NSEvent *)event {
@@ -43,21 +43,20 @@ static void saveLocations(void){
     [defaults setObject:locations forKey:@"Locations"];
     [defaults setObject:folderStyles forKey:@"FolderStyles"];
 }
-static NSDictionary *fileRow(NSURL *url,NSUInteger depth,NSString *tint){
+static NSDictionary *fileRow(NSURL *url,NSUInteger depth){
     NSString *ext=url.pathExtension.lowercaseString;
     UTType *type=ext.length?[UTType typeWithFilenameExtension:ext]:nil;
     NSString *kind=[type conformsToType:UTTypeSourceCode]?@"source":[type conformsToType:UTTypePlainText]?@"text":
         [type conformsToType:UTTypeImage]?@"image":[type conformsToType:UTTypeAudio]?@"audio":
         [type conformsToType:UTTypeMovie]?@"movie":@"";
-    return @{@"path":url.path,@"depth":@(depth),@"tint":tint,@"kind":kind};
+    return @{@"path":url.path,@"depth":@(depth),@"kind":kind};
 }
 // Enumerate expanded directories only. No document contents are needed.
-static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSString *inherited,NSUInteger depth,NSMutableArray *rows){
+static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSString *rootTint,NSUInteger depth,NSMutableArray *rows){
     BOOL open=[expanded containsObject:folder.path];
     NSDictionary *style=styles[folder.path];
-    NSString *tint=style[@"tint"]?:inherited;
     NSMutableDictionary *row=[@{@"path":folder.path,@"depth":@(depth),@"folder":@YES,@"expanded":@(open),
-        @"symbol":style[@"symbol"]?:(depth?@"folder":@"bookmark"),@"tint":tint} mutableCopy];
+        @"symbol":style[@"symbol"]?:@"",@"tint":style[@"tint"]?:rootTint} mutableCopy];
     [rows addObject:row];
     if(!open)return;
     NSArray *keys=@[NSURLIsDirectoryKey,NSURLIsSymbolicLinkKey,NSURLIsPackageKey,NSURLIsRegularFileKey];
@@ -75,8 +74,8 @@ static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSStri
             return [a.lastPathComponent localizedStandardCompare:b.lastPathComponent];
         }];
         for(NSURL *url in group){
-            if(group==dirs)listFolder(url,expanded,styles,tint,depth+1,rows);
-            else [rows addObject:fileRow(url,depth+1,tint)];
+            if(group==dirs)listFolder(url,expanded,styles,@"",depth+1,rows);
+            else [rows addObject:fileRow(url,depth+1)];
         }
     }
 }

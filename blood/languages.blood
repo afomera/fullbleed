@@ -57,7 +57,9 @@ pub fn language_catalog(input:[u8]) -> u64 {
 pub fn language_filter(input:[u8],q:[u8]) -> u64 {
     let rows=std.json.decode_bytes<Vec<Vec<str>>>(input) ?? return 0
     let indices=language_matches(rows,std.text.from_utf8_slice(q) ?? "")
-    provide {Mac} {Mac.copy_json(std.json.encode(indices))}
+    let filtered:Vec<Vec<str>> = []
+    for i in indices {filtered.push(rows[i].clone())}
+    provide {Mac} {Mac.copy_json(std.json.encode(filtered))}
 }
 @export("fullbleed_language_titles")
 pub fn language_titles() -> u64 {
@@ -75,4 +77,46 @@ pub fn language_titles() -> u64 {
 test "an exact grammar alias wins over a partial language name" {
     let results=language_matches([["JSON","json"],["JavaScript","javascript","js"]],"JS")
     assert results.len()==2 && results[0]==1 && results[1]==0
+}
+
+@export("fullbleed_language_move")
+pub fn language_move(count:u64,selected:u64,down:bool) -> u64 {
+    if selected>=count {return 0}
+    if down {return std.num.min(count-1,selected+1)}
+    if selected==0 {0} else {selected-1}
+}
+
+test "language navigation clamps instead of wrapping and recovers after a filter" {
+    assert language_move(0,0,true)==0
+    assert language_move(7,6,true)==6
+    assert language_move(7,0,false)==0
+    assert language_move(7,2,false)==1
+    assert language_move(1,2,true)==0
+}
+
+// Defer scanning for the fence until the user accepts. The native host
+// checks the revision before applying this source-space edit.
+priv fn language_edit(body:str,key:str,pos:u64,query:u64,start:u64,length:u64) -> Option<Change> {
+    if query>0 {return format_edit(body,pos,query,"fence",key,true,0,0)}
+    let range=language_range(body,pos)
+    if range.len()==2 {
+        return .Some(Change {start:range[0],length:range[1],text:key.clone(),caret:range[0]+units(key)})
+    }
+    format_edit(body,start,length,"fence",key,false,0,0)
+}
+
+@export("fullbleed_language_edit")
+pub fn language_change(body:[u8],key:[u8],pos:u64,query:u64,start:u64,length:u64) -> u64 {
+    let .Some(plan)=language_edit(std.text.from_utf8_slice(body) ?? return 0,
+        std.text.from_utf8_slice(key) ?? return 0,pos,query,start,length) else {return 0}
+    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+test "language picker preserves fenced code and distinguishes slash insertion from wrapping" {
+    let .Some(edit)=language_edit("🙂\n~~~php title\n42\n~~~","ruby",3,0,0,0) else {assert false;return}
+    assert edit.start==6 && edit.length==3 && edit.text=="ruby" && edit.caret==10
+    let .Some(slash)=language_edit("  /code","php",2,5,7,0) else {assert false;return}
+    assert slash.start==2 && slash.length==5 && slash.text=="```php\ncode\n```"
+    let .Some(wrap)=language_edit("one","ruby",0,0,0,3) else {assert false;return}
+    assert wrap.text=="```ruby\none\n```\n"
 }

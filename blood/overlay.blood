@@ -1,0 +1,173 @@
+namespace fullbleed
+
+// NSWindow and its content view both measure upward. Language panels can
+// anchor on a secondary display with a negative origin, while slash menus
+// are clipped to the editor's window.
+@export("fullbleed_overlay_frame")
+pub fn overlay_frame(mut frame:[f64],kind:[u8],count:u64) {
+    let mode=std.text.from_utf8_slice(kind) ?? return
+    let language=mode=="language"
+    let grid=mode=="grid"
+    if frame.len()!=8 {return}
+    let left=frame[4]
+    let bottom=frame[5]
+    let width=if language {328.0f64} else {230.0f64}
+    let height=if language {354.0f64} else if grid {220.0f64} else {12.0+29.0*std.num.min(count,QUICK_PAGE).to_f64()}
+    let gap=if language {6.0f64} else {5.0f64}
+    let below=frame[1]-bottom-gap
+    let above=bottom+frame[7]-frame[1]-frame[3]-gap
+    let down=below>=height || (language && below>=above)
+    if language {height=std.num.clamp(if down {below} else {above},118.0,354.0)}
+    let x=std.num.max(left,std.num.min(frame[0],left+frame[6]-width))
+    let y=if down {frame[1]-height-gap} else {frame[1]+frame[3]+gap}
+    y=std.num.max(bottom,std.num.min(y,bottom+frame[7]-height))
+    frame[0]=if language {std.f64.round(x)} else {x}
+    frame[1]=if language {std.f64.round(y)} else {y}
+    frame[2]=width
+    frame[3]=height
+}
+
+test "language popovers flip and shrink within the active screen" {
+    let r:Vec<f64> =[-82.0,50.0,72.0,26.0,-900.0,0.0,900.0,600.0]
+    overlay_frame(mut r.slice_mut(0,8),"language",0)
+    assert r[0]==-328.0 && r[1]==82.0 && r[3]==354.0
+    r=[100.0,225.0,72.0,26.0,0.0,0.0,500.0,340.0]
+    overlay_frame(mut r.slice_mut(0,8),"language",0)
+    assert r[0]==100.0 && r[1]==0.0 && r[3]==219.0
+}
+
+priv const QUICK_PAGE:u64=7
+priv const GRID_WIDTH:u64=10
+priv const GRID_HEIGHT:u64=8
+priv const CELL:u64=20
+priv const GRID_X:u64=15
+priv const GRID_Y:u64=34
+
+priv fn quick_top(index:u64) -> u64 {
+    if index>=QUICK_PAGE {index+1-QUICK_PAGE} else {0}
+}
+
+@derive(std.Json)
+priv struct QuickStep {
+    op:str="pass"
+    index:u64=0
+    cols:u64=0
+    rows:u64=0
+}
+
+// Return a document command only after acceptance. Arrow keys can grow
+// tables beyond the visible grid, up to the limits of the Markdown builder.
+priv fn quick_step(line:str,point:bool,key:u64,x:f64,y:f64,index:u64,cols:u64,rows:u64) -> QuickStep {
+    let state=QuickStep {op:"show",index,cols,rows}
+    if point {
+        if cols>0 {
+            let dx=x-GRID_X.to_f64()
+            let dy=y-GRID_Y.to_f64()
+            if dx<0.0 || dy<0.0 || dx>=(GRID_WIDTH*CELL).to_f64() || dy>=(GRID_HEIGHT*CELL).to_f64() {return QuickStep {}}
+            state.cols=1+dx.to_u64()/CELL
+            state.rows=1+dy.to_u64()/CELL
+            return move state
+        }
+        if y<6.0 || y>=6.0+29.0*QUICK_PAGE.to_f64() {return QuickStep {}}
+        state.index=quick_top(index)+(y-6.0).to_u64()/29
+    } else if key==53 {
+        if cols==0 {return QuickStep {op:"dismiss"}}
+        state.cols=0
+        state.rows=0
+        return move state
+    } else if key>=123 && key<=126 {
+        if cols>0 {
+            if key==123 {state.cols=std.num.max(cols-1,1u64)}
+            if key==124 {state.cols=std.num.min(cols+1,24u64)}
+            if key==125 {state.rows=std.num.min(rows+1,100u64)}
+            if key==126 {state.rows=std.num.max(rows-1,1u64)}
+        } else {
+            if key<125 {return QuickStep {op:"leave"}}
+            state.index=quick_move(line,index,key==125)
+        }
+        return move state
+    } else if key!=36 && key!=76 && key!=48 {return QuickStep {}}
+    if !line.starts_with("/") {return QuickStep {op:"dismiss"}}
+    let matches=quick_matches(line[1..line.len()])
+    if state.index>=matches.len() {return QuickStep {}}
+    let op=matches[state.index][2]
+    if op=="table" && cols==0 {
+        state.cols=3
+        state.rows=3
+    } else {state.op=op.clone()}
+    move state
+}
+
+@export("fullbleed_quick_step")
+pub fn quick_event(input:[u8],point:bool,key:u64,x:f64,y:f64,index:u64,cols:u64,rows:u64) -> u64 {
+    let line=std.text.from_utf8_slice(input) ?? return 0
+    let state=quick_step(line,point,key,x,y,index,cols,rows)
+    provide {Mac} {Mac.copy_json(std.json.encode(state))}
+}
+
+// TextKit owns the foreground surface and graphics context. Keep the
+// geometry, palette roles, labels and visible row decisions in Blood.
+priv extern service QuickCanvas {
+    fn box(x:u64,y:u64,w:u64,h:u64,r:u64,fill:[u8],stroke:[u8]) = "fullbleed_quick_box"
+    fn label(x:u64,y:u64,size:u64,bold:bool,color:[u8],text:[u8]) = "fullbleed_quick_label"
+    fn item(view:u64,index:u64,y:u64) = "fullbleed_quick_item"
+}
+
+@export("fullbleed_quick_draw")
+pub fn quick_draw(view:u64,count:u64,index:u64,cols:u64,rows:u64) {
+    provide {QuickCanvas} {
+        let n=std.num.min(count,QUICK_PAGE)
+        QuickCanvas.box(1,1,228,if cols>0 {218} else {10+29*n},10,"panel","line")
+        if cols>0 {
+            let c=if cols==1 {"column"} else {"columns"}
+            let r=if rows==1 {"row"} else {"rows"}
+            QuickCanvas.label(GRID_X,10,13,true,"ink","$cols $c × $rows $r")
+            for y in 0..GRID_HEIGHT {
+                for x in 0..GRID_WIDTH {
+                    let active=x<cols && y<rows
+                    QuickCanvas.box(GRID_X+1+CELL*x,GRID_Y+1+CELL*y,16,16,3,
+                        if active {"selected"} else {"hover"},if active {"accent"} else {"line"})
+                }
+            }
+            QuickCanvas.label(GRID_X,196,11,false,"muted","Plus a header  ·  Esc to go back")
+        } else {
+            let first=quick_top(index)
+            for i in first..std.num.min(count,first+QUICK_PAGE) {
+                let y=6+29*(i-first)
+                if i==index {QuickCanvas.box(6,y,218,29,6,"selected","")}
+                QuickCanvas.item(view,i,y)
+            }
+        }
+    }
+}
+
+test "slash grid opens, resizes, clamps and backs out before Escape dismisses" {
+    let start=quick_step("/tab",false,36,0.0,0.0,0,0,0)
+    assert start.cols==3 && start.rows==3 && start.op=="show"
+    assert quick_step("/tab",false,124,0.0,0.0,0,24,3).cols==24
+    assert quick_step("/tab",false,125,0.0,0.0,0,3,100).rows==100
+    assert quick_step("/tab",false,126,0.0,0.0,0,1,1).rows==1
+    assert quick_step("/tab",false,48,0.0,0.0,0,3,4).op=="table"
+    assert quick_step("/tab",false,53,0.0,0.0,0,3,4).cols==0
+    assert quick_step("/tab",false,53,0.0,0.0,0,0,0).op=="dismiss"
+}
+
+test "slash grid and menu use the same hit areas as their painted cells" {
+    let hit=quick_step("/tab",true,0,214.9,193.9,0,3,3)
+    assert hit.cols==10 && hit.rows==8
+    assert quick_step("/tab",true,0,215.0,34.0,0,3,3).op=="pass"
+    assert quick_step("/",true,0,25.0,208.0,0,0,0).op=="fence"
+    assert quick_step("/",true,0,25.0,209.0,0,0,0).op=="pass"
+    assert quick_step("/",true,0,25.0,6.0,7,0,0).op=="callout:NOTE"
+    assert quick_step("/",false,123,0.0,0.0,0,0,0).op=="leave"
+    assert quick_step("/",false,0,0.0,0.0,0,0,0).op=="pass"
+}
+
+test "slash menu fits within the window and bounds its seven visible rows" {
+    let r:Vec<f64> =[690.0,20.0,0.0,24.0,0.0,0.0,750.0,550.0]
+    overlay_frame(mut r.slice_mut(0,8),"slash",16)
+    assert r[0]==520.0 && r[1]==49.0 && r[2]==230.0 && r[3]==215.0
+    r=[690.0,450.0,0.0,24.0,0.0,0.0,750.0,550.0]
+    overlay_frame(mut r.slice_mut(0,8),"grid",1)
+    assert r[0]==520.0 && r[1]==225.0 && r[3]==220.0
+}

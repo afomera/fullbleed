@@ -1,6 +1,14 @@
 static CGFloat leftInset,rightInset,topInset=55,bottomInset,ratio=50;
 static BOOL stacked,reverse;
 static NSView *lineDivider;
+extern void fullbleed_panes(double *,size_t,double,double,double,double,double,double,bool,bool,double,bool,bool);
+extern double fullbleed_drag_ratio(double,double,double,double,bool,bool);
+extern double fullbleed_scroll_target(double,double,double,double,double);
+extern double fullbleed_resize_sidebar(double,double,double);
+static NSRect paneRect(const double *frames,int index){
+    const double *r=frames+index*4;
+    return NSMakeRect(r[0],r[1],r[2],r[3]);
+}
 #include "sidebar.m"
 #include "grip.m"
 static void placePanes(void);
@@ -10,11 +18,9 @@ static void scrollSync(NSScrollView *from){
     NSScrollView *to=from==sourceScroll?pageScroll:sourceScroll;
     CGFloat a=from.documentView.frame.size.height-from.contentSize.height;
     CGFloat b=to.documentView.frame.size.height-to.contentSize.height;
-    if(a<=0||b<=0)return;
-    CGFloat scale=MAX(1,to.window.backingScaleFactor);
-    CGFloat y=round(MAX(0,MIN(1,from.contentView.bounds.origin.y/a))*b*scale)/scale;
     NSPoint target=to.contentView.bounds.origin;
-    if(fabs(target.y-y)<.5/scale)return;
+    CGFloat y=fullbleed_scroll_target(a,b,from.contentView.bounds.origin.y,target.y,to.window.backingScaleFactor);
+    if(target.y==y)return;
     target.y=y;
     syncing=YES;
     [to.contentView scrollToPoint:target];
@@ -41,8 +47,7 @@ static PaneDelegate *paneDelegate;
 }
 - (void)mouseDragged:(NSEvent *)event {
     NSPoint p=[window.contentView convertPoint:event.locationInWindow fromView:nil];
-    CGFloat r=stacked?(NSMaxY(slot)-p.y)/slot.size.height:(p.x-slot.origin.x)/slot.size.width;
-    ratio=round(MAX(20,MIN(80,100*(reverse?1-r:r))));
+    ratio=fullbleed_drag_ratio(p.x-slot.origin.x,p.y-slot.origin.y,slot.size.width,slot.size.height,stacked,reverse);
     placePanes();
 }
 - (void)mouseUp:(NSEvent *)event{enqueue(@{@"op":@"ratio",@"line":@(ratio)});}
@@ -72,35 +77,26 @@ static void placePanes(void){
         return;
     }
     NSSize size=window.contentView.bounds.size;
-    slot=NSMakeRect(leftInset,bottomInset,MAX(1,size.width-leftInset-rightInset),MAX(1,size.height-topInset-bottomInset));
-    if(searchBar.superview){
-        slot.size.height=MAX(1,slot.size.height-74);
-        searchBar.frame=NSMakeRect(leftInset,NSMaxY(slot),slot.size.width,74);
-    }
     BOOL outSource=[detached isEqual:@"write"],outRead=[detached isEqual:@"read"];
     BOOL split=[mode isEqual:@"split"] && !floating;
-    NSRect a=slot,b=slot;
-    if(split){
-        CGFloat extent=round((stacked?slot.size.height:slot.size.width)*ratio/100);
-        NSDivideRect(slot,&a,&b,extent,stacked?(reverse?NSMinYEdge:NSMaxYEdge):(reverse?NSMaxXEdge:NSMinXEdge));
-        CGFloat x=reverse?NSMinX(a):NSMaxX(a),y=reverse?NSMaxY(a):NSMinY(a);
-        lineDivider.frame=stacked?NSMakeRect(slot.origin.x,y-4,slot.size.width,9):NSMakeRect(x-4,slot.origin.y,9,slot.size.height);
-    }
-    attachScroll(sourceScroll,outSource?floating:window,outSource?floating.contentView.bounds:a,[mode isEqual:@"write"]||[mode isEqual:@"split"]);
-    attachScroll(pageScroll,outRead?floating:window,outRead?floating.contentView.bounds:b,![mode isEqual:@"write"]);
+    double frames[32]={0};
+    fullbleed_panes(frames,32,size.width,size.height,leftInset,rightInset,topInset,bottomInset,searchBar.superview!=nil,split,ratio,stacked,reverse);
+    slot=paneRect(frames,0);
+    if(searchBar.superview)searchBar.frame=paneRect(frames,5);
+    attachScroll(sourceScroll,outSource?floating:window,outSource?floating.contentView.bounds:paneRect(frames,1),[mode isEqual:@"write"]||[mode isEqual:@"split"]);
+    attachScroll(pageScroll,outRead?floating:window,outRead?floating.contentView.bounds:paneRect(frames,2),![mode isEqual:@"write"]);
     for(SidebarEdge *edge in @[sidebarEdge,outlineEdge]){
         CGFloat width=edge.right?rightInset:leftInset;
         edge.hidden=width<=0;
         if(width<=0)continue;
-        edge.frame=NSMakeRect((edge.right?size.width-width:width)-5,0,10,MAX(1,size.height-55));
+        edge.frame=paneRect(frames,edge.right?7:6);
         if(!edge.superview)[window.contentView addSubview:edge];
     }
     lineDivider.hidden=!split;
     grip.hidden=!split;
     if(split){
-        NSRect d=lineDivider.frame;
-        CGFloat w=stacked?40:19,h=stacked?19:40;
-        grip.frame=NSMakeRect(round(NSMidX(d)-w/2),round(NSMidY(d)-h/2),w,h);
+        lineDivider.frame=paneRect(frames,3);
+        grip.frame=paneRect(frames,4);
         if(!grip.highlight && window.contentView.subviews.lastObject!=grip){
             [window.contentView addSubview:lineDivider positioned:NSWindowAbove relativeTo:nil];
             [window.contentView addSubview:grip positioned:NSWindowAbove relativeTo:nil];

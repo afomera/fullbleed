@@ -8,7 +8,7 @@
 @property NSTableView *list;
 @property NSArray *all,*filtered;
 @property NSData *catalog;
-@property NSRange fence,quickRange;
+@property NSUInteger position,queryLength;
 @property NSString *version;
 @property NativeText *anchor;
 @property NSNumber *block;
@@ -58,23 +58,21 @@ static void closePicker(void){
 - (void)controlTextDidChange:(NSNotification *)note{
     extern Key fullbleed_language_filter(const void *,size_t,STR(query));
     NSString *q=self.search.stringValue;
-    NSMutableArray *items=[NSMutableArray array];
-    if(!q.length)[items addObjectsFromArray:self.all];
-    else for(NSNumber *i in bloodJSON(fullbleed_language_filter(self.catalog.bytes,self.catalog.length,FB_TEXT(q))))
-        [items addObject:self.all[i.unsignedIntegerValue]];
-    self.filtered=items;[self.list reloadData];
-    if(items.count){[self.list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[self.list scrollRowToVisible:0];}
+    self.filtered=q.length?bloodJSON(fullbleed_language_filter(self.catalog.bytes,self.catalog.length,FB_TEXT(q))):self.all;
+    [self.list reloadData];
+    if(self.filtered.count)[self selectRow:0];
+}
+- (void)selectRow:(NSInteger)row{
+    [self.list selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+    [self.list scrollRowToVisible:row];
 }
 - (void)windowDidResignKey:(NSNotification *)note{if(self.anchor)closePicker();}
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)cmd{
     if(cmd==@selector(cancelOperation:)){closePicker();return YES;}
     if(cmd==@selector(insertNewline:)){[self accept:nil];return YES;}
     if(cmd!=@selector(moveUp:) && cmd!=@selector(moveDown:))return NO;
-    if(self.filtered.count){
-        NSInteger row=MAX(0,MIN((NSInteger)self.filtered.count-1,self.list.selectedRow+(cmd==@selector(moveUp:)?-1:1)));
-        [self.list selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-        [self.list scrollRowToVisible:row];
-    }
+    extern Key fullbleed_language_move(Key,Key,bool);
+    if(self.filtered.count)[self selectRow:fullbleed_language_move(self.filtered.count,self.list.selectedRow,cmd==@selector(moveDown:))];
     return YES;
 }
 - (void)accept:(id)sender{
@@ -86,20 +84,13 @@ static void closePicker(void){
     closePicker();
     [editor.window makeKeyWindow];[editor.window makeFirstResponder:editor];
     if(![revision isEqual:self.version])return;
-    if(self.quickRange.length){
-        formatSelection(self.quickRange,@"fence",key,YES,0,0);
-    }else if(self.fence.location==NSNotFound){
-        formatSelection(sourceText.selectedRange,@"fence",key,NO,0,0);
-    }else insertAt(self.fence,key);
+    extern Key fullbleed_language_edit(STR(body),STR(language),Key,Key,Key,Key);
+    NSRange r=sourceText.selectedRange;
+    applyChange(bloodJSON(fullbleed_language_edit(FB_TEXT(sourceText.string),FB_TEXT(key),self.position,self.queryLength,r.location,r.length)));
 }
 @end
 static NSRect floatingFrame(NSRect anchor,NSRect screen){
-    CGFloat below=NSMinY(anchor)-NSMinY(screen)-6,above=NSMaxY(screen)-NSMaxY(anchor)-6;
-    BOOL down=below>=354 || below>=above;
-    CGFloat height=MIN(354,MAX(118,down?below:above));
-    CGFloat x=MAX(NSMinX(screen),MIN(NSMinX(anchor),NSMaxX(screen)-328));
-    CGFloat y=down?NSMinY(anchor)-height-6:NSMaxY(anchor)+6;
-    return NSMakeRect(round(x),round(MAX(NSMinY(screen),MIN(y,NSMaxY(screen)-height))),328,height);
+    return overlayFrame(anchor,screen,@"language",0);
 }
 static void updatePickerAnchor(void){
     NativeText *host=picker.anchor;
@@ -138,12 +129,7 @@ static void chooseLanguage(NSUInteger pos){
         languagePanel.contentViewController=picker;
     }
     if(picker.anchor)closePicker();
-    picker.version=revision;picker.quickRange=NSMakeRange(0,0);
-    picker.fence=NSMakeRange(NSNotFound,0);
-    NSString *s=sourceText.string;
-    extern Key fullbleed_language_range(STR(body),Key);
-    NSArray *span=bloodJSON(fullbleed_language_range(FB_TEXT(s),pos));
-    if(span.count==2)picker.fence=NSMakeRange([span[0] unsignedIntegerValue],[span[1] unsignedIntegerValue]);
+    picker.version=revision;picker.position=pos;picker.queryLength=0;
     picker.block=nil;
     NativeText *host=sourceScroll.hidden?pageText:sourceText;
     if(!pageScroll.hidden){
@@ -167,4 +153,4 @@ static void chooseLanguage(NSUInteger pos){
     [languagePanel makeKeyAndOrderFront:nil];
     [languagePanel makeFirstResponder:picker.search];
 }
-static void setQuickFence(NSRange range){picker.quickRange=range;}
+static void setQuickFence(NSRange range){picker.queryLength=range.length;}

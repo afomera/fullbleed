@@ -166,30 +166,6 @@ static EditorDelegate *editorDelegate;
 - (void)reflow {drawPage();}
 @end
 
-static NSDictionary *nativeAgent(NSDictionary *request,NSDictionary *tab){
-    if(![tab[@"id"] isEqual:generation] || sourceText.hasMarkedText || pageText.hasMarkedText)
-        return @{@"error":@"Editor changed or busy. Read again."};
-    NSString *op=request[@"op"];
-    NSMutableDictionary *result=tab.mutableCopy;
-    result[@"revision"]=revision;
-    if([op isEqual:@"read"]){
-        NSRange sel=sourceText.selectedRange;
-        result[@"text"]=sourceText.string.copy;
-        result[@"selection"]=@{@"from":@(sel.location),@"to":@(NSMaxRange(sel)),@"text":[sourceText.string substringWithRange:sel]};
-        return result;
-    }
-    if([op isEqual:@"new"]||[op isEqual:@"activate"])return result;
-    extern Key fullbleed_agent_edit(STR(body),STR(version),STR(request),Key,Key);
-    NSData *args=[NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
-    NSString *body=sourceText.string;
-    NSRange r=sourceText.selectedRange;
-    NSDictionary *plan=bloodJSON(fullbleed_agent_edit(FB_TEXT(body),FB_TEXT(revision),args.bytes,args.length,r.location,r.length));
-    if(!plan)return @{@"error":@"Invalid request."};
-    if(plan[@"error"])return plan;
-    applyChange(plan);
-    return @{@"id":generation,@"revision":revision,@"length":@(sourceText.string.length)};
-}
-
 static void hit(NSDictionary *action){
     NSString *kind=action[@"kind"],*arg=action[@"arg"];
     NSRange r=[action[@"range"] rangeValue];

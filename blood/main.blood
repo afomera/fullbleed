@@ -4,6 +4,13 @@ priv extern service Mac {
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
     fn cli_connect(path:[u8]) -> i32 = "fullbleed_cli_connect"
     fn cli_open(files:[u8]) -> bool = "fullbleed_cli_open"
+    fn agent_input(serial:u64) -> u64 = "fullbleed_agent_input"
+    fn agent_reply(serial:u64,result:[u8]) = "fullbleed_agent_reply"
+    fn agent_selection(id:u64,body:[u8]) -> u64 = "fullbleed_agent_selection"
+    fn agent_apply(plan:[u8]) -> u64 = "fullbleed_agent_apply"
+    fn theme_snapshot() -> u64 = "fullbleed_theme_snapshot"
+    fn write_palettes(entries:[u8]) -> u64 = "fullbleed_write_palettes"
+    fn theme_pair(day:[u8],night:[u8]) = "fullbleed_theme_pair"
     fn prepare() = "fullbleed_prepare"
     fn start(host:u64,nodes:[u8]) = "fullbleed_start"
     fn logo(host:u64) -> u64 = "fullbleed_logo"
@@ -287,10 +294,9 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
         s.serial=std.num.max(s.serial,s.doc.generation)
         display(mut s)
     } else if e.op=="agent" {
-        if !s.ready || s.waiting {send("agentBusy","",e.line);return}
+        if !s.ready || s.waiting {Mac.agent_reply(e.line,problem("Editor busy. Try again."));return}
         s.waiting=true
-        s.action_target=e.generation
-        send("flush:agent",e.text,e.line)
+        send("flush:agent","",e.line)
     } else if e.op=="prefs" {
         if s.prefs.editor!=e.prefs.editor {
             s.editor=e.prefs.editor.clone()
@@ -298,6 +304,8 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
         }
         s.prefs=move e.prefs
         configure(s)
+    } else if e.op=="installThemes" {
+        apply_themes(s,e.themes,e.text=="useVariant")
     } else if e.op=="theme" || e.op=="system" || e.op=="pair" {
         if e.op=="pair" {
             s.prefs.light_theme=e.prefs.light_theme.clone()
@@ -314,7 +322,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
     } else if e.op=="outlineWidth" {
         s.outline_width=e.line
     } else if e.op=="folderOpened" || e.op=="folderUpdated" {
-        for entry in mut e.entries {classify_file(mut entry)}
+        classify_entries(mut e.entries)
         s.entries=move e.entries
         if e.op=="folderOpened" {s.sidebar=true;enter_editor(mut s)}
     } else if e.op=="ratio" {
@@ -328,7 +336,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
     else if e.op=="flushed" {
         if s.waiting {
             s.waiting=false
-            if e.text=="agent" {agent_action(mut s,e.path,e.line)}
+            if e.text=="agent" {agent_action(mut s,e.line,e.column)}
             else {file_action(mut s,e.text,e.path)}
         }
     } else {action(mut s,e.op,e.line,e.path)}

@@ -30,18 +30,33 @@ priv fn quick_matches(query:str) -> Vec<Vec<str>> {
     move result
 }
 
+// Indentation is outside the replacement range. A paste or normal typing
+// after Escape must never reopen the menu until a fresh slash is entered.
+priv fn quick_query(line:str,open:bool) -> Option<str> {
+    let i:u64=0
+    while i<line.len() && (line.byte(i)==32 || line.byte(i)==9) {i+=1}
+    if i==line.len() || line.byte(i)!=47 || (!open && line.len()-i!=1) {return .None}
+    if units(line[i..line.len()])>24 {return .None}
+    .Some(line[i..line.len()].clone())
+}
 @export("fullbleed_quick_items")
-pub fn quick_items(input:[u8]) -> u64 {
-    let line=std.text.from_utf8_slice(input) ?? return 0
-    if !line.starts_with("/") || units(line)>24 {return 0}
+pub fn quick_items(input:[u8],open:bool,mut length:[u64]) -> u64 {
+    if length.len()!=1 {return 0}
+    let line=quick_query(std.text.from_utf8_slice(input) ?? return 0,open) ?? return 0
+    length[0]=units(line)
     let items=quick_matches(line[1..line.len()])
     provide {Mac} {Mac.copy_json(std.json.encode(items))}
 }
 
-@export("fullbleed_quick_move")
-pub fn quick_move(input:[u8],index:u64,down:bool) -> u64 {
-    let line=std.text.from_utf8_slice(input) ?? return 0
-    if !line.starts_with("/") {return 0}
+test "slash menu opens only for a fresh command and preserves indentation" {
+    assert quick_query(" \t /",false) is .Some("/")
+    assert quick_query("/note",false).is_none()
+    assert quick_query("a /",false).is_none()
+    assert quick_query(" /note",true) is .Some("/note")
+    assert quick_query("/123456789012345678901234",true).is_none()
+}
+
+priv fn quick_move(line:str,index:u64,down:bool) -> u64 {
     let entries:Vec<ui.kit.MenuEntry> = []
     for row in quick_matches(line[1..line.len()]) {
         entries.push(.Action {id:row[2].clone(),label:row[0].clone()})

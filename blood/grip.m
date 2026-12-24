@@ -1,11 +1,7 @@
 // Keep the divider itself available for precise resizing. Its center grip
 // rearranges the panes, with the proposed Preview frame shown during a drag.
-static NSString *dockTarget(NSPoint p){
-    if(!NSPointInRect(p,slot))return @"detachRead";
-    CGFloat x=(p.x-NSMinX(slot))/slot.size.width,y=(p.y-NSMinY(slot))/slot.size.height;
-    if(MIN(x,1-x)<MIN(y,1-y))return x<.5?@"left":@"right";
-    return y<.5?@"bottom":@"top";
-}
+extern Key fullbleed_pane_menu(bool,bool);
+extern Key fullbleed_drop(double *,size_t,double,double,double,double,double);
 @interface PaneGrip:NSView
 @property NSView *highlight;
 @property NSTextField *label;
@@ -29,7 +25,9 @@ static PaneGrip *grip;
     NSPoint p=event.locationInWindow;
     if(!self.target && hypot(p.x-self.start.x,p.y-self.start.y)<4)return;
     [NSCursor.closedHandCursor set];
-    NSString *side=dockTarget([window.contentView convertPoint:p fromView:nil]);
+    p=[window.contentView convertPoint:p fromView:nil];
+    double frames[20]={0};
+    NSString *side=[bloodJSON(fullbleed_drop(frames,20,p.x-slot.origin.x,p.y-slot.origin.y,slot.size.width,slot.size.height,ratio)) firstObject];
     if([side isEqual:self.target])return;
     self.target=side;
     if(!self.highlight){
@@ -44,12 +42,9 @@ static PaneGrip *grip;
         self.label.layer.masksToBounds=YES;
         [self.highlight addSubview:self.label];[window.contentView addSubview:self.highlight];
     }
-    NSRect dest=slot,rest;
-    BOOL out=[side isEqual:@"detachRead"],vertical=[side isEqual:@"top"]||[side isEqual:@"bottom"];
-    NSRectEdge edge=[side isEqual:@"top"]?NSMaxYEdge:[side isEqual:@"bottom"]?NSMinYEdge:[side isEqual:@"right"]?NSMaxXEdge:NSMinXEdge;
-    if(!out)NSDivideRect(slot,&dest,&rest,round((vertical?slot.size.height:slot.size.width)*(100-ratio)/100),edge);
+    NSRect dest=NSOffsetRect(paneRect(frames,2),slot.origin.x,slot.origin.y);
     self.highlight.frame=NSInsetRect(dest,8,8);
-    self.label.stringValue=out?@"Pop Out Preview":@"Preview";
+    self.label.stringValue=[side isEqual:@"detachRead"]?@"Pop Out Preview":@"Preview";
     CGFloat w=MIN(154,self.highlight.bounds.size.width);
     self.label.frame=NSMakeRect(NSMidX(self.highlight.bounds)-w/2,NSMidY(self.highlight.bounds)-14,w,28);
 }
@@ -61,11 +56,13 @@ static PaneGrip *grip;
         [NSCursor.arrowCursor set];return;
     }
     NSMenu *menu=[NSMenu new];
-    for(NSArray *pair in @[@[@"Preview on Left",@"left"],@[@"Preview on Right",@"right"],@[@"Preview Above",@"top"],@[@"Preview Below",@"bottom"],@[],@[@"Swap Panes",@"swap"],@[@"Balance Panes",@"balance"],@[@"Pop Out Preview",@"detachRead"],@[@"Pop Out Source",@"detachWrite"]]){
+    NSArray *rows=bloodJSON(fullbleed_pane_menu(stacked,reverse));
+    for(NSUInteger i=1;i<rows.count;i++){
+        NSArray *pair=rows[i];
         if(!pair.count){[menu addItem:NSMenuItem.separatorItem];continue;}
         NSMenuItem *item=[menu addItemWithTitle:pair[0] action:@selector(pick:) keyEquivalent:@""];
         item.target=self;item.representedObject=pair[1];
-        if([pair[1] isEqual:stacked?(reverse?@"top":@"bottom"):(reverse?@"left":@"right")])item.state=NSControlStateValueOn;
+        if([pair[1] isEqual:rows[0][0]])item.state=NSControlStateValueOn;
     }
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMaxX(self.bounds),NSMaxY(self.bounds)) inView:self];
 }

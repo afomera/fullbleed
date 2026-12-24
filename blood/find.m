@@ -1,63 +1,58 @@
 // Search the underlying Markdown in every view so replacements are exact and
 // participate in the same document history as ordinary edits.
+extern Key fullbleed_find_controls(void);
+extern Key fullbleed_find_literal(STR(body),STR(query),bool,Key *,size_t);
+extern Key fullbleed_find_state(const Key *,size_t,Key,Key,int64_t,bool);
+extern Key fullbleed_find_replace(STR(body),STR(value),const Key *,size_t,Key,Key,bool,bool);
+
+// Compact immutable snapshot. Each row stores whole-match and capture ranges.
+// Foundation supplies ICU semantics and interruptible regex searches; Blood
+// owns literal search, navigation, highlighting policy and replacements.
+typedef struct {NSUInteger count,stride;} FindHits;
+#define FIND_DATA _spans.bytes,_spans.length/sizeof(Key),_matches.stride
+
 @interface FindBar : NSView<NSTextFieldDelegate>
 @property NSTextField *query,*replacement,*status;
 @property NSButton *regex,*matchCase,*previous,*next,*replace,*all,*done;
-@property NSRegularExpression *pattern;
-@property NSArray<NSTextCheckingResult *> *matches;
+@property FindHits matches;
+@property NSData *spans;
 @property NSString *version;
 @property NSInteger index;
 - (void)refresh;
-- (void)showMatch;
+- (void)showMatch:(NSInteger)step;
 @end
 static FindBar *searchBar;
 @implementation FindBar
-- (NSButton *)button:(NSString *)title action:(SEL)action {
-    NSButton *b=[NSButton buttonWithTitle:title target:self action:action];
-    b.controlSize=NSControlSizeSmall;
-    [self addSubview:b];return b;
-}
 - (instancetype)initWithFrame:(NSRect)frame {
     if(!(self=[super initWithFrame:frame]))return nil;
     self.wantsLayer=YES;
-    _query=[NSTextField new];_replacement=[NSTextField new];
-    _query.placeholderString=@"Find in Markdown";_replacement.placeholderString=@"Replace with";
-    for(NSTextField *field in @[_query,_replacement]){
-        field.bezelStyle=NSTextFieldRoundedBezel;field.delegate=self;
-        field.usesSingleLineMode=YES;[self addSubview:field];
+    for(NSDictionary *item in bloodJSON(fullbleed_find_controls())){
+        NSString *key=item[@"id"],*label=item[@"label"],*action=item[@"action"];
+        NSControl *control;
+        if(action.length){
+            SEL target=NSSelectorFromString(action);
+            control=[item[@"check"] boolValue]?[NSButton checkboxWithTitle:label target:self action:target]:
+                [NSButton buttonWithTitle:label target:self action:target];
+            control.controlSize=NSControlSizeSmall;
+            if([item[@"hint"] length])control.toolTip=item[@"hint"];
+        }else if([key isEqual:@"status"]){
+            control=[NSTextField labelWithString:@""];
+            control.font=[NSFont systemFontOfSize:11];control.alignment=NSTextAlignmentRight;
+        }else{
+            NSTextField *field=[NSTextField new];field.placeholderString=label;
+            field.bezelStyle=NSTextFieldRoundedBezel;field.delegate=self;field.usesSingleLineMode=YES;
+            control=field;
+        }
+        CGFloat x=[item[@"x"] doubleValue],w=[item[@"w"] doubleValue];
+        control.frame=NSMakeRect(x<0?NSWidth(frame)+x:x,[item[@"y"] doubleValue],x<0?w:NSWidth(frame)-w,[item[@"h"] doubleValue]);
+        control.autoresizingMask=x<0?NSViewMinXMargin:NSViewWidthSizable;
+        [self setValue:control forKey:key];[self addSubview:control];
     }
     _query.nextKeyView=_replacement;
-    _status=[NSTextField labelWithString:@""];
-    _status.font=[NSFont systemFontOfSize:11];_status.alignment=NSTextAlignmentRight;
-    [self addSubview:_status];
-    _regex=[NSButton checkboxWithTitle:@"Regex" target:self action:@selector(refresh)];
-    _matchCase=[NSButton checkboxWithTitle:@"Match Case" target:self action:@selector(refresh)];
-    for(NSButton *check in @[_regex,_matchCase]){
-        check.controlSize=NSControlSizeSmall;[self addSubview:check];
-    }
-    _previous=[self button:@"↑" action:@selector(navigate:)];
-    _previous.toolTip=@"Previous match (Shift-Return)";
-    _next=[self button:@"↓" action:@selector(navigate:)];
-    _next.toolTip=@"Next match (Return)";
-    _replace=[self button:@"Replace" action:@selector(replaceMatches:)];
-    _all=[self button:@"All" action:@selector(replaceMatches:)];
-    _all.toolTip=@"Replace all matches in this document";
-    _done=[self button:@"Done" action:@selector(dismiss:)];
     return self;
 }
 - (void)layout {
     [super layout];
-    CGFloat w=NSWidth(self.bounds),field=w-290;
-    self.query.frame=NSMakeRect(12,40,field,24);
-    self.replacement.frame=NSMakeRect(12,9,field,24);
-    self.matchCase.frame=NSMakeRect(w-268,43,94,20);
-    self.regex.frame=NSMakeRect(w-172,43,64,20);
-    self.previous.frame=NSMakeRect(w-98,39,40,26);
-    self.next.frame=NSMakeRect(w-56,39,40,26);
-    self.status.frame=NSMakeRect(w-277,13,78,18);
-    self.replace.frame=NSMakeRect(w-193,8,75,26);
-    self.all.frame=NSMakeRect(w-118,8,46,26);
-    self.done.frame=NSMakeRect(w-72,8,60,26);
     self.status.textColor=ink(@"muted");
     self.layer.backgroundColor=ink(@"panel").CGColor;
 }
@@ -70,12 +65,32 @@ static FindBar *searchBar;
     [self removeFromSuperview];placePanes();
     NativeText *focus=sourceScroll.hidden?pageText:sourceText;
     [focus.window makeFirstResponder:focus];
-    self.matches=nil;self.version=nil;
+    self.spans=nil;self.matches=(FindHits){0};self.version=nil;
 }
-- (void)showMatch {
-    if(!self.matches.count || ![self.version isEqual:revision])return;
-    self.status.stringValue=[NSString stringWithFormat:@"%ld of %lu",self.index+1,self.matches.count];
-    NSRange r=self.matches[self.index].range;
+- (void)showMatch:(NSInteger)step {
+    if(![self.version isEqual:revision]){[self refresh];return;}
+    if(!self.matches.count)return;
+    const NSRange *rows=self.spans.bytes;
+    Key pos=step?self.index:sourceText.selectedRange.location;
+    NSDictionary *state=bloodJSON(fullbleed_find_state(FIND_DATA,pos,step,[mode isEqual:@"read"]));
+    self.index=[state[@"index"] integerValue];
+    self.status.stringValue=state[@"status"];
+    self.previous.enabled=self.next.enabled=YES;
+    self.replace.enabled=self.all.enabled=[state[@"editable"] boolValue];
+    if(!step && [state[@"source"] boolValue]){
+        NSColor *tint=[ink(@"gold") colorWithAlphaComponent:.26];
+        BOOL preview=page && !pageScroll.hidden && [state[@"preview"] boolValue];
+        for(NSUInteger i=0;i<self.matches.count;i++){
+            NSRange r=rows[i*_matches.stride/2];
+            if(!r.length)continue;
+            [sourceText.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName value:tint forCharacterRange:r];
+            if(preview){
+                NSRange shown=safeRange(mapped(r,NO),pageText.string.length);
+                if(shown.length)[pageText.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName value:tint forCharacterRange:shown];
+            }
+        }
+    }
+    NSRange r=rows[self.index*_matches.stride/2];
     selectSource(r,!sourceScroll.hidden);
     if(!pageScroll.hidden && page){
         NSRange shown=safeRange(mapped(r,NO),pageText.string.length);
@@ -87,69 +102,49 @@ static FindBar *searchBar;
 }
 - (void)refresh {
     [self clearMarks];
-    self.matches=nil;self.version=revision;self.index=0;
-    NSString *query=self.query.stringValue;
-    BOOL regex=self.regex.state==NSControlStateValueOn;
+    self.spans=nil;self.matches=(FindHits){0};self.version=revision;self.index=0;
+    self.previous.enabled=self.next.enabled=self.replace.enabled=self.all.enabled=NO;
+    NSString *query=self.query.stringValue,*body=sourceText.string;
+    BOOL regex=self.regex.state==NSControlStateValueOn,exact=self.matchCase.state==NSControlStateValueOn;
     self.replacement.placeholderString=regex?@"Replace with ($1, $2…)":@"Replace with";
     self.status.stringValue=query.length?@"No matches":@"";
-    if(query.length){
+    if(!query.length)return;
+    NSMutableData *spans=[NSMutableData data];
+    NSUInteger stride=2;
+    CFTimeInterval limit=CACurrentMediaTime()+.15;
+    __block Key n=UINT64_MAX;
+    if(!regex){
+        spans.length=MIN(100001,body.length/query.length+1)*sizeof(NSRange);
+        n=fullbleed_find_literal(FB_TEXT(body),FB_TEXT(query),exact,spans.mutableBytes,spans.length/sizeof(Key));
+        spans.length=n==UINT64_MAX?0:n*sizeof(NSRange);
+    }
+    if(n==UINT64_MAX){
         NSRegularExpressionOptions options=NSRegularExpressionAnchorsMatchLines;
-        if(!self.matchCase.state)options|=NSRegularExpressionCaseInsensitive;
+        if(!exact)options|=NSRegularExpressionCaseInsensitive;
         if(!regex)options|=NSRegularExpressionIgnoreMetacharacters;
-        self.pattern=[NSRegularExpression regularExpressionWithPattern:query options:options error:nil];
-        if(!self.pattern)self.status.stringValue=@"Invalid regex";
-        else {
-            NSMutableArray *results=[NSMutableArray array];
-            CFTimeInterval limit=CACurrentMediaTime()+.15;
-            __block BOOL interrupted=NO;
-            [self.pattern enumerateMatchesInString:sourceText.string options:NSMatchingReportProgress range:NSMakeRange(0,sourceText.string.length) usingBlock:^(NSTextCheckingResult *m,NSMatchingFlags flags,BOOL *stop){
-                if(m)[results addObject:m];
-                if(CACurrentMediaTime()>limit || results.count>100000)interrupted=*stop=YES;
-            }];
-            if(interrupted)self.status.stringValue=@"Refine query";
-            else self.matches=results;
-        }
+        NSRegularExpression *pattern=[NSRegularExpression regularExpressionWithPattern:query options:options error:nil];
+        if(!pattern){self.status.stringValue=@"Invalid regex";return;}
+        stride=2*(pattern.numberOfCaptureGroups+1);
+        n=0;
+        [pattern enumerateMatchesInString:body options:NSMatchingReportProgress range:NSMakeRange(0,body.length) usingBlock:^(NSTextCheckingResult *m,NSMatchingFlags flags,BOOL *stop){
+            if(CACurrentMediaTime()>limit || (m && ++n>100000)){*stop=YES;return;}
+            for(NSUInteger i=0;i<m.numberOfRanges;i++){
+                NSRange r=[m rangeAtIndex:i];
+                [spans appendBytes:&r length:sizeof r];
+            }
+        }];
     }
-    self.previous.enabled=self.next.enabled=self.matches.count>0;
-    self.replace.enabled=self.all.enabled=self.matches.count>0 && ![mode isEqual:@"read"];
-    NSColor *tint=[ink(@"gold") colorWithAlphaComponent:.26];
-    if(self.matches.count<2000)for(NSTextCheckingResult *match in self.matches){
-        NSRange r=match.range;
-        if(!r.length)continue;
-        [sourceText.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName value:tint forCharacterRange:r];
-        if(page && !pageScroll.hidden && self.matches.count<250){
-            NSRange shown=safeRange(mapped(r,NO),pageText.string.length);
-            if(shown.length)[pageText.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName value:tint forCharacterRange:shown];
-        }
-    }
-    NSUInteger pos=sourceText.selectedRange.location;
-    for(NSTextCheckingResult *m in self.matches){
-        if(m.range.location>=pos)break;
-        self.index++;
-    }
-    if(self.index>=self.matches.count)self.index=0;
-    [self showMatch];
+    if(n>100000 || CACurrentMediaTime()>limit){self.status.stringValue=@"Refine query";return;}
+    self.spans=spans;self.matches=(FindHits){n,stride};
+    [self showMatch:0];
 }
-- (void)navigate:(NSButton *)sender {
-    if(![self.version isEqual:revision]){[self refresh];return;}
-    NSInteger count=self.matches.count;
-    if(!count)return;
-    self.index=(self.index+count+(sender==self.previous?-1:1))%count;
-    [self showMatch];
-}
+- (void)navigate:(NSButton *)sender {[self showMatch:sender==self.previous?-1:1];}
 - (void)replaceMatches:(NSButton *)sender {
     if(![self.version isEqual:revision]){[self refresh];return;}
     if(!self.matches.count || [mode isEqual:@"read"])return;
-    NSString *text=sourceText.string;
-    NSString *value=self.replacement.stringValue;
-    if(!self.regex.state)value=[NSRegularExpression escapedTemplateForString:value];
-    NSRange r=self.matches[self.index].range;
-    NSString *result=nil;
-    if(sender==self.all){
-        r=NSMakeRange(0,text.length);
-        result=[self.pattern stringByReplacingMatchesInString:text options:0 range:r withTemplate:value];
-    }else result=[self.pattern replacementStringForResult:self.matches[self.index] inString:text offset:0 template:value];
-    edit(r,result,NSMakeRange(sender==self.all?0:r.location+result.length,0));
+    NSString *text=sourceText.string,*value=self.replacement.stringValue;
+    applyChange(bloodJSON(fullbleed_find_replace(FB_TEXT(text),FB_TEXT(value),FIND_DATA,
+        self.index,sender==self.all,self.regex.state==NSControlStateValueOn)));
     [self refresh];
 }
 - (void)controlTextDidChange:(NSNotification *)n {if(n.object==self.query)[self refresh];}
@@ -164,7 +159,7 @@ static FindBar *searchBar;
 }
 @end
 static void showFind(void){
-    if(!searchBar)searchBar=[FindBar new];
+    if(!searchBar)searchBar=[[FindBar alloc] initWithFrame:window.contentView.bounds];
     if(!searchBar.superview)[window.contentView addSubview:searchBar];
     placePanes();
     NSRange r=sourceText.selectedRange;
@@ -174,3 +169,5 @@ static void showFind(void){
     [searchBar.query selectText:nil];
     [searchBar refresh];
 }
+
+#undef FIND_DATA

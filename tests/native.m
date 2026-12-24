@@ -1,3 +1,6 @@
+static NSDictionary *galleryTheme(NSString *url){return [galleryOffer(url)[@"palettes"] firstObject];}
+static void applyGalleryTheme(NSDictionary *entry){enqueue(@{@"op":@"installThemes",@"themes":@[entry]});}
+static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":themes(),@"dark":@(dark())});}
 #include "scroll.m"
 // Compare visible capital tops, including the clip view's scroll position.
 static CGFloat firstCapitalTop(NativeText *text){
@@ -684,8 +687,7 @@ static void smoke(int step){
             CHECK([palette[@"name"] isEqual:@"GitHub Dark"],"family follows macOS dark");
             NSDictionary *variant=galleryTheme(@"fullbleed://theme/dracula");
             CHECK(variant,"find dark variant");
-            NSData *bytes=[NSJSONSerialization dataWithJSONObject:variant options:0 error:nil];
-            themeAction(@"useVariant",[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding],1);break;
+            enqueue(@{@"op":@"installThemes",@"themes":@[variant],@"text":@"useVariant"});break;
         }
         case 208:
             CHECK([palette[@"name"] isEqual:@"Dracula"] && [preferences[@"light_theme"] isEqual:@"GitHub Light"],"mix families");
@@ -694,24 +696,35 @@ static void smoke(int step){
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];break;
         case 210:
             CHECK([palette[@"name"] isEqual:@"GitHub Light"],"mixed pair follows macOS light");
-            themeAction(@"useTheme",@"Tokyo Night",0);break;
+            testTheme(@"Tokyo Night");break;
         case 211:
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];break;
         case 212:
             CHECK([appearance isEqual:@"Tokyo Night"] && [palette[@"name"] isEqual:@"Tokyo Night"],"fixed theme ignores macOS");
-            themeAction(@"useTheme",@"System",0);break;
+            testTheme(@"System");break;
         case 213:{
             CHECK([palette[@"name"] isEqual:@"Dracula"] && [s isEqual:original],"restore mixed pair and preserve document");
             NSArray *pair=@[galleryTheme(@"fullbleed://theme/github-light"),galleryTheme(@"fullbleed://theme/github-dark")];
-            CHECK(installPalettes(pair).count==2 && themes().count==6,"repeat family reuses files");
-            NSMutableDictionary *edited=[pair[0] mutableCopy];
+            enqueue(@{@"op":@"installThemes",@"themes":pair});break;
+        }
+        case 214:{
+            CHECK(themes().count==6,"repeat family reuses files");
+            NSMutableDictionary *edited=[galleryTheme(@"fullbleed://theme/github-light") mutableCopy];
             edited[@"ink"]=@"#010203";
-            CHECK([installPalettes(@[edited]).firstObject isEqual:@"GitHub Light 2"],"preserve local namesake");
-            CHECK([installPalettes(@[edited]).firstObject isEqual:@"GitHub Light 2"] && themes().count==7,"reuse suffixed install");
-            useThemePair(@"Missing Light",@"Dracula");
+            applyGalleryTheme(edited);break;
+        }
+        case 215:{
+            CHECK([appearance isEqual:@"GitHub Light 2"],"preserve local namesake");
+            NSMutableDictionary *edited=[galleryTheme(@"fullbleed://theme/github-light") mutableCopy];
+            edited[@"ink"]=@"#010203";
+            applyGalleryTheme(edited);break;
+        }
+        case 216:{
+            CHECK([appearance isEqual:@"GitHub Light 2"] && themes().count==7,"reuse suffixed install");
+            enqueue(@{@"op":@"pair",@"text":@"System",@"prefs":@{@"light_theme":@"Missing Light",@"dark_theme":@"Dracula"},@"dark":@(dark())});
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];break;
         }
-        case 214:
+        case 217:
             CHECK([palette[@"name"] isEqual:@"Light"] && [preferences[@"dark_theme"] isEqual:@"Dracula"],"missing theme falls back independently");
             fprintf(stderr,"TEST PASS\n");return;
         case 170:
@@ -791,7 +804,7 @@ static void smoke(int step){
             CHECK([appearance isEqual:@"Test theme"] && [[palette[@"accent"] uppercaseString] isEqual:@"#5080FF"],"save custom theme");
             SHOT("settings-custom");break;
         case 184:
-            themeAction(@"useTheme",[palette[@"dark"] boolValue]?@"Light":@"Dark",0);break;
+            testTheme([palette[@"dark"] boolValue]?@"Light":@"Dark");break;
         case 185:
             CHECK([settingsWindow.effectiveAppearance.name isEqual:window.effectiveAppearance.name],"settings tracks appearance");
             settingsInput(@"appearance:name",@"Theme draft",0,0);
