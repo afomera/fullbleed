@@ -152,14 +152,39 @@ priv fn shortcut_dispatch(items:std.json.Value,stored:std.json.Value,event:Short
     move next
 }
 
-@derive(std.Json)
-priv struct ShortcutRequest {items:std.json.Value,stored:std.json.Value,event:ShortcutAction}
-
 @export("fullbleed_shortcuts")
-pub fn shortcut_settings(input:[u8]) -> u64 {
-    let req=std.json.decode_bytes<ShortcutRequest>(input) ?? return 0
-    let plan=shortcut_dispatch(req.items,req.stored,req.event)
-    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+pub fn shortcut_settings(items:Cocoa,commands:Cocoa,store:Cocoa,input:Cocoa) -> Cocoa {
+    provide {Foundation} {
+        let key=ns("CommandShortcuts")
+        let value=Foundation.get(store,key) ?? Cocoa {}
+        let factory=std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(items))) ?? std.json.Value.Null
+        let stored=if value.raw==0 {std.json.Value.Null} else {std.json.decode<std.json.Value>(cocoa_text(Foundation.json_text(value))) ?? std.json.Value.Null}
+        let event=std.json.decode<ShortcutAction>(cocoa_text(Foundation.json_text(input))) ?? ShortcutAction {}
+        let plan=shortcut_dispatch(factory,stored,event)
+        if plan.rows.len()!=Foundation.count(commands) {
+            plan=ShortcutPlan {error:"Couldn’t load shortcuts."}
+        }
+        if plan.apply {
+            let custom=std.json.object()
+            for i in 0..plan.rows.len() {
+                let row=plan.rows[i]
+                let item=Foundation.at(commands,i)
+                let equivalent=ns(row.key)
+                Foundation.key(item,if (row.flags & shortcut_shift)!=0 {Foundation.upper(equivalent)} else {equivalent})
+                Foundation.modifiers(item,row.flags)
+                if row.custom {
+                    let pair=std.json.decode<std.json.Value>("[${quote_json(row.key)},${row.flags}]") ?? continue
+                    custom.push(row.id,pair)
+                }
+            }
+            if plan.save {
+                let saved=custom.finish()
+                if saved.len()==0 {Foundation.remove(store,key)}
+                else {Foundation.put(store,Foundation.json_value(std.json.encode(saved)),key)}
+            }
+        }
+        Foundation.json_value(std.json.encode(plan))
+    }
 }
 
 test "shortcut labels preserve modifiers, Unicode, and special keys" {

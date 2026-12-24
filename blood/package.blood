@@ -3,7 +3,16 @@ Package {
     version: "0.1.0"
     entry: "fullbleed.main"
     ffi: .Some { value: Ffi {
-        symbols: ["fullbleed_*", "fb_rx_*", "fb_syntax"]
+        symbols: [
+            "NSAlert", "NSApplication", "NSMenu", "NSMenuItem", "NSUserDefaults", "addButtonWithTitle:",
+            "addItem:", "addItemWithTitle:action:keyEquivalent:", "addObject:", "alloc", "autorelease",
+            "count", "fb_rx_*", "fb_syntax", "fullbleed_*", "initWithTitle:", "new", "objectAtIndex:",
+            "objectForKey:", "removeObjectForKey:", "runModal", "sel_registerName", "separatorItem",
+            "setAlternate:", "setInformativeText:", "setKeyEquivalent:",
+            "setKeyEquivalentModifierMask:", "setMainMenu:", "setMessageText:", "setObject:forKey:",
+            "setRepresentedObject:", "setSubmenu:", "setTarget:", "sharedApplication",
+            "standardUserDefaults", "supermenu", "uppercaseString"
+        ]
         macos: Link {
             c_sources: ["host.m",".blood/syntax/tables.c"]
             libs: ["compression"]

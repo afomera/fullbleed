@@ -37,7 +37,7 @@ priv extern service Mac {
     fn theme_folder() -> u64 = "fullbleed_theme_folder"
     fn theme_pair(day:[u8],night:[u8]) = "fullbleed_theme_pair"
     fn prepare() = "fullbleed_prepare"
-    fn start(host:u64,nodes:[u8]) = "fullbleed_start"
+    fn start(host:u64) = "fullbleed_start"
     fn picker_catalog() -> u64 = "fullbleed_picker_catalog"
     fn picker_icon(host:u64,alias:[u8]) -> u64 = "fullbleed_picker_icon"
     fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
@@ -423,7 +423,7 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
     let scene=ui.Scene.new<Action>(1260.0,830.0)
-    Mac.start(win.host_handle(),std.json.encode(menu_specs()))
+    Mac.start(win.host_handle())
     let s=State {}
     let pane=ui.Window.headless(.Dark)
     let detached_scene=ui.Scene.new<Action>(620.0,680.0)

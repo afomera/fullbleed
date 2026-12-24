@@ -1,0 +1,110 @@
+namespace fullbleed
+
+// Borrowed AppKit objects. The caller's pool or view hierarchy must own
+// them for the duration of the synchronous call.
+@repr(transparent) @derive(Copy)
+priv struct Cocoa {priv raw:u64=0}
+@repr(C) @derive(Copy)
+priv struct CocoaRect {x:f64=0.0,y:f64=0.0,w:f64=0.0,h:f64=0.0}
+@repr(C) @derive(Copy)
+priv struct CocoaPoint {x:f64=0.0,y:f64=0.0}
+@repr(C) @derive(Copy)
+priv struct CocoaRange {start:u64=0,length:u64=0}
+@repr(C) @derive(Copy)
+priv struct CocoaSize {w:f64=0.0,h:f64=0.0}
+
+priv extern service Foundation {
+    @objc_class("NSApplication") fn application_class() -> Cocoa
+    @objc("sharedApplication") fn application(a0:Cocoa) -> Cocoa
+    @objc_class("NSMenu") fn menu_class() -> Cocoa
+    @objc_class("NSMenuItem") fn menu_item_class() -> Cocoa
+    @objc_class("NSAlert") fn alert_class() -> Cocoa
+    @objc("new") fn create(a0:Cocoa) -> Cocoa
+    @objc("autorelease") fn pool(a0:Cocoa) -> Cocoa
+    @objc("alloc") fn alloc(a0:Cocoa) -> Cocoa
+    @objc("initWithTitle:") fn titled(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc("setMainMenu:") fn main_menu(a0:Cocoa,a1:Cocoa)
+    @objc("addItemWithTitle:action:keyEquivalent:") fn menu_item(a0:Cocoa,a1:Cocoa,a2:u64,a3:Cocoa) -> Cocoa
+    @objc("setSubmenu:") fn submenu(a0:Cocoa,a1:Cocoa)
+    @objc("supermenu") fn parent_menu(a0:Cocoa) -> Cocoa
+    @objc("separatorItem") fn separator(a0:Cocoa) -> Cocoa
+    @objc("addItem:") fn add_item(a0:Cocoa,a1:Cocoa)
+    @objc("setTarget:") fn target(a0:Cocoa,a1:Cocoa)
+    @objc("setRepresentedObject:") fn represented(a0:Cocoa,a1:Cocoa)
+    @objc("setKeyEquivalentModifierMask:") fn modifiers(a0:Cocoa,a1:u64)
+    @objc("setKeyEquivalent:") fn key(a0:Cocoa,a1:Cocoa)
+    @objc("setAlternate:") fn alternate(a0:Cocoa,a1:bool)
+    @objc("uppercaseString") fn upper(a0:Cocoa) -> Cocoa
+    @objc("count") fn count(a0:Cocoa) -> u64
+    @objc("addObject:") fn append(a0:Cocoa,a1:Cocoa)
+    @objc("objectAtIndex:") fn at(a0:Cocoa,a1:u64) -> Cocoa
+    @objc("objectForKey:") fn get(a0:Cocoa,a1:Cocoa) -> Option<Cocoa>
+    @objc("setObject:forKey:") fn put(a0:Cocoa,a1:Cocoa,a2:Cocoa)
+    @objc("removeObjectForKey:") fn remove(a0:Cocoa,a1:Cocoa)
+    @objc("setMessageText:") fn message(a0:Cocoa,a1:Cocoa)
+    @objc("setInformativeText:") fn info(a0:Cocoa,a1:Cocoa)
+    @objc("addButtonWithTitle:") fn button(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc("runModal") fn modal(a0:Cocoa) -> i64
+    @objc_class("NSUserDefaults") fn defaults_class() -> Cocoa
+    @objc("standardUserDefaults") fn defaults(a0:Cocoa) -> Cocoa
+    fn selector(name:std.ffi.CStr) -> u64 = "sel_registerName"
+    fn json_value(bytes:[u8]) -> Cocoa = "fullbleed_json_value"
+    fn json_text(value:Cocoa) -> Cocoa = "fullbleed_json_text"
+    fn string(bytes:[u8]) -> Cocoa = "fullbleed_string"
+    fn length(obj:Cocoa) -> u64 = "fullbleed_string_size"
+    fn copy(obj:Cocoa, mut bytes:[u8]) = "fullbleed_string_copy"
+}
+
+priv fn ns(value:str) -> Cocoa needs {Foundation} {
+    Foundation.string(value)
+}
+priv fn cocoa_text(obj:Cocoa) -> str needs {Foundation} {
+    if obj.raw==0 {return ""}
+    let n=Foundation.length(obj)
+    if n==0 {return ""}
+    let bytes:Vec<u8> =Vec.filled(n,0)
+    Foundation.copy(obj,mut bytes.slice_mut(0,n))
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+
+priv fn temporary(kind:Cocoa) -> Cocoa needs {Foundation} {
+    Foundation.pool(Foundation.create(kind))
+}
+priv fn menu_selector(op:str) -> u64 needs {Foundation} {
+    match op {
+        "about"=>Foundation.selector(c"orderFrontStandardAboutPanel:"),
+        "hide"=>Foundation.selector(c"hide:"),
+        "quit"=>Foundation.selector(c"terminate:"),
+        "cut"=>Foundation.selector(c"cut:"),
+        "copy"=>Foundation.selector(c"copy:"),
+        "paste"=>Foundation.selector(c"paste:"),
+        "selectAll"=>Foundation.selector(c"selectAll:"),
+        _=>0
+    }
+}
+
+priv fn alert(title:str,info:str,choices:Vec<str>) -> i64 needs {Foundation} {
+    let a=temporary(Foundation.alert_class())
+    Foundation.message(a,ns(title))
+    if !info.is_empty() {Foundation.info(a,ns(info))}
+    for choice in choices {let _=Foundation.button(a,ns(choice))}
+    Foundation.modal(a)
+}
+
+@export("fullbleed_confirm")
+pub fn confirm_save(filename:[u8],tab:bool) -> u64 {
+    let name=std.text.from_utf8_slice(filename) ?? return 0
+    let info=if tab {"You can recover this draft from Tabs → Reopen Closed Tab until you quit FullBleed."}
+        else {"Your changes will be lost if you don’t save them."}
+    let discard=if tab {"Keep in Closed Tabs"} else {"Don’t Save"}
+    provide {Foundation} {
+        match alert("Save changes to “$name”?",info,["Save","Cancel",move discard]) {
+            1000=>1,1002=>2,_=>0
+        }
+    }
+}
+
+@export("fullbleed_confirm_replace")
+pub fn confirm_replace() -> bool {
+    provide {Foundation} {alert("This file changed on disk. Replace it?","",["Cancel","Replace"])==1001}
+}

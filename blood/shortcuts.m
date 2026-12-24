@@ -2,25 +2,15 @@
 // equivalents before applying any user overrides, including unassigned commands.
 static NSString *const shortcutKey=@"CommandShortcuts";
 static NSMutableArray<NSMenuItem *> *commands;
-static NSMutableArray *menuKeys;
+static NSArray *menuKeys;
 static id shortcutMonitor,shortcutResign;
 #ifdef FULLBLEED_UI_TESTS
 static NSArray *shortcutRows;
 static NSString *shortcutError;
 #endif
 static NSUserDefaults *shortcutStore;
-extern Key fullbleed_shortcuts(STR(input));
-
-static void collectCommands(NSMenu *menu) {
-    for (NSMenuItem *item in menu.itemArray) {
-        if (item.submenu) {collectCommands(item.submenu);continue;}
-        BOOL editable=item.action==@selector(invoke:) && item.representedObject;
-        if (editable) [commands addObject:item];
-        else if (!item.keyEquivalent.length) continue;
-        [menuKeys addObject:@{@"op":editable?item.representedObject:@"",@"group":menu.title,@"name":item.title,
-            @"alternate":@(item.alternate),@"pair":@[item.keyEquivalent,@(item.keyEquivalentModifierMask)]}];
-    }
-}
+extern NSArray *fullbleed_install_menus(id,id);
+extern NSDictionary *fullbleed_shortcuts(id,id,id,id);
 static void shortcutCommand(NSWindow *win,NSString *op,NSUInteger index);
 static void shortcutStop(void) {
     if (shortcutMonitor) shortcutCommand(nil,@"shortcutCancel",0);
@@ -29,14 +19,7 @@ static void shortcutStop(void) {
 // AppKit must intercept key equivalents before NSMenu dispatch. Blood owns
 // the recorder state, validation, and the decision to commit a new binding.
 static void shortcutDispatch(NSWindow *win,NSDictionary *event) {
-    NSDictionary *stored=[shortcutStore dictionaryForKey:shortcutKey]?:@{};
-    if (![NSJSONSerialization isValidJSONObject:stored]) stored=@{};
-    NSDictionary *request=@{@"items":menuKeys,@"stored":stored,@"event":event};
-    NSData *payload=[NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
-    NSDictionary *plan=bloodJSON(fullbleed_shortcuts(payload.bytes,payload.length));
-    if (!plan || [plan[@"rows"] count]!=commands.count) {
-        plan=@{@"rows":@[],@"error":@"Couldn’t load shortcuts."};
-    }
+    NSDictionary *plan=fullbleed_shortcuts(menuKeys,commands,shortcutStore,event);
 #ifdef FULLBLEED_UI_TESTS
     shortcutRows=plan[@"rows"];shortcutError=plan[@"error"];
 #endif
@@ -56,23 +39,8 @@ static void shortcutDispatch(NSWindow *win,NSDictionary *event) {
             return nil;
         }];
     }
-    if ([plan[@"apply"] boolValue]) {
-        NSMutableDictionary *custom=[NSMutableDictionary dictionary];
-        for (NSUInteger i=0;i<commands.count;i++) {
-            NSDictionary *row=plan[@"rows"][i];
-            NSUInteger flags=[row[@"flags"] unsignedIntegerValue];
-            commands[i].keyEquivalent=(flags&NSEventModifierFlagShift)?[row[@"key"] uppercaseString]:row[@"key"];
-            commands[i].keyEquivalentModifierMask=flags;
-            if ([row[@"custom"] boolValue]) custom[row[@"id"]]=@[row[@"key"],row[@"flags"]];
-        }
-        if ([plan[@"save"] boolValue]) {
-            if (custom.count) [shortcutStore setObject:custom forKey:shortcutKey];
-            else [shortcutStore removeObjectForKey:shortcutKey];
-        }
-        enqueue(@{@"op":@"startKeys",@"keys":plan[@"keys"]});
-    }
-    NSData *bytes=[NSJSONSerialization dataWithJSONObject:plan options:0 error:nil];
-    enqueue(@{@"op":@"shortcutUpdate",@"text":[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding]});
+    if ([plan[@"apply"] boolValue])enqueue(@{@"op":@"startKeys",@"keys":plan[@"keys"]});
+    enqueue(@{@"op":@"shortcutUpdate",@"text":fullbleed_json_text(plan)});
 }
 static void shortcutCommand(NSWindow *win,NSString *op,NSUInteger index) {
     if (win) shortcutStop();
@@ -81,8 +49,7 @@ static void shortcutCommand(NSWindow *win,NSString *op,NSUInteger index) {
 static void loadBindings(void) {shortcutCommand(nil,@"load",0);}
 static void installShortcuts(void) {
     commands=[NSMutableArray array];
-    menuKeys=[NSMutableArray array];
-    collectCommands(NSApp.mainMenu);
+    menuKeys=fullbleed_install_menus(bridge,commands);
     shortcutStore=testing?[[NSUserDefaults alloc] initWithSuiteName:@"app.fullbleed.tests.shortcuts"]:defaults;
     if (testing) [shortcutStore removeObjectForKey:shortcutKey];
     loadBindings();

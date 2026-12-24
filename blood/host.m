@@ -120,30 +120,6 @@ static BOOL windowShown;
 - (void)pickContextItem:(NSMenuItem *)item {contextChoice=item.tag;}
 @end
 
-static void menus(NSArray *nodes) {
-    NSApp.mainMenu=[NSMenu new];
-    NSMenu *parent=NSApp.mainMenu;
-    NSDictionary *system=@{@"about":@"orderFrontStandardAboutPanel:",@"hide":@"hide:",@"quit":@"terminate:",
-        @"cut":@"cut:",@"copy":@"copy:",@"paste":@"paste:",@"selectAll":@"selectAll:"};
-    for(NSDictionary *node in nodes){
-        NSString *op=node[@"op"],*title=node[@"label"],*key=node[@"key"];
-        if([op isEqual:@"menu"]){
-            NSMenu *child=[[NSMenu alloc] initWithTitle:title];
-            [parent addItemWithTitle:title action:nil keyEquivalent:@""].submenu=child;
-            parent=child;
-        }else if([op isEqual:@"end"])parent=parent.supermenu;
-        else if([op isEqual:@"line"])[parent addItem:NSMenuItem.separatorItem];
-        else {
-            BOOL shift=[node[@"shift"] boolValue],alternate=[node[@"alternate"] boolValue];
-            SEL action=system[op]?NSSelectorFromString(system[op]):@selector(invoke:);
-            NSMenuItem *item=[parent addItemWithTitle:title action:action keyEquivalent:shift?key.uppercaseString:key];
-            if(!system[op]){item.target=bridge;item.representedObject=op;}
-            item.keyEquivalentModifierMask=(alternate?NSEventModifierFlagControl:NSEventModifierFlagCommand)|
-                (shift?NSEventModifierFlagShift:0);
-            item.alternate=alternate;
-        }
-    }
-}
 Key fullbleed_menu(STR(names),Key checked,STR(anchor)) {
     NSMenu *menu=[NSMenu new];
     for(NSString *name in json(data(READ(names)))){
@@ -179,6 +155,11 @@ static NSColor *rgb(NSString *hex) {
     unsigned int v=0;
     if (hex.length==7) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];
     return [NSColor colorWithSRGBRed:(v>>16)/255.0 green:(v>>8&255)/255.0 blue:(v&255)/255.0 alpha:1];
+}
+id fullbleed_json_value(STR(bytes)){return json([NSData dataWithBytes:bytes length:bytesLen]);}
+NSString *fullbleed_json_text(id value){
+    if(!value || ![NSJSONSerialization isValidJSONObject:value])return @"null";
+    return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:value options:0 error:nil] encoding:NSUTF8StringEncoding];
 }
 #include "gallery.m"
 #include "shortcuts.m"
@@ -238,7 +219,7 @@ static Key uploadImage(Key host,NSImage *image,int n) {
     [NSGraphicsContext restoreGraphicsState];
     return blood_ui_image(host,0,rep.bitmapData,n*n*4,n,n);
 }
-void fullbleed_start(Key host,STR(nodes)) {
+void fullbleed_start(Key host) {
     queue=[NSMutableArray array];
     window=(__bridge NSWindow *)blood_mac_nswindow(host);
     oldDelegate=window.delegate;window.delegate=bridge;NSApp.delegate=bridge;
@@ -266,7 +247,6 @@ void fullbleed_start(Key host,STR(nodes)) {
         themeFolder=[root URLByAppendingPathComponent:@"TestThemes"];
     }
     [NSFileManager.defaultManager createDirectoryAtURL:themeFolder withIntermediateDirectories:YES attributes:nil error:nil];
-    menus(json(data(READ(nodes))));
     loadLocations();
     installShortcuts();
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown|NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
@@ -369,19 +349,6 @@ Key fullbleed_choose(bool save,STR(name)) {
     if(!save && p.URL.hasDirectoryPath){browseFolder(p.URL);return 0;}
     buffer=data(p.URL.path);return buffer.length;
 }
-Key fullbleed_confirm(STR(name),bool tab) {
-    NSAlert *a=[NSAlert new];
-    a.messageText=[NSString stringWithFormat:@"Save changes to “%@”?",READ(name)];
-    a.informativeText=tab?@"You can recover this draft from Tabs → Reopen Closed Tab until you quit FullBleed.":@"Your changes will be lost if you don’t save them.";
-    for (NSString *title in @[@"Save",@"Cancel",tab?@"Keep in Closed Tabs":@"Don’t Save"]) [a addButtonWithTitle:title];
-    NSInteger result=a.runModal;
-    return result==NSAlertFirstButtonReturn?1:result==NSAlertThirdButtonReturn?2:0;
-}
-bool fullbleed_confirm_replace(void) {
-    NSAlert *a=[NSAlert new];a.messageText=@"This file changed on disk. Replace it?";
-    [a addButtonWithTitle:@"Cancel"];[a addButtonWithTitle:@"Replace"];
-    return a.runModal==NSAlertSecondButtonReturn;
-}
 // Let Foundation preserve macOS save semantics, including permissions and
 // metadata handling. Blood checks the saved bytes before authorizing this write.
 bool fullbleed_write(STR(file),STR(text)) {
@@ -438,3 +405,7 @@ void fullbleed_finish(void) {
     window.delegate=oldDelegate;
     objc_autoreleasePoolPop(pool);
 }
+NSString *fullbleed_string(STR(value)) NS_RETURNS_NOT_RETAINED;
+NSString *fullbleed_string(STR(value)){return READ(value);}
+Key fullbleed_string_size(NSString *s){return [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding];}
+void fullbleed_string_copy(NSString *s,void *out,size_t n){[s getBytes:out maxLength:n usedLength:NULL encoding:NSUTF8StringEncoding options:0 range:NSMakeRange(0,s.length) remainingRange:NULL];}
