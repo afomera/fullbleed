@@ -32,15 +32,15 @@ static void edit(NSRange range,NSString *replacement,NSRange selected){
     if(NSMaxRange(range)>sourceText.string.length)return;
     NSString *before=[sourceText.string substringWithRange:range];
     rememberEdit(NSMakeRange(range.location,replacement.length),before,sourceText.selectedRange);
-    if(openingFence!=NSNotFound && [sourceText.string lineRangeForRange:range].location!=openingFence)
-        openingFence=NSNotFound;
+    NSUInteger lineBefore=visualDraft[HeaderOffset]==NSNotFound?NSNotFound:[sourceText.string lineRangeForRange:range].location;
     updating=YES;
     [sourceText.textStorage replaceCharactersInRange:range withString:replacement];
     sourceText.selectedRange=safeRange(selected,sourceText.string.length);
-    if(openingFence!=NSNotFound){
+    if(lineBefore!=NSNotFound){
+        extern Key fullbleed_visual_header(Key,Key,Key,STR(line));
         NSRange line=[sourceText.string lineRangeForRange:sourceText.selectedRange];
         NSString *header=[sourceText.string substringWithRange:line];
-        if(line.location!=openingFence || ![[header stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] hasPrefix:@"```"])openingFence=NSNotFound;
+        visualDraft[HeaderOffset]=fullbleed_visual_header(visualDraft[HeaderOffset],lineBefore,line.location,FB_TEXT(header));
     }
     updating=NO;
     indexLines(NO);
@@ -55,7 +55,7 @@ static void exitBlock(NSDictionary *card){
     NSDictionary *plan=bloodJSON(fullbleed_exit_fence(FB_TEXT(sourceText.string),
         NSMaxRange([card[@"source"] rangeValue]),[card[@"fence"] unsignedIntegerValue]));
     if(!plan)return;
-    diagramDraft=NSNotFound;
+    visualDraft[DiagramOffset]=NSNotFound;
     if([plan[@"text"] length])applyChange(plan);
     else {
         selectSource(NSMakeRange([plan[@"caret"] unsignedIntegerValue],0),YES);
@@ -63,31 +63,30 @@ static void exitBlock(NSDictionary *card){
         [pageText scrollRangeToVisible:pageText.selectedRange];
     }
 }
-extern Key fullbleed_visual_input(STR(row),STR(input),Key,Key,bool,const Key *,size_t);
-extern bool fullbleed_in_draft(const Key *,size_t,Key,Key);
-static BOOL visualInput(NSRange raw,NSString *input){
-    if(raw.length || !input.length || input.length>3)return NO;
-    if(![input isEqual:@"\n"] && [input characterAtIndex:0]!='`')return NO;
-    NSString *s=sourceText.string;
-    NSRange line=[s lineRangeForRange:raw];
-    NSString *row=[s substringWithRange:line];
-    NSDictionary *plan=bloodJSON(fullbleed_visual_input(FB_TEXT(row),FB_TEXT(input),line.location,raw.location,
-        line.location==openingFence,fences.bytes,fences.length/sizeof(Key)));
-    if(!plan)return NO;
-    NSString *op=plan[@"op"];
-    NSDictionary *change=plan[@"change"];
-    if([op isEqual:@"enter"] || [op isEqual:@"diagram"]){
-        if([op isEqual:@"diagram"])diagramDraft=openingFence;
-        openingFence=NSNotFound;
-        selectSource(NSMakeRange([change[@"caret"] unsignedIntegerValue],0),NO);
-        drawPage();
-        [pageText scrollRangeToVisible:pageText.selectedRange];
-    }else{
-        if([op isEqual:@"open"])openingFence=line.location;
-        else quickPending=YES;
-        applyChange(change);
+extern bool fullbleed_visual_input(STR(row),STR(input),Key,Key,Key *,size_t,const Key *,size_t);
+extern bool fullbleed_visual_selection(Key *,size_t,const Key *,size_t,Key,Key);
+extern bool fullbleed_visual_target(const Key *,size_t,const Key *,size_t,Key *,size_t,bool,bool,Key,Key,Key,Key,Key);
+void fullbleed_visual_apply(Key start,Key length,STR(text),Key caret,bool moveOnly){
+    if(!moveOnly){edit(NSMakeRange(start,length),READ(text),NSMakeRange(caret,0));return;}
+    selectSource(NSMakeRange(caret,0),NO);
+    drawPage();
+    [pageText scrollRangeToVisible:pageText.selectedRange];
+}
+static void visualInput(NSTextView *view,NSRange r,NSString *input){
+    NSRange selection=sourceText.selectedRange;
+    Key range[]={r.location,r.length};
+    if(!fullbleed_visual_target(DISPLAY_SPANS,range,2,page!=nil,input.length>0,
+        view.selectedRange.location,view.string.length,selection.location,selection.length,sourceText.string.length))return;
+    NSRange raw=NSMakeRange(range[0],range[1]);
+    // Avoid copying a whole line for ordinary typing or paste.
+    if(!raw.length && input.length && input.length<=3 && ([input isEqual:@"\n"] || [input characterAtIndex:0]=='`')){
+        NSRange line=[sourceText.string lineRangeForRange:raw];
+        NSString *row=[sourceText.string substringWithRange:line];
+        if(fullbleed_visual_input(FB_TEXT(row),FB_TEXT(input),line.location,raw.location,
+            visualDraft,DraftCount,fences.bytes,fences.length/sizeof(Key)))return;
     }
-    return YES;
+    visualDraft[CompletionPending]=1;
+    insertAt(raw,input);
 }
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
 @end
@@ -99,27 +98,15 @@ static EditorDelegate *editorDelegate;
         if(visual() && page){
             NSRange raw=mapped(pageText.selectedRange,YES);
             selectSource(raw,NO);
-            if(openingFence!=NSNotFound && [sourceText.string lineRangeForRange:raw].location!=openingFence){
-                openingFence=NSNotFound;drawPage();
-            }
-            if(diagramDraft!=NSNotFound && !fullbleed_in_draft(fences.bytes,fences.length/sizeof(Key),diagramDraft,raw.location)){
-                diagramDraft=NSNotFound;drawPage();
-            }
+            if((visualDraft[HeaderOffset]!=NSNotFound || visualDraft[DiagramOffset]!=NSNotFound) &&
+                fullbleed_visual_selection(visualDraft,DraftCount,fences.bytes,fences.length/sizeof(Key),
+                    [sourceText.string lineRangeForRange:raw].location,raw.location))drawPage();
         }
     } else if([lastSource isEqual:sourceText.string]) notifyEditor(NO);
 }
 - (BOOL)textView:(NSTextView *)v shouldChangeTextInRange:(NSRange)r replacementString:(NSString *)text {
     if(updating || v==sourceText || !text)return YES;
-    if(visual()){
-        // Multiple keystrokes may arrive in one Blood event batch, before
-        // the new display list. The source caret already includes prior input.
-        if(!page && (r.length || !text.length || r.location!=v.selectedRange.location))return NO;
-        NSRange raw=page?mapped(r,YES):sourceText.selectedRange;
-        if(r.length==v.string.length && r.length) raw=NSMakeRange(0,sourceText.string.length);
-        if(visualInput(raw,text))return NO;
-        quickPending=YES;
-        insertAt(raw,text);
-    }
+    if(visual())visualInput(v,r,text);
     return NO;
 }
 - (void)textDidChange:(NSNotification *)n {

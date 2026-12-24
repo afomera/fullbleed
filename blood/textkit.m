@@ -108,7 +108,7 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
     BOOL alert=[kind isEqual:@"alert"];
     BOOL language=[kind isEqual:@"language"],bold=[run[@"bold"] boolValue];
     BOOL image=[kind isEqual:@"image"],diagram=[kind isEqual:@"diagram"],math=[kind isEqual:@"math"] || [kind isEqual:@"equation"];
-    BOOL opening=language && range.location==openingFence;
+    BOOL opening=language && range.location==visualDraft[HeaderOffset];
     if(opening)text=[src.string substringWithRange:range];
     BOOL disclosure=[kind isEqual:@"details"];
     if(![run[@"sourceTone"] isEqual:@"ink"])
@@ -189,7 +189,7 @@ static void applyLayout(NSMutableAttributedString *shown,NSDictionary *layout,NS
     const TextSpan *spans=ranges.bytes;
     for(NSDictionary *action in layout[@"actions"]){
         NSUInteger i=[action[@"run"] unsignedIntegerValue];
-        if(i==draft || ([action[@"kind"] isEqual:@"language"] && spans[i].source.location==openingFence))continue;
+        if(i==draft || ([action[@"kind"] isEqual:@"language"] && spans[i].source.location==visualDraft[HeaderOffset]))continue;
         [shown addAttributes:@{@"FBAction":action,NSCursorAttributeName:NSCursor.pointingHandCursor} range:spans[i].shown];
     }
     NSParagraphStyle *base=baseStyle(NO)[NSParagraphStyleAttributeName];
@@ -249,7 +249,7 @@ static NSArray *resolveCards(NSDictionary *layout,NSUInteger draft){
             [fences appendBytes:block length:sizeof(block)];
             NSString *body=page[@"runs"][i][@"text"];
             [card addEntriesFromDictionary:@{@"copy":body,@"lines":lineOffsets(textUnits(body)),@"gutter":item[@"gutter"],
-                @"source":[NSValue valueWithRange:span.source],@"diagram":@(diagram),@"fence":@(fence),@"opening":@(fence==openingFence),
+                @"source":[NSValue valueWithRange:span.source],@"diagram":@(diagram),@"fence":@(fence),@"opening":@(fence==visualDraft[HeaderOffset]),
                 @"body":[NSValue valueWithRange:span.shown]}];
         }
         [cards addObject:card];
@@ -281,9 +281,9 @@ static void drawPage(void){
     NSMutableAttributedString *shown=[NSMutableAttributedString new];
     NSDictionary *layout=page[@"layout"];
     NSUInteger draft=NSNotFound;
-    if(openingFence!=NSNotFound || diagramDraft!=NSNotFound)for(NSDictionary *card in layout[@"cards"]){
+    if(visualDraft[HeaderOffset]!=NSNotFound || visualDraft[DiagramOffset]!=NSNotFound)for(NSDictionary *card in layout[@"cards"]){
         NSUInteger fence=[card[@"fence"] unsignedIntegerValue];
-        if([card[@"diagram"] boolValue] && (fence==openingFence || fence==diagramDraft))
+        if([card[@"diagram"] boolValue] && (fence==visualDraft[HeaderOffset] || fence==visualDraft[DiagramOffset]))
             draft=[card[@"end"] unsignedIntegerValue]-1;
     }
     NSArray *runs=page[@"runs"];

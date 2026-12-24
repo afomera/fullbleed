@@ -19,7 +19,6 @@ static NSRect overlayFrame(NSRect anchor,NSRect bounds,NSString *kind,NSUInteger
 @property NSString *version;
 @end
 static SlashMenu *quick;
-static BOOL quickPending;
 static void dismissQuick(void){if(quick)enqueue(@{@"op":@"popover"});quick=nil;}
 static void setQuickFence(NSRange);
 static BOOL quickEvent(BOOL pointer,NSUInteger key,NSPoint p){

@@ -137,7 +137,7 @@ pub fn format_request(body:[u8],start:u64,length:u64,command:[u8],key:[u8],quick
 }
 
 // Only handle Return and potential fence keystrokes here. Normal typing,
-// marked text, undo grouping and source-to-visual mapping stay in TextKit.
+// marked text and undo grouping stay in TextKit.
 priv fn visual_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> {
     let indent:u64=0
     while indent<row.len() && (row.byte(indent)==32 || row.byte(indent)==9) {indent+=1}
@@ -161,7 +161,6 @@ priv fn visual_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> 
     .None
 }
 
-@derive(std.Json)
 priv struct VisualKey {
     op:str
     change:Change
@@ -182,11 +181,68 @@ priv fn visual_key(row:str,key:str,start:u64,pos:u64,opening:bool,fences:[u64]) 
     .Some(VisualKey {op:if newline {"continue"} else {"open"},change:move change})
 }
 
+// TextKit keeps this small synchronous state beside its layout spans. Never
+// hold a source or page string between delegate calls. NSNotFound is NSIntegerMax.
+priv const no_fence:u64=0x7fffffffffffffff
+priv const header_slot:u64=0
+priv const diagram_slot:u64=1
+priv const completion_slot:u64=2
+
+priv fn accept_visual_key(mut draft:[u64],plan:VisualKey,start:u64) -> bool {
+    if plan.op=="diagram" {draft[diagram_slot]=start}
+    if plan.op=="diagram" || plan.op=="enter" {
+        draft[header_slot]=no_fence
+        return true
+    }
+    if plan.op=="open" {draft[header_slot]=start}
+    else {draft[completion_slot]=1}
+    false
+}
+
 @export("fullbleed_visual_input")
-pub fn input_request(line:[u8],input:[u8],start:u64,pos:u64,opening:bool,fences:[u64]) -> u64 {
-    let .Some(plan)=visual_key(std.text.from_utf8_slice(line) ?? return 0,
-        std.text.from_utf8_slice(input) ?? return 0,start,pos,opening,fences) else {return 0}
-    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+pub fn input_request(line:[u8],input:[u8],start:u64,pos:u64,mut draft:[u64],fences:[u64]) -> bool {
+    if draft.len()!=3 {return false}
+    let .Some(plan)=visual_key(std.text.from_utf8_slice(line) ?? return false,
+        std.text.from_utf8_slice(input) ?? return false,start,pos,start==draft[header_slot],fences) else {return false}
+    let moving=accept_visual_key(mut draft,plan,start)
+    let c=plan.change
+    provide {Mac} {Mac.visual_apply(c.start,c.length,c.text,c.caret,moving)}
+    true
+}
+
+@export("fullbleed_visual_selection")
+pub fn visual_selection(mut draft:[u64],fences:[u64],line:u64,pos:u64) -> bool {
+    if draft.len()!=3 {return false}
+    let changed=false
+    if draft[header_slot]!=no_fence && draft[header_slot]!=line {
+        draft[header_slot]=no_fence
+        changed=true
+    }
+    if draft[diagram_slot]!=no_fence && !in_draft(fences,draft[diagram_slot],pos) {
+        draft[diagram_slot]=no_fence
+        changed=true
+    }
+    changed
+}
+
+@export("fullbleed_visual_header")
+pub fn edited_header(opening:u64,before:u64,after:u64,line:[u8]) -> u64 {
+    if before!=opening || after!=opening {return no_fence}
+    let row=std.text.from_utf8_slice(line) ?? return no_fence
+    if row.trim().starts_with("```") {opening} else {no_fence}
+}
+
+test "visual header editing and diagram focus end on leaving the block" {
+    let draft:Vec<u64> =[3,no_fence,0]
+    let spans:Vec<u64> =[14,8,8,8,3,0]
+    assert edited_header(3,3,3,"  ```mermaid")==3
+    assert edited_header(3,3,3,"``")==no_fence
+    assert edited_header(3,1,3,"```")==no_fence
+    let .Some(plan)=visual_key("```mermaid\n","\n",3,13,true,spans) else {assert false;return}
+    assert accept_visual_key(mut draft,plan,3)
+    assert draft[0]==no_fence && draft[1]==3
+    assert !visual_selection(mut draft,spans,14,22)
+    assert visual_selection(mut draft,spans,23,23) && draft[1]==no_fence
 }
 
 test "Return enters the pre-inserted body and leaves syntax inside fences alone" {
@@ -253,8 +309,49 @@ test "fences respect marker width, indentation and UTF-16 positions" {
 // Each display span carries source start/length then visual start/length.
 // Hidden markup has no width on one side. A trailing selection includes
 // the last visible run, while a caret stays with the following run.
-@export("fullbleed_translate")
-pub fn map_position(spans:[u64],fences:[u64],pos:u64,to_source:bool,trailing:bool) -> u64 {
+@export("fullbleed_map_range")
+pub fn map_range(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {
+    if r.len()!=2 {return}
+    let first=map_position(spans,fences,r[0],to_source,false)
+    if r[1]>0 {
+        let end=map_position(spans,fences,r[0]+r[1],to_source,true)
+        r[1]=if end>first {end-first} else {0}
+    }
+    r[0]=first
+}
+
+// A second key can arrive before the new page. Only an insertion at the
+// visual caret is safe to replay against the already advanced source caret.
+@export("fullbleed_visual_target")
+pub fn visual_target(spans:[u64],fences:[u64],mut r:[u64],fresh:bool,typing:bool,
+    caret:u64,shown:u64,start:u64,length:u64,total:u64) -> bool {
+    if r.len()!=2 {return false}
+    if !fresh {
+        if r[1]!=0 || !typing || r[0]!=caret {return false}
+        r[0]=start
+        r[1]=length
+    } else if shown>0 && r[0]==0 && r[1]==shown {
+        // Select All also consumes Markdown delimiters hidden by Visual.
+        r[0]=0
+        r[1]=total
+    } else {map_range(spans,fences,mut r,true)}
+    r[0]<=total && r[1]<=total-r[0]
+}
+
+test "batched typing uses the source caret while stale destructive edits wait" {
+    let spans:Vec<u64> =[2,3,0,3]
+    let fences:Vec<u64> =[]
+    let r:Vec<u64> =[0,3]
+    assert !visual_target(spans,fences,mut r,false,true,0,3,4,0,7)
+    assert visual_target(spans,fences,mut r,true,true,0,3,4,0,7) && r[1]==7
+    r[0]=1
+    r[1]=0
+    assert !visual_target(spans,fences,mut r,false,false,1,3,4,0,7)
+    assert !visual_target(spans,fences,mut r,false,true,2,3,4,0,7)
+    assert visual_target(spans,fences,mut r,false,true,1,3,4,0,7) && r[0]==4
+}
+
+priv fn map_position(spans:[u64],fences:[u64],pos:u64,to_source:bool,trailing:bool) -> u64 {
     if fence_position(fences,pos,to_source) is .Some(mapped) {return mapped}
     translate_position(spans,pos,to_source,trailing)
 }

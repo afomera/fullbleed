@@ -97,8 +97,7 @@ priv fn inside_fence(fences:[u64],pos:u64,include_header:bool) -> bool {
     false
 }
 
-@export("fullbleed_in_draft")
-pub fn in_draft(fences:[u64],opening:u64,pos:u64) -> bool {
+priv fn in_draft(fences:[u64],opening:u64,pos:u64) -> bool {
     let i:u64=0
     while i+6<=fences.len() {
         if fences[i+4]==opening {return pos>=fences[i] && pos<=fences[i]+fences[i+1]}

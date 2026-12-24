@@ -17,7 +17,12 @@ static NSUndoManager *history;
 static NSMutableData *ranges,*fences;
 static CGFloat zoom=1;
 // A freshly paired fence keeps its info string editable until Return.
-static NSUInteger openingFence=NSNotFound,diagramDraft=NSNotFound;
+enum { HeaderOffset, DiagramOffset, CompletionPending, DraftCount };
+static Key visualDraft[DraftCount]={NSNotFound,NSNotFound,0};
+static void resetDraft(void){
+    visualDraft[HeaderOffset]=visualDraft[DiagramOffset]=NSNotFound;
+    visualDraft[CompletionPending]=0;
+}
 static NSColor *ink(NSString *key){return rgb(palette[key]?:@"#888888");}
 static NSImage *symbol(NSString *name,NSString *label){
     return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:label]
@@ -382,16 +387,13 @@ static NSString *syntaxRuns(NSString *key,NSString *text){
 }
 
 typedef struct {NSRange source,shown;} TextSpan;
-static NSUInteger translate(NSUInteger pos,BOOL toSource,BOOL trailing){
-    _Static_assert(sizeof(TextSpan)==4*sizeof(Key),"TextKit requires 64-bit ranges");
-    extern Key fullbleed_translate(const Key *,size_t,const Key *,size_t,Key,bool,bool);
-    return ranges.length?fullbleed_translate(ranges.bytes,ranges.length/sizeof(Key),
-        fences.bytes,fences.length/sizeof(Key),pos,toSource,trailing):0;
-}
+_Static_assert(sizeof(TextSpan)==4*sizeof(Key),"TextKit requires 64-bit ranges");
+#define DISPLAY_SPANS ranges.bytes,ranges.length/sizeof(Key),fences.bytes,fences.length/sizeof(Key)
 static NSRange mapped(NSRange r,BOOL toSource){
-    NSUInteger a=translate(r.location,toSource,NO);
-    NSUInteger b=r.length?translate(NSMaxRange(r),toSource,YES):a;
-    return NSMakeRange(a,b>a?b-a:0);
+    extern void fullbleed_map_range(const Key *,size_t,const Key *,size_t,Key *,size_t,bool);
+    Key range[]={r.location,r.length};
+    fullbleed_map_range(DISPLAY_SPANS,range,2,toSource);
+    return NSMakeRange(range[0],range[1]);
 }
 static NSRange safeRange(NSRange range,NSUInteger length){
     NSUInteger a=MIN(range.location,length);
@@ -458,7 +460,7 @@ static void configureEditor(NSDictionary *cmd){
         v.textColor=ink(@"ink");
     }
     if(!page)setEditorInsets(nil);
-    if(!visual())openingFence=diagramDraft=NSNotFound;
+    if(!visual())resetDraft();
     pageText.editable=visual();pageText.selectable=YES;
     BOOL wrap=[preferences[@"wrap"] boolValue];
     sourceScroll.hasHorizontalScroller=!wrap;sourceText.horizontallyResizable=!wrap;
@@ -496,8 +498,8 @@ void fullbleed_scroll_editor(double x,double y,double px,double py){
     updating=NO;
 }
 void fullbleed_load_editor(Key tab,STR(body),STR(path),Key start,Key length){
-    openingFence=diagramDraft=NSNotFound;
-    quickPending=NO;dismissQuick();closePicker();
+    resetDraft();
+    dismissQuick();closePicker();
     generation=@(tab);pathForImages=READ(path);page=nil;
     history=undoManagers[generation];
     if(!history){
@@ -516,7 +518,7 @@ static void editorCommand(NSDictionary *cmd){
     if([op isEqual:@"configure"]){configureEditor(cmd);return;}
     if([op isEqual:@"page"]){
         page=cmd;drawPage();
-        if(visual() && quickPending){quickPending=NO;updateQuick();}
+        if(visual() && visualDraft[CompletionPending]){visualDraft[CompletionPending]=NO;updateQuick();}
         if(visual() && ![cmd[@"refresh"] boolValue])[pageText scrollRangeToVisible:pageText.selectedRange];
         return;
     }

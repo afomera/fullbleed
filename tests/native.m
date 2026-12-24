@@ -365,7 +365,7 @@ static void smoke(int step){
             break;
         case 70:
             CHECK([s containsString:@"\n```\n\n```\n\nThe **next paragraph**"],"paired fence before existing content");
-            CHECK(openingFence==10 && sourceText.selectedRange.location==13,"caret after opening ticks");
+            CHECK(visualDraft[HeaderOffset]==10 && sourceText.selectedRange.location==13,"caret after opening ticks");
             CHECK(pageText.cards.count==2 && [pageText.string containsString:@"YAML"],"separate YAML block");
             [pageText insertText:@"php" replacementRange:pageText.selectedRange];break;
         case 71:
@@ -374,7 +374,7 @@ static void smoke(int step){
         case 72:[pageText insertNewline:nil];break;
         case 73:{
             NSRange code=[pageText.cards.firstObject[@"source"] rangeValue];
-            CHECK(openingFence==NSNotFound && code.length==0 && sourceText.selectedRange.location==code.location,"Return enters existing blank line");
+            CHECK(visualDraft[HeaderOffset]==NSNotFound && code.length==0 && sourceText.selectedRange.location==code.location,"Return enters existing blank line");
             CHECK([pageText.string containsString:@"PHP"],"PHP capitalization");
             CHECK([languageTitle(@"tsx") isEqual:@"TSX"] && [languageTitle(@"yml") isEqual:@"YAML"] && [languageTitle(@"graphql") isEqual:@"GraphQL"],"catalog names");
             SHOT("native-fence-empty");break;

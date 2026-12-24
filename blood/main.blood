@@ -1,6 +1,7 @@
 namespace fullbleed
 
 priv extern service Mac {
+    fn visual_apply(start:u64,length:u64,text:[u8],caret:u64,move_only:bool) = "fullbleed_visual_apply"
     fn editor_position(mut selection:[u64],mut offsets:[f64]) -> u64 = "fullbleed_editor_position"
     fn load_editor(id:u64,body:[u8],path:[u8],start:u64,length:u64) = "fullbleed_load_editor"
     fn scroll_editor(x:f64,y:f64,px:f64,py:f64) = "fullbleed_scroll_editor"
