@@ -46,31 +46,25 @@ static NSAttributedString *taskBox(BOOL done){
 static NSArray *languageCatalog(void){
     static NSArray *catalog;
     if(!catalog){
-        NSMutableArray *items=[NSMutableArray array];
-        NSDictionary *shortNames=@{@"jcl":@"JCL",@"jsonnet":@"Jsonnet",@"Separated Values":@"CSV",
-            @"Tab Separated Values":@"TSV",@"TypeScriptReact":@"TSX",@"HTTP Request and Response":@"HTTP",
-            @"Bourne Again Shell (bash)":@"Bash",@"Java Server Page (JSP)":@"JSP"};
-        for(NSArray *entry in json(data(syntaxRuns(@":languages",@"")))){
-            NSString *title=shortNames[entry[0]]?:entry[0];
-            [items addObject:@[title,entry[1]]];
-        }
-        catalog=items.copy;
+        extern Key fullbleed_language_catalog(STR(input));
+        NSString *source=syntaxRuns(@":languages",@"");
+        catalog=bloodJSON(fullbleed_language_catalog(FB_TEXT(source)));
     }
     return catalog;
 }
 static NSString *languageTitle(NSString *key){
     static NSDictionary *titles;
     if(!titles){
+        extern Key fullbleed_language_titles(void);
         NSMutableDictionary *names=[NSMutableDictionary dictionary];
         for(NSArray *entry in languageCatalog()){
-            for(NSString *alias in entry[1])if(!names[alias.lowercaseString])names[alias.lowercaseString]=entry[0];
+            for(NSUInteger i=1;i<entry.count;i++){
+                NSString *alias=[entry[i] lowercaseString];
+                if(!names[alias])names[alias]=entry[0];
+            }
             names[[entry[0] lowercaseString]]=entry[0];
         }
-        [names addEntriesFromDictionary:@{@"text":@"Plain Text",@"plaintext":@"Plain Text",@"csharp":@"C#",
-            @"fsharp":@"F#",@"objc":@"Objective-C",@"jsx":@"JSX",@"mdx":@"MDX",@"sh":@"Shell",
-            @"gql":@"GraphQL",@"svg":@"SVG",@"jsonc":@"JSONC",@"json5":@"JSON5",@"ndjson":@"NDJSON",
-            @"http":@"HTTP",@"xml":@"XML",@"js":@"JavaScript",@"ts":@"TypeScript",@"vue":@"Vue",
-            @"proto":@"Protocol Buffers",@"gdscript":@"GDScript",@"gd":@"GDScript",@"m":@"Objective-C"}];
+        [names addEntriesFromDictionary:bloodJSON(fullbleed_language_titles())];
         titles=names.copy;
     }
     return titles[key.lowercaseString]?:key.capitalizedString;

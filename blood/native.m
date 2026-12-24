@@ -86,6 +86,16 @@ static CGFloat gutterWidth(void){
     return (34+7*MAX(2,[@(sourceText.starts.count) stringValue].length))*zoom;
 }
 static void insertAt(NSRange,NSString *);
+extern Key fullbleed_format(STR(body),Key,Key,STR(op),STR(lang),bool,Key,Key);
+static void applyChange(NSDictionary *plan){
+    if(!plan)return;
+    edit(NSMakeRange([plan[@"start"] unsignedIntegerValue],[plan[@"length"] unsignedIntegerValue]),plan[@"text"],
+         NSMakeRange([plan[@"caret"] unsignedIntegerValue],[plan[@"selected"] unsignedIntegerValue]));
+}
+static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSInteger cols,NSInteger rows){
+    NSString *s=sourceText.string;
+    applyChange(bloodJSON(fullbleed_format(FB_TEXT(s),r.location,r.length,FB_TEXT(op),FB_TEXT(lang),slash,cols,rows)));
+}
 #include "slash.m"
 @implementation NativeText
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
@@ -151,7 +161,7 @@ static void insertAt(NSRange,NSString *);
     NSRange body=[card[@"body"] rangeValue];
     if(NSMaxRange(body)>self.string.length)return;
     NSFont *font=mono(12);
-    NSDictionary *label=@{NSFontAttributeName:font,NSForegroundColorAttributeName:[ink(@"muted") colorWithAlphaComponent:.6]};
+    NSDictionary *label=@{NSFontAttributeName:font,NSForegroundColorAttributeName:ink(@"muted")};
     NSArray *lines=card[@"lines"];
     CGFloat x=NSMinX(box)+(16+8*[@(lines.count) stringValue].length)*zoom;
     NSUInteger line=findLine(lines,MAX(visible.location,body.location)-body.location);
@@ -253,7 +263,7 @@ static void insertAt(NSRange,NSString *);
         }
         if(numbers){
             NSString *number=[@(i+1) stringValue];
-            NSDictionary *style=@{NSFontAttributeName:font,NSForegroundColorAttributeName:i==current?ink(@"accent"):[ink(@"muted") colorWithAlphaComponent:.8]};
+            NSDictionary *style=@{NSFontAttributeName:font,NSForegroundColorAttributeName:i==current?ink(@"accent"):ink(@"muted")};
             CGFloat x=origin.x-15*zoom-[number sizeWithAttributes:style].width;
             [number drawAtPoint:NSMakePoint(x,origin.y+baseline-[lm defaultBaselineOffsetForFont:font]) withAttributes:style];
         }
@@ -359,20 +369,9 @@ static NSUInteger translate(NSUInteger pos,BOOL toSource,BOOL trailing){
         if(pos>=from.location && pos<=NSMaxRange(from))
             return to.location+MIN(pos-from.location,to.length);
     }
-    const TextSpan *spans=ranges.bytes;
-    NSUInteger fallback=0;
-    for(NSUInteger i=0;i<ranges.length/sizeof(TextSpan);i++){
-        NSRange from=toSource?spans[i].shown:spans[i].source;
-        NSRange to=toSource?spans[i].source:spans[i].shown;
-        if(!from.length)continue;
-        if(pos<NSMaxRange(from) || (trailing && pos==NSMaxRange(from))){
-            if(pos<=from.location) return to.location;
-            if(from.length==to.length) return to.location+pos-from.location;
-            return trailing || pos==NSMaxRange(from)?NSMaxRange(to):to.location;
-        }
-        fallback=NSMaxRange(to);
-    }
-    return fallback;
+    _Static_assert(sizeof(TextSpan)==4*sizeof(Key),"TextKit requires 64-bit ranges");
+    extern Key fullbleed_translate(const Key *,size_t,Key,bool,bool);
+    return ranges.length?fullbleed_translate(ranges.bytes,ranges.length/sizeof(Key),pos,toSource,trailing):0;
 }
 static NSRange mapped(NSRange r,BOOL toSource){
     NSUInteger a=translate(r.location,toSource,NO);

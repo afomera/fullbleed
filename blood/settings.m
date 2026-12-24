@@ -1,6 +1,11 @@
 // Standard macOS preferences window. Changes go through the same Blood model
 // as View menu actions and the in-document split handle.
-static NSArray *pages(void) {return @[@"General",@"Appearance",@"Editor",@"Panes",@"Shortcuts"];}
+extern Key fullbleed_settings_pages(STR(query));
+static NSArray *pages(void){
+    static NSArray *all;
+    if(!all)all=bloodJSON(fullbleed_settings_pages("",0));
+    return all;
+}
 static NSColor *rgb(NSString *hex) {
     unsigned int v=0;
     if (hex.length==7) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];

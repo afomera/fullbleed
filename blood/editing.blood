@@ -1,0 +1,257 @@
+namespace fullbleed
+
+// TextKit positions are UTF-16. Only cross the boundary at complete scalars.
+priv fn byte_at_unit(s:str,offset:u64) -> u64 {
+    let i:u64=0
+    let n:u64=0
+    while i<s.len() && n<offset {
+        n+=if s.byte(i)>=240 {2} else {1}
+        i+=1
+        while i<s.len() && !s.is_char_boundary(i) {i+=1}
+    }
+    if n==offset {i} else {s.len()+1}
+}
+
+@derive(std.Json)
+priv struct Change {
+    start:u64
+    length:u64
+    text:str
+    caret:u64
+    selected:u64=0
+}
+
+priv fn list_marker(op:str,number:u64) -> str {
+    if op=="number" {return "$number. "}
+    if op=="heading" {return "## "}
+    if op=="task" {return "- [ ] "}
+    if op=="list" {return "- "}
+    if op=="quote" {return "> "}
+    ""
+}
+
+priv fn toggle_lines(source:str,a:u64,b:u64,op:str) -> Change {
+    let left=a
+    while left>0 && source.byte(left-1)!=10 {left-=1}
+    let right=b
+    if b>a && source.byte(b-1)==10 {right-=1}
+    else {while right<source.len() && source.byte(right)!=10 {right+=1}}
+    let lines=source[left..right].clone().split("\n")
+    let remove=true
+    for i in 0..lines.len() {
+        if !lines[i].starts_with(list_marker(op,i+1)) {remove=false;break}
+    }
+    let text=""
+    for i in 0..lines.len() {
+        if i>0 {text.push("\n")}
+        let mark=list_marker(op,i+1)
+        if remove {text.push(lines[i][mark.len()..lines[i].len()])}
+        else {text.push(mark);text.push(lines[i])}
+    }
+    let start=units(source[0..left])
+    let skip=if remove {0u64} else {list_marker(op,1).len()}
+    Change {start,length:units(source[left..right]),caret:start+skip,selected:units(text)-skip,text:move text}
+}
+
+priv fn table_text(cols:u64,rows:u64) -> str {
+    let s="|"
+    for x in 1..cols+1 {s.push(" Column $x |")}
+    s.push("\n|")
+    for _i in 0..cols {s.push(" --- |")}
+    for _y in 0..rows {
+        s.push("\n|")
+        for _x in 0..cols {s.push("   |")}
+    }
+    move s
+}
+
+priv fn format_edit(source:str,start:u64,length:u64,op:str,language:str,quick:bool,cols:u64,rows:u64) -> Option<Change> {
+    let a=byte_at_unit(source,start)
+    if a>source.len() {return .None}
+    let b=a+byte_at_unit(source[a..source.len()],length)
+    if b>source.len() {return .None}
+    let chosen=if quick {""} else {source[a..b].clone()}
+    let left=""
+    let right=""
+    let value=chosen.clone()
+    let block=false
+    let marker=list_marker(op,1)
+    if !marker.is_empty() {
+        if !quick {return .Some(toggle_lines(source,a,b,op))}
+        value=marker.clone()
+    } else if op=="table" && quick {
+        if cols<1 || rows<1 || cols>24 || rows>100 {return .None}
+        return .Some(Change {start,length,text:table_text(cols,rows),caret:start+2,selected:8})
+    } else if op=="table" {
+        block=true
+        value="| Column | Value |\n| --- | --- |\n| Item | 1 |"
+    } else if op=="diagram" || op=="fence" {
+        block=true
+        if op=="diagram" {
+            left="```mermaid\n"
+            value="flowchart LR\n    A(Start) --> B(Finish)"
+        } else {
+            left="```$language\n"
+            if value.is_empty() {value="code"}
+        }
+        right="\n```"
+    } else if op.starts_with("callout:") {
+        block=true
+        left="> [!${op[8..op.len()]}]\n> "
+        value=if quick {""} else if chosen.is_empty() {"Add your text here"} else {chosen.replace("\n","\n> ")}
+    } else {
+        let pair=match op {
+            "bold"=>["**","bold","**"],
+            "italic"=>["*","italic","*"],
+            "strike"=>["~~","removed","~~"],
+            "highlight"=>["==","marked text","=="],
+            "link"=>["[","title","](https://)"],
+            "image"=>["![","description","](image.png)"],
+            "math"=>["$$","x^2","$$"],
+            "code"=>["`","code","`"],
+            _=>return .None
+        }
+        left=pair[0].clone()
+        right=pair[2].clone()
+        if value.is_empty() {value=pair[1].clone()}
+    }
+    if block && !quick {
+        if a>0 && source.byte(a-1)!=10 {left="\n\n$left"}
+        right.push(if b<source.len() {"\n\n"} else {"\n"})
+    }
+    if !quick && !left.is_empty() && source[0..a].ends_with(left) && source[b..source.len()].starts_with(right) {
+        let pos=start-units(left)
+        return .Some(Change {start:pos,length:length+units(left)+units(right),text:chosen.clone(),caret:pos,selected:length})
+    }
+    let text="$left$value$right"
+    let select=!quick || op=="fence"
+    .Some(Change {start,length,caret:start+if select {units(left)} else {units(text)},
+        selected:if select {units(value)} else {0},text:move text})
+}
+
+@export("fullbleed_format")
+pub fn format_request(body:[u8],start:u64,length:u64,command:[u8],key:[u8],quick:bool,cols:u64,rows:u64) -> u64 {
+    let .Some(plan)=format_edit(std.text.from_utf8_slice(body) ?? return 0,start,length,
+        std.text.from_utf8_slice(command) ?? return 0,std.text.from_utf8_slice(key) ?? "",quick,cols,rows) else {return 0}
+    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+// Only handle Return and potential fence keystrokes here. Normal typing,
+// marked text, undo grouping and source-to-visual mapping stay in TextKit.
+priv fn visual_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> {
+    let indent:u64=0
+    while indent<row.len() && (row.byte(indent)==32 || row.byte(indent)==9) {indent+=1}
+    let content=row[indent..row.len()].clone()
+    if input!="\n" {
+        if input.is_empty() || content.len()+input.len()!=3 || "$content$input"!="```" {return .None}
+        let extra=if trailing {"\n"} else {""}
+        return .Some(Change {start:pos,length:0,text:"$input\n\n${row[0..indent]}```\n$extra",caret:pos+input.len()})
+    }
+    for marker in ["- [ ] ","- [x] ","- [X] ","* [ ] ","* [x] ","* [X] ","- ","* ","+ ","> "] {
+        if !content.starts_with(marker) {continue}
+        if content==marker {
+            let n=indent+marker.len()
+            if n>pos {return .None}
+            return .Some(Change {start:pos-n,length:n,text:"",caret:pos-n})
+        }
+        let next=if marker.len()==6 {marker.replace("x"," ").replace("X"," ")} else {marker.clone()}
+        let text="\n${row[0..indent]}$next"
+        return .Some(Change {start:pos,length:0,caret:pos+units(text),text:move text})
+    }
+    .None
+}
+
+@export("fullbleed_visual_input")
+pub fn input_request(line:[u8],input:[u8],pos:u64,trailing:bool) -> u64 {
+    let .Some(plan)=visual_input(std.text.from_utf8_slice(line) ?? return 0,
+        std.text.from_utf8_slice(input) ?? return 0,pos,trailing) else {return 0}
+    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+priv fn fence_mark(s:str) -> str {
+    if !s.starts_with("```") && !s.starts_with("~~~") {return ""}
+    let i:u64=3
+    while i<s.len() && s.byte(i)==s.byte(0) {i+=1}
+    s[0..i].clone()
+}
+priv fn fence_end(row:str,mark:str) -> bool {
+    row.starts_with(mark) && fence_mark(row)==row
+}
+priv fn language_range(source:str,pos:u64) -> Vec<u64> {
+    let offset:u64=0
+    let mark=""
+    let result:Vec<u64> = []
+    for line in source.split("\n") {
+        if offset>pos {break}
+        let row=line.trim()
+        let n=units(line)
+        if mark.is_empty() {
+            mark=fence_mark(row)
+            if !mark.is_empty() {
+                let i=(line.find_from(mark,0) ?? 0)+mark.len()
+                while i<line.len() && (line.byte(i)==32 || line.byte(i)==9) {i+=1}
+                let j=i
+                while j<line.len() && line.byte(j)>32 {j+=1}
+                result=[offset+units(line[0..i]),units(line[i..j])]
+            }
+        } else if fence_end(row,mark) {
+            if pos<=offset+n {break}
+            mark=""
+            result=[]
+        }
+        offset+=n+1
+    }
+    move result
+}
+@export("fullbleed_language_range")
+pub fn find_language(body:[u8],pos:u64) -> u64 {
+    let range=language_range(std.text.from_utf8_slice(body) ?? return 0,pos)
+    provide {Mac} {Mac.copy_json(std.json.encode(range))}
+}
+
+test "format changes preserve UTF-16 selections and toggle multiple numbered lines" {
+    let .Some(b)=format_edit("😀 abc",3,3,"bold","",false,0,0) else {assert false;return}
+    assert b.text=="**abc**" && b.caret==5 && b.selected==3
+    assert format_edit("😀",1,0,"bold","",false,0,0).is_none()
+    let .Some(n)=format_edit("1. a\n2. b\n",0,10,"number","",false,0,0) else {assert false;return}
+    assert n.text=="a\nb" && n.length==9
+    let .Some(t)=format_edit("/table",0,6,"table","",true,2,1) else {assert false;return}
+    assert t.text=="| Column 1 | Column 2 |\n| --- | --- |\n|   |   |" && t.caret==2
+}
+test "fences respect marker width, indentation and UTF-16 positions" {
+    let s="😀\n  ```` php title\n```\ntext\n`````\n"
+    let range=language_range(s,23)
+    assert range[0]==10 && range[1]==3 && language_range(s,units(s)).is_empty()
+    let .Some(plan)=visual_input("  - [x] 🩸","\n",10,false) else {assert false;return}
+    assert plan.text=="\n  - [ ] " && plan.caret==19
+}
+
+// Each display span carries source start/length then visual start/length.
+// Hidden markup has no width on one side. A trailing selection includes
+// the last visible run, while a caret stays with the following run.
+@export("fullbleed_translate")
+pub fn translate_position(spans:[u64],pos:u64,to_source:bool,trailing:bool) -> u64 {
+    let i:u64=0
+    let fallback:u64=0
+    while i+4<=spans.len() {
+        let a=if to_source {i+2} else {i}
+        let b=if to_source {i} else {i+2}
+        i+=4
+        let n=spans[a+1]
+        if n==0 {continue}
+        let end=spans[a]+n
+        if pos<end || (trailing && pos==end) {
+            if pos<=spans[a] {return spans[b]}
+            if n==spans[b+1] {return spans[b]+(pos-spans[a])}
+            return if trailing {spans[b]+spans[b+1]} else {spans[b]}
+        }
+        fallback=spans[b]+spans[b+1]
+    }
+    fallback
+}
+test "hidden delimiters respect the leading and trailing selection edges" {
+    let spans:Vec<u64> =[0,2,0,0, 2,3,0,3, 5,2,3,0, 7,1,3,1]
+    assert translate_position(spans,3,true,true)==5
+    assert translate_position(spans,3,true,false)==7
+    assert translate_position(spans,4,false,false)==2
+}

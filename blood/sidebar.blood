@@ -116,3 +116,33 @@ priv fn outline_panel(mut v:ui.View<Action>,s:State,t:Theme,left:f32,side:f32,h:
         }
     }
 }
+
+// macOS supplies the file type. FullBleed decides what opens for editing.
+priv fn classify_file(mut entry:FileEntry) {
+    if entry.folder {return}
+    let name=std.text.ascii_lower_str(file_name(entry.path))
+    let parts=name.split(".")
+    let ext=if parts.len()>1 {parts[parts.len()-1].clone()} else {""}
+    let extensions:Vec<str> =["md","markdown","mdown","mkd","mkdn","mdx","mdwn","mdtxt","mdtext","qmd","rmd"]
+    let markdown=extensions.contains(ext)
+    let plain:Vec<str> =["txt","text","json","csv","toml","yaml","yml","blood","rst","log"]
+    let special:Vec<str> =["readme","license","changelog","makefile"]
+    let text=markdown || entry.kind=="text" || entry.kind=="source" || plain.contains(ext) || special.contains(name)
+    entry.reveal=!text
+    entry.symbol=if markdown {"doc.text"} else if entry.kind=="image" {"photo"}
+        else if entry.kind=="source" {"chevron.left.forwardslash.chevron.right"}
+        else if entry.kind=="audio" {"music.note"} else if entry.kind=="movie" {"film"}
+        else if ext=="pdf" {"doc.richtext"} else if text {"doc.plaintext"} else {"doc"}
+}
+
+test "sidebar opens Markdown and extensionless text but reveals media" {
+    let row=FileEntry {path:"/notes/Doc.MDX",depth:1}
+    classify_file(mut row)
+    assert !row.reveal && row.symbol=="doc.text"
+    row.path="/project/Makefile"
+    classify_file(mut row)
+    assert !row.reveal
+    row.path="/project/photo.png";row.kind="image"
+    classify_file(mut row)
+    assert row.reveal && row.symbol=="photo"
+}

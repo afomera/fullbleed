@@ -1,0 +1,129 @@
+namespace fullbleed
+
+// The application owns its menu tree and factory shortcuts. AppKit binds
+// the system selectors, handles the responder chain and applies saved keys.
+priv fn application_menu() -> ui.Menu<str> {
+    let m=ui.Menu.new<str>()
+    m.menu("FullBleed") {mut sub =>
+        sub.item("About FullBleed","about")
+        sub.line()
+        sub.item("Settings…","settings");sub.key(ui.cmd(","))
+        sub.line()
+        sub.item("Hide FullBleed","hide");sub.key(ui.cmd("h"))
+        sub.item("Quit FullBleed","quit");sub.key(ui.cmd("q"))
+    }
+    m.menu("File") {mut sub =>
+        sub.item("New","new");sub.key(ui.cmd("n"))
+        sub.item("Open…","open");sub.key(ui.cmd("o"))
+        sub.item("Open Folder…","openFolder");sub.key(ui.cmd_shift("o"))
+        sub.line()
+        sub.item("Save","save");sub.key(ui.cmd("s"))
+        sub.item("Save As…","saveAs");sub.key(ui.cmd_shift("s"))
+        sub.item("Export HTML…","export");sub.key(ui.cmd_shift("e"))
+        sub.item("Print Preview / PDF…","print");sub.key(ui.cmd("p"))
+        sub.line()
+        sub.item("Close Tab or Window","close");sub.key(ui.cmd("w"))
+    }
+    m.menu("Edit") {mut sub =>
+        sub.item("Undo","undo");sub.key(ui.cmd("z"))
+        sub.item("Redo","redo");sub.key(ui.cmd_shift("z"))
+        sub.line()
+        sub.item("Find and Replace…","find");sub.key(ui.cmd("f"))
+        sub.line()
+        sub.item("Cut","cut");sub.key(ui.cmd("x"))
+        sub.item("Copy","copy");sub.key(ui.cmd("c"))
+        sub.item("Paste","paste");sub.key(ui.cmd("v"))
+        sub.item("Select All","selectAll");sub.key(ui.cmd("a"))
+    }
+    m.menu("Format") {mut sub =>
+        sub.item("Bold","bold");sub.key(ui.cmd("b"))
+        sub.item("Italic","italic");sub.key(ui.cmd("i"))
+        sub.item("Strikethrough","strike");sub.key(ui.cmd_shift("x"))
+        sub.item("Highlight","highlight")
+        sub.item("Link","link");sub.key(ui.cmd("k"))
+        sub.item("Inline Code","code");sub.key(ui.cmd("e"))
+        sub.item("Code Block / Language…","fence");sub.key(ui.cmd_shift("l"))
+        sub.item("Mermaid Diagram","diagram")
+        sub.item("Equation","math")
+        sub.item("Table","table")
+        sub.menu("Callout") {mut callouts =>
+            for item in quick_matches("callout:") {
+                callouts.item(item[0],item[2].clone())
+                if item[2]=="callout:NOTE" {callouts.key(ui.cmd_shift("a"))}
+            }
+        }
+    }
+    m.menu("View") {mut sub =>
+        sub.item("Source","write");sub.key(ui.cmd("1"))
+        sub.item("Split","split");sub.key(ui.cmd("2"))
+        sub.item("Preview","read");sub.key(ui.cmd("3"))
+        sub.item("Visual","visual");sub.key(ui.cmd("4"))
+        sub.item("Switch Editor","flipEditor")
+        sub.line()
+        sub.item("Toggle Sidebar","sidebar");sub.key(ui.cmd_shift("b"))
+        sub.item("Toggle Outline","outline")
+        sub.item("Formatting Toolbar","format");sub.key(ui.cmd_shift("f"))
+        sub.item("Status Bar","stats");sub.key(ui.cmd("/"))
+        sub.item("Synchronize Scrolling","sync")
+        sub.item("Theme…","themes")
+        sub.line()
+        sub.item("Side by Side","horizontal")
+        sub.item("Stack Vertically","vertical")
+        sub.item("Swap Panes","swap");sub.key(ui.cmd_shift("r"))
+        sub.item("Balance Panes","balance")
+        sub.line()
+        sub.item("Pop Out Preview","detachRead");sub.key(ui.cmd_shift("p"))
+        sub.item("Pop Out Editor","detachWrite")
+        sub.item("Dock Panes","dock")
+        sub.line()
+        sub.item("Zoom In","larger");sub.key(ui.cmd("="))
+        sub.item("Zoom Out","smaller");sub.key(ui.cmd("-"))
+        sub.item("Actual Size","reset");sub.key(ui.cmd("0"))
+    }
+    m.menu("Tabs") {mut sub =>
+        sub.item("New Tab","newTab");sub.key(ui.cmd("t"))
+        sub.item("Reopen Closed Tab","reopen");sub.key(ui.cmd_shift("t"))
+        sub.item("Previous Tab","prevTab");sub.key(ui.cmd_shift("["))
+        sub.item("Next Tab","nextTab");sub.key(ui.cmd_shift("]"))
+        sub.item("Next Tab","nextTab");sub.key(ui.keys(.Tab,ui.Mods {ctrl:true}))
+        sub.item("Previous Tab","prevTab");sub.key(ui.keys(.Tab,ui.Mods {ctrl:true,shift:true}))
+    }
+    move m
+}
+
+@derive(std.Json)
+priv struct MenuSpec {op:str,label:str="",key:str="",shift:bool=false,alternate:bool=false}
+
+priv fn menu_specs() -> Vec<MenuSpec> {
+    let m=application_menu()
+    let rows:Vec<MenuSpec> = []
+    for i in 0..m.node_count() {
+        let node=m.nodes()[i].clone()
+        match node {
+            .Line=>rows.push(MenuSpec {op:"line"}),
+            .SubmenuStart {label}=>rows.push(MenuSpec {op:"menu",label:label.clone()}),
+            .SubmenuEnd=>rows.push(MenuSpec {op:"end"}),
+            .Item {id,label,chord,..}=>{
+                let spec=MenuSpec {op:m.take(id) ?? continue,label:label.clone()}
+                if chord is .Some(k) {
+                    spec.shift=(k.mods & ui.tokens.MOD_SHIFT.to_u16())!=0
+                    spec.alternate=(k.mods & ui.tokens.MOD_CTRL.to_u16())!=0
+                    spec.key=if k.key_code==ui.tokens.KEY_TAB {"\t"} else {std.text.from_scalar(k.key_code)}
+                }
+                rows.push(move spec)
+            }
+        }
+    }
+    move rows
+}
+
+test "menu tree retains callouts and alternate tab shortcuts" {
+    let count:u64=0
+    let alternates:u64=0
+    for spec in menu_specs() {
+        if spec.op.starts_with("callout:") {count+=1}
+        if spec.alternate {assert spec.key=="\t";alternates+=1}
+        if spec.op=="saveAs" {assert spec.shift && spec.key=="s"}
+    }
+    assert count==5 && alternates==2
+}

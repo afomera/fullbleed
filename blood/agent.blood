@@ -53,3 +53,46 @@ test "agent tab IDs follow drafts across moves and become invalid on close" {
     take_tab(mut s,1)
     assert tab_for_id(s,7) is .None
 }
+
+// Validate against the live draft, including overlapping occurrences. Keep
+// the user's selection anchored when the edit is entirely before it.
+priv fn agent_plan(body:str,revision:str,request:std.json.Value,caret:u64,selected:u64) -> str {
+    if revision!=field_text(request,"revision") {return problem("Stale revision. Read the active document again.")}
+    let .Str {value}=request.get("text") ?? std.json.Value.Null else {return problem("Expected Markdown text.")}
+    let op=field_text(request,"op")
+    let start:u64=0
+    let length:u64=0
+    if op=="replace" {
+        let find=field_text(request,"find")
+        if find.is_empty() {return problem("Provide a passage to replace.")}
+        let first=body.find_from(find,0) ?? body.len()
+        let next=first+1
+        while next<body.len() && !body.is_char_boundary(next) {next+=1}
+        if first==body.len() || (body.find_from(find,next) ?? body.len())<body.len() {
+            return problem("Passage must match exactly once.")
+        }
+        start=units(body[0..first])
+        length=units(find)
+    } else if op=="append" {start=units(body)}
+    else {return problem("Unknown edit.")}
+    let plan=Change {start,length,text:value.clone(),caret,selected}
+    if length>0 && caret>=start+length {plan.caret=caret-length+units(value)}
+    else if caret+selected>start {plan.caret=start;plan.selected=0}
+    std.json.encode(plan)
+}
+
+@export("fullbleed_agent_edit")
+pub fn agent_edit(body:[u8],revision:[u8],request:[u8],caret:u64,selected:u64) -> u64 {
+    let args=std.json.decode_bytes<std.json.Value>(request) ?? return 0
+    let result=agent_plan(std.text.from_utf8_slice(body) ?? return 0,std.text.from_utf8_slice(revision) ?? return 0,args,caret,selected)
+    provide {Mac} {Mac.copy_json(result)}
+}
+
+test "agent replacements reject stale or ambiguous edits and track emoji" {
+    let request=std.json.decode<std.json.Value>("{\"op\":\"replace\",\"revision\":\"r\",\"find\":\"aa\",\"text\":\"😀x\"}") ?? return
+    assert agent_plan("aaa","r",request,3,0).contains("exactly once")
+    assert agent_plan("aa","s",request,0,0).contains("Stale")
+    let result=agent_plan("🩸aa!","r",request,4,1)
+    let plan=std.json.decode<Change>(result) ?? {assert false;return}
+    assert plan.start==2 && plan.caret==5 && plan.selected==1
+}

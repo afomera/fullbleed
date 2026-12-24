@@ -71,6 +71,16 @@ if __name__=='__main__':
         a,b=colors(k,t),colors(k,t,True)
         assert a==b,(k,[(i,x,y) for i,(x,y) in enumerate(zip(a,b)) if x!=y][:6])
     print('PASS — shared grammar color comparisons and',len(cases),'focused examples')
+    # The closing rule depends on the delimiter captured on an earlier line.
+    # A later heredoc must see its own label, even after a multi-byte scalar.
+    for language, body in [
+        ('ruby', 'puts <<END\n🩸\nEND\nputs <<STOP\nfoo\nSTOP\n# after\n'),
+        ('ruby', "x = <<'EOF'\nfoo\nEOF\nputs x\n"),
+        ('sh', 'cat <<EOF\n$here\nEOF\necho ok\n'),
+        ('php', '<?php\n$x = <<<LABEL\nhello\nLABEL;\necho 5;\n'),
+    ]:
+        assert colors(language, body) == colors(language, body, True), language
+    print('PASS — heredoc captures in Ruby, shell and PHP')
     for key in ['blood','mermaid','ps1','hlsl','metal','vlang','scheme','jsx','tsx']:
         assert run(key,'let a = "Hello"; 42 // test\n'),key
     assert run('unknown-grammar','x') is None

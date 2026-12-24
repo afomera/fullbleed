@@ -1,0 +1,71 @@
+namespace fullbleed
+
+priv fn settings_pages(query:str) -> Vec<str> {
+    let q=std.text.ascii_lower_str(query.trim())
+    let matches:Vec<str> = []
+    for page in [
+        ["General","documents launch start screen remote images default markdown editor finder cli mcp local agents access read edit"],
+        ["Appearance","theme library colors light dark system palette custom browse folder reload contrast wcag"],
+        ["Editor","documents startup view source visual split preview default editor tabs text size zoom line numbers wrap highlight slash commands code blocks"],
+        ["Panes","split view position preview left right top bottom width height balance scrolling synchronize window separate pop out dock"],
+        ["Shortcuts","keyboard keys commands bindings record restore"]
+    ] {
+        if q.is_empty() || std.text.ascii_lower_str(page[0]).contains(q) || page[1].contains(q) {matches.push(page[0].clone())}
+    }
+    move matches
+}
+@export("fullbleed_settings_pages")
+pub fn filter_settings(query:[u8]) -> u64 {
+    let pages=settings_pages(std.text.from_utf8_slice(query) ?? "")
+    provide {Mac} {Mac.copy_json(std.json.encode(pages))}
+}
+
+@export("fullbleed_shortcut_error")
+pub fn shortcut_error(code:u64,length:u64,command:bool,control:bool) -> u64 {
+    let function=code>=0xf704 && code<=0xf716
+    if !function && !command && !control {return 1}
+    let printable=code>=32 && code<0xf700 && code!=127
+    let arrow=code>=0xf700 && code<=0xf703
+    if length!=1 || !(function || arrow || printable || code==9 || code==13) {return 2}
+    0
+}
+
+@export("fullbleed_theme_file")
+pub fn theme_file(input:[u8]) -> u64 {
+    let theme=std.json.decode_bytes<Theme>(input) ?? return 0
+    if !valid(theme.clone()) {return 0}
+    provide {Mac} {Mac.copy_json(std.json.encode(theme))}
+}
+
+priv fn valid_overrides(item:std.json.Value) -> bool {
+    let .Object {keys,..}=item else {return false}
+    let allowed=palette_keys()
+    for i in 0..keys.len() {
+        let k=keys.get(i)
+        if !allowed.contains(k) || hex(field_text(item,k))>0xffffff {return false}
+    }
+    true
+}
+
+@export("fullbleed_override_theme")
+pub fn override_theme(input:[u8],overrides:[u8]) -> u64 {
+    let theme=std.json.decode_bytes<std.json.Value>(input) ?? return 0
+    let colors=std.json.decode_bytes<std.json.Value>(overrides) ?? return 0
+    if !valid_overrides(colors) {return 0}
+    let palette=std.json.object()
+    palette.push("name",theme.get("name") ?? return 0)
+    palette.push("dark",theme.get("dark") ?? return 0)
+    for k in palette_keys() {
+        palette.push(k,colors.get(k) ?? (theme.get(k) ?? return 0))
+    }
+    provide {Mac} {Mac.copy_json(std.json.encode(palette.finish()))}
+}
+
+test "settings search and shortcut restrictions" {
+    assert settings_pages("  Line NUMBERS ")[0]=="Editor"
+    assert settings_pages("WCAG")[0]=="Appearance"
+    assert shortcut_error(97,1,false,false)==1
+    assert shortcut_error(97,1,true,false)==0
+    assert shortcut_error(0xf704,1,false,false)==0
+    assert shortcut_error(0,0,true,false)==2
+}

@@ -47,6 +47,12 @@ static NSData *data(NSString *s) {return [s dataUsingEncoding:NSUTF8StringEncodi
 static id json(NSData *bytes) {
     return bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
 }
+// Exported Blood functions return owned UTF-8 JSON via fullbleed_copy_json.
+#define FB_TEXT(s) [(s) UTF8String],[(s) lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
+static id bloodJSON(Key result){
+    char *bytes=(char *)result;
+    return bytes?json([NSData dataWithBytesNoCopy:bytes length:strlen(bytes) freeWhenDone:YES]):nil;
+}
 static void external(NSURL *url) {
     if ([@[@"https",@"http",@"mailto"] containsObject:url.scheme.lowercaseString])
         [NSWorkspace.sharedWorkspace openURL:url];
@@ -110,59 +116,28 @@ static BOOL windowShown;
 }
 @end
 
-static NSMenu *menu(NSString *name,NSArray *items) {
-    NSMenu *m=[[NSMenu alloc] initWithTitle:name];
-    [NSApp.mainMenu addItemWithTitle:name action:nil keyEquivalent:@""].submenu=m;
-    for (NSArray *spec in items) {
-        if (!spec.count) {[m addItem:NSMenuItem.separatorItem];continue;}
-        NSMenuItem *item=[m addItemWithTitle:spec[0] action:@selector(invoke:) keyEquivalent:spec.count>3?[spec[1] uppercaseString]:spec[1]];
-        item.target=bridge;item.representedObject=spec[2];
-        if (spec.count>3) item.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;
-    }
-    return m;
-}
-static void menus(void) {
+static void menus(NSArray *nodes) {
     NSApp.mainMenu=[NSMenu new];
-    NSMenu *app=menu(@"FullBleed",@[]);
-    [app addItemWithTitle:@"About FullBleed" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
-    [app addItem:NSMenuItem.separatorItem];
-    NSMenuItem *settingsItem=[app addItemWithTitle:@"Settings…" action:@selector(invoke:) keyEquivalent:@","];
-    settingsItem.target=bridge;settingsItem.representedObject=@"settings";
-    [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Hide FullBleed" action:@selector(hide:) keyEquivalent:@"h"];
-    [app addItemWithTitle:@"Quit FullBleed" action:@selector(terminate:) keyEquivalent:@"q"];
-    menu(@"File",@[@[@"New",@"n",@"new"],@[@"Open…",@"o",@"open"],@[@"Open Folder…",@"o",@"openFolder",@1],@[],
-        @[@"Save",@"s",@"save"],@[@"Save As…",@"s",@"saveAs",@1],@[@"Export HTML…",@"e",@"export",@1],
-        @[@"Print Preview / PDF…",@"p",@"print"],@[],@[@"Close Tab or Window",@"w",@"close"]]);
-    NSMenu *edit=menu(@"Edit",@[@[@"Undo",@"z",@"undo"],@[@"Redo",@"z",@"redo",@1],@[],@[@"Find and Replace…",@"f",@"find"],@[]]);
-    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
-    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
-    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
-    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
-    NSMenu *format=menu(@"Format",@[@[@"Bold",@"b",@"bold"],@[@"Italic",@"i",@"italic"],@[@"Strikethrough",@"x",@"strike",@1],
-        @[@"Highlight",@"",@"highlight"],@[@"Link",@"k",@"link"],@[@"Inline Code",@"e",@"code"],@[@"Code Block / Language…",@"l",@"fence",@1],
-        @[@"Mermaid Diagram",@"",@"diagram"],@[@"Equation",@"",@"math"],@[@"Table",@"",@"table"]]);
-    NSMenu *callouts=[[NSMenu alloc] initWithTitle:@"Callout"];
-    [format addItemWithTitle:@"Callout" action:nil keyEquivalent:@""].submenu=callouts;
-    for (NSString *kind in @[@"Note",@"Tip",@"Important",@"Warning",@"Caution"]) {
-        BOOL note=[kind isEqual:@"Note"];
-        NSMenuItem *item=[callouts addItemWithTitle:kind action:@selector(invoke:) keyEquivalent:note?@"A":@""];
-        item.target=bridge;
-        item.representedObject=[@"callout:" stringByAppendingString:kind.uppercaseString];
-        if (note) item.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;
-    }
-    menu(@"View",@[@[@"Source",@"1",@"write"],@[@"Split",@"2",@"split"],@[@"Preview",@"3",@"read"],@[@"Visual",@"4",@"visual"],
-        @[@"Switch Editor",@"",@"flipEditor"],@[],@[@"Toggle Sidebar",@"b",@"sidebar",@1],@[@"Toggle Outline",@"",@"outline"],@[@"Formatting Toolbar",@"f",@"format",@1],@[@"Status Bar",@"/",@"stats"],@[@"Synchronize Scrolling",@"",@"sync"],
-        @[@"Theme…",@"",@"themes"],@[],@[@"Side by Side",@"",@"horizontal"],@[@"Stack Vertically",@"",@"vertical"],
-        @[@"Swap Panes",@"r",@"swap",@1],@[@"Balance Panes",@"",@"balance"],@[],
-        @[@"Pop Out Preview",@"p",@"detachRead",@1],@[@"Pop Out Editor",@"",@"detachWrite"],@[@"Dock Panes",@"",@"dock"],@[],@[@"Zoom In",@"=",@"larger"],@[@"Zoom Out",@"-",@"smaller"],@[@"Actual Size",@"0",@"reset"]]);
-    NSMenu *tabs=menu(@"Tabs",@[@[@"New Tab",@"t",@"newTab"],@[@"Reopen Closed Tab",@"t",@"reopen",@1],
-        @[@"Previous Tab",@"[",@"prevTab",@1],@[@"Next Tab",@"]",@"nextTab",@1]]);
-    for (NSString *op in @[@"nextTab",@"prevTab"]) {
-        NSMenuItem *item=[tabs addItemWithTitle:[op isEqual:@"nextTab"]?@"Next Tab":@"Previous Tab" action:@selector(invoke:) keyEquivalent:@"\t"];
-        item.keyEquivalentModifierMask=NSEventModifierFlagControl|([op isEqual:@"prevTab"]?NSEventModifierFlagShift:0);
-        item.alternate=YES;
-        item.representedObject=op;item.target=bridge;
+    NSMenu *parent=NSApp.mainMenu;
+    NSDictionary *system=@{@"about":@"orderFrontStandardAboutPanel:",@"hide":@"hide:",@"quit":@"terminate:",
+        @"cut":@"cut:",@"copy":@"copy:",@"paste":@"paste:",@"selectAll":@"selectAll:"};
+    for(NSDictionary *node in nodes){
+        NSString *op=node[@"op"],*title=node[@"label"],*key=node[@"key"];
+        if([op isEqual:@"menu"]){
+            NSMenu *child=[[NSMenu alloc] initWithTitle:title];
+            [parent addItemWithTitle:title action:nil keyEquivalent:@""].submenu=child;
+            parent=child;
+        }else if([op isEqual:@"end"])parent=parent.supermenu;
+        else if([op isEqual:@"line"])[parent addItem:NSMenuItem.separatorItem];
+        else {
+            BOOL shift=[node[@"shift"] boolValue],alternate=[node[@"alternate"] boolValue];
+            SEL action=system[op]?NSSelectorFromString(system[op]):@selector(invoke:);
+            NSMenuItem *item=[parent addItemWithTitle:title action:action keyEquivalent:shift?key.uppercaseString:key];
+            if(!system[op]){item.target=bridge;item.representedObject=op;}
+            item.keyEquivalentModifierMask=(alternate?NSEventModifierFlagControl:NSEventModifierFlagCommand)|
+                (shift?NSEventModifierFlagShift:0);
+            item.alternate=alternate;
+        }
     }
 }
 void fullbleed_menu(STR(names)) {
@@ -186,16 +161,13 @@ static NSArray *themes(void) {
     NSMutableSet *names=[NSMutableSet setWithObject:@"System"];
     for (NSURL *file in urls) {
         if (![file.pathExtension.lowercaseString isEqual:@"json"]) continue;
-        NSDictionary *t=json([NSData dataWithContentsOfURL:file]);
-        if (![t isKindOfClass:NSDictionary.class] || ![t[@"name"] isKindOfClass:NSString.class] ||
-            [names containsObject:t[@"name"]] || CFGetTypeID((__bridge CFTypeRef)(t[@"dark"]?:NSNull.null))!=CFBooleanGetTypeID()) continue;
-        BOOL ok=YES;
-        for (NSString *key in [@"bar panel editor paper ink muted line hover selected accent button buttonText violet blue green gold code" componentsSeparatedByString:@" "])
-            if (!themeHex(t[key])) ok=NO;
-        if (ok) {
-            [names addObject:t[@"name"]];
-            [out addObject:[t dictionaryWithValuesForKeys:[@"name dark bar panel editor paper ink muted line hover selected accent button buttonText violet blue green gold code" componentsSeparatedByString:@" "]]];
-        }
+        extern Key fullbleed_theme_file(const void *,size_t);
+        NSData *input=[NSData dataWithContentsOfURL:file];
+        if(!input.length)continue;
+        NSDictionary *t=bloodJSON(fullbleed_theme_file(input.bytes,input.length));
+        if(!t || [names containsObject:t[@"name"]])continue;
+        [names addObject:t[@"name"]];
+        [out addObject:t];
     }
     return out;
 }
@@ -241,7 +213,7 @@ Key fullbleed_logo(Key host) {
     [NSGraphicsContext restoreGraphicsState];
     return blood_ui_image(host,0,rep.bitmapData,n*n*4,n,n);
 }
-void fullbleed_start(Key host) {
+void fullbleed_start(Key host,STR(nodes)) {
     queue=[NSMutableArray array];
     window=(__bridge NSWindow *)blood_mac_nswindow(host);
     oldDelegate=window.delegate;window.delegate=bridge;NSApp.delegate=bridge;
@@ -269,7 +241,7 @@ void fullbleed_start(Key host) {
         themeFolder=[root URLByAppendingPathComponent:@"TestThemes"];
     }
     [NSFileManager.defaultManager createDirectoryAtURL:themeFolder withIntermediateDirectories:YES attributes:nil error:nil];
-    menus();
+    menus(json(data(READ(nodes))));
     loadLocations();
     installShortcuts();
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown|NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {

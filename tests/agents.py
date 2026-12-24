@@ -93,6 +93,10 @@ with editor(2) as (cli,env,program):
         assert 'error' in call('new')
         assert 'error' in call('theme_create',name='Nope',base='Light')
         assert result(call('themes'))==cli('themes')
+        for theme in result(call('themes'))['themes']:
+            name=theme['name']
+            checks = result(call('theme_preview',base=name))['contrast']
+            assert len(checks)==34 and all(c['aa'] for c in checks), (name,[c for c in checks if not c['aa']])
         preview=result(call('theme_preview',base='GitHub Light',colors={'ink':'#000000','paper':'#ffffff'}))
         assert len(preview['contrast'])==34
         assert any(pair['ratio']==21 and pair['aaa'] for pair in preview['contrast'])

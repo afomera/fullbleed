@@ -16,6 +16,20 @@ def contrast(a, b):
     low, high = sorted((luminance(a), luminance(b)))
     return (high + .05)/(low + .05)
 
+rules = json.loads(Path('site/themes/contrast.json').read_text())
+
+def check_contrast(name, palette):
+    for rule in rules:
+        threshold = {'text': 4.5, 'icon': 3.0}[rule['kind']]
+        for fg in rule['colors']:
+            for bg in rule['on']:
+                ratio = contrast(palette[fg], palette[bg])
+                assert ratio >= threshold, (name, fg, bg, ratio)
+
+for mode in ('Light', 'Dark'):
+    check_contrast(mode, json.loads(Path(f'themes/{mode}.json').read_text()))
+print('PASS — both built-in palettes meet every AA contrast rule')
+
 for slug, theme in catalog.items():
     assert re.fullmatch('[a-z0-9-]+', slug) and len(slug) < 100
     assert theme.keys() == schema.keys(), slug
@@ -25,11 +39,8 @@ for slug, theme in catalog.items():
     names.add(name)
     for key in theme.keys() - {'name', 'dark'}:
         assert re.fullmatch('#[a-fA-F0-9]{6}', theme[key]), (slug, key)
-    assert contrast(theme['button'], theme['buttonText']) >= 4.5, slug
-    for fg in ('ink', 'muted', 'accent', 'violet', 'blue', 'green', 'gold'):
-        for bg in ('editor', 'code', 'paper'):
-            assert contrast(theme[fg], theme[bg]) >= 4.5, (slug, fg, bg)
-print(f'PASS — {len(catalog)} unique editor themes, schema and text contrast')
+    check_contrast(slug, theme)
+print(f'PASS — {len(catalog)} gallery themes meet every AA contrast rule')
 
 families = json.loads(Path('site/themes/families.json').read_text())
 paired = set()

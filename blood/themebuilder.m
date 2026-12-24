@@ -20,9 +20,7 @@ static BOOL themeHex(id value){
 static NSArray *themeContrast(NSDictionary *theme){
     NSData *input=[NSJSONSerialization dataWithJSONObject:theme options:0 error:nil];
     NSData *rules=[NSJSONSerialization dataWithJSONObject:galleryCatalog()[@"contrast"] options:0 error:nil];
-    char *raw=(char *)fullbleed_contrast(input.bytes,input.length,rules.bytes,rules.length);
-    if(!raw)return @[];
-    NSArray *checks=json([NSData dataWithBytesNoCopy:raw length:strlen(raw) freeWhenDone:YES]);
+    NSArray *checks=bloodJSON(fullbleed_contrast(input.bytes,input.length,rules.bytes,rules.length))?:@[];
     return [checks sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"aa" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"ratio" ascending:YES]]];
 }

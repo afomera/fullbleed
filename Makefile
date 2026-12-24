@@ -1,4 +1,5 @@
 BLOOD ?= blood
+RELEASE_FLAGS := --release --opt z
 APP ?= FullBleed.app
 GRAMMAR := blood/.blood/syntax/rules.h
 SYNTAX_TEST := .build/libfullbleed_syntax.dylib
@@ -16,9 +17,9 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 	codesign --force --sign - $(APP)
 	codesign --verify --strict $(APP)
 
-.build/fullbleed: blood/*.blood blood/package.lock blood/*.m $(GRAMMAR)
+.build/fullbleed: blood/*.blood blood/package.lock blood/*.m Makefile $(GRAMMAR)
 	mkdir -p .build
-	cd blood && $(BLOOD) build --release -o ../$@
+	cd blood && $(BLOOD) build $(RELEASE_FLAGS) -o ../$@
 
 # Build the automation callbacks only for the disposable UI test copies.
 .build/fullbleed-test: blood/*.blood blood/package.lock blood/*.m tests/*.m Makefile $(GRAMMAR)
@@ -26,7 +27,7 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 	cp -R blood/.blood/syntax .build/ui-test/.blood/
 	cp blood/*.blood blood/package.lock .build/ui-test/
 	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > .build/ui-test/host.m
-	cd .build/ui-test && $(BLOOD) build --release -o ../fullbleed-test
+	cd .build/ui-test && $(BLOOD) build $(RELEASE_FLAGS) -o ../fullbleed-test
 
 .build/icon-output/Assets.car: fullbleed-icon.png icons/icon.json icon.py
 	python3 icon.py
@@ -43,7 +44,7 @@ $(GRAMMAR): syntax/*.blood syntax/*.c syntax/*.py blood/grammar.blood blood/high
 
 # Only the Python comparison suite needs a loadable version of fb_syntax.
 $(SYNTAX_TEST): $(GRAMMAR)
-	cd .build/syntax && $(BLOOD) build --release --emit cdylib -o ../libfullbleed_syntax.dylib
+	cd .build/syntax && $(BLOOD) build $(RELEASE_FLAGS) --emit cdylib -o ../libfullbleed_syntax.dylib
 
 .PHONY: syntax-test
 syntax-test: $(SYNTAX_TEST)

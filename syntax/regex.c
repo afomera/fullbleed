@@ -56,58 +56,33 @@ U fb_rx_group(U n){
     return ((U)selected->beg[n]+1)*1000000+selected->end[n];
 }
 
-// Substitute only single-digit Sublime backreferences. Escape the captured
-// delimiter so even a heredoc label containing regex metacharacters is literal.
-static OnigRegion *refs[101];
-static U origins[101];
-void fb_rx_save(U depth,U origin){
-    if(depth>100)return;
-    if(!refs[depth])refs[depth]=onig_region_new();
-    onig_region_copy(refs[depth],selected);
-    origins[depth]=origin;
+U fb_rx_pattern(U id,unsigned char *target,size_t capacity){
+    if(id>=RX_COUNT)return 0;
+    size_t n=offsets[id+1]-offsets[id]-1;
+    if(n && capacity>=n)memcpy(target,(Bytes)table+offsets[id],n);
+    return n;
 }
-static OnigRegex compile(U id,U depth,Bytes source,size_t n){
-    Bytes p=(Bytes)table+offsets[id],end=(Bytes)table+offsets[id+1]-1;
-    unsigned char *buf=NULL;
-    if(depth && depth<=100 && refs[depth]){
-        OnigRegion *groups=refs[depth];
-        size_t cap=(end-p)+65536,used=0;
-        buf=malloc(cap);
-        if(!buf)return NULL;
-        while(p<end){
-            unsigned char c=*p++;
-            if(c!='\\' || p==end){buf[used++]=c;continue;}
-            unsigned char d=*p++;
-            if(d<'0' || d>'9'){buf[used++]=c;buf[used++]=d;continue;}
-            int i=d-'0';
-            if(i>=groups->num_regs || groups->beg[i]<0)continue;
-            U from=origins[depth]+groups->beg[i],to=origins[depth]+groups->end[i];
-            if(to>n || to<from || used+2*(to-from)+(end-p)>cap){free(buf);return NULL;}
-            for(U j=from;j<to;j++){
-                if(strchr("\\.^$|?*+()[]{}#- \t\n",source[j]))buf[used++]='\\';
-                buf[used++]=source[j];
-            }
-        }
-        p=buf;end=buf+used;
-    }
+static OnigRegex compile(U id,_Bool custom,Bytes p,size_t n){
+    if(!custom){p=(Bytes)table+offsets[id];n=offsets[id+1]-offsets[id]-1;}
+    if(!n)p=(Bytes)"";
+    Bytes end=p+n;
     OnigRegex rx=NULL;
     OnigErrorInfo error;
     int status=onig_new(&rx,p,end,ONIG_OPTION_CAPTURE_GROUP,ONIG_ENCODING_UTF8,ONIG_SYNTAX_DEFAULT,&error);
-    free(buf);
     return status==ONIG_NORMAL?rx:NULL;
 }
-U fb_rx_search(U id,Bytes source,size_t n,U origin,U end,U pos,U depth){
+U fb_rx_search(U id,Bytes source,size_t n,U origin,U end,U pos,_Bool custom,Bytes pattern,size_t length){
     if(id>=RX_COUNT || origin>end || end>n || pos>end-origin)return 0;
     Cached *c=&cache[id];
     if(!c->region)c->region=onig_region_new();
     candidate=c->region;
-    if(depth || c->generation!=generation || (c->result>=0 && (U)c->result<pos)){
-        OnigRegex rx=depth?compile(id,depth,source,n):c->regex;
-        if(!depth && !rx)rx=c->regex=compile(id,0,NULL,0);
-        c->generation=depth?0:generation;
+    if(custom || c->generation!=generation || (c->result>=0 && (U)c->result<pos)){
+        OnigRegex rx=custom?compile(id,1,pattern,length):c->regex;
+        if(!custom && !rx)rx=c->regex=compile(id,0,NULL,0);
+        c->generation=custom?0:generation;
         c->result=rx?onig_search_with_param(rx,source+origin,source+end,source+origin+pos,
                         source+end,candidate,ONIG_OPTION_NONE,limits):ONIG_MISMATCH;
-        if(depth && rx)onig_free(rx);
+        if(custom && rx)onig_free(rx);
     }
     if(c->result<0 || candidate->beg[0]<0 || candidate->end[0]<candidate->beg[0])return 0;
     return ((U)candidate->beg[0]+1)*1000000+candidate->end[0];

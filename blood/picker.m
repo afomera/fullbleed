@@ -7,6 +7,7 @@
 @property NSSearchField *search;
 @property NSTableView *list;
 @property NSArray *all,*filtered;
+@property NSData *catalog;
 @property NSRange fence,quickRange;
 @property NSString *version;
 @property NativeText *anchor;
@@ -42,25 +43,25 @@ static void closePicker(void){
     self.list.delegate=self;self.list.dataSource=self;self.list.target=self;self.list.action=@selector(accept:);
     scroll.documentView=self.list;[self.view addSubview:scroll];
     self.all=languageCatalog();self.filtered=self.all;
+    self.catalog=[NSJSONSerialization dataWithJSONObject:self.all options:0 error:nil];
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView{return self.filtered.count;}
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row{
     NSArray *item=self.filtered[row];
     NSView *cell=[[NSView alloc] initWithFrame:NSMakeRect(0,0,290,27)];
     NSImageView *image=[[NSImageView alloc] initWithFrame:NSMakeRect(6,5,17,17)];
-    image.image=badge([item[1] firstObject]?:item[0]);[cell addSubview:image];
+    image.image=badge(item[2]);[cell addSubview:image];
     NSTextField *title=[NSTextField labelWithString:item[0]];
     title.frame=NSMakeRect(32,3,250,20);[cell addSubview:title];
     return cell;
 }
 - (void)controlTextDidChange:(NSNotification *)note{
-    NSString *q=self.search.stringValue.lowercaseString;
+    extern Key fullbleed_language_filter(const void *,size_t,STR(query));
+    NSString *q=self.search.stringValue;
     NSMutableArray *items=[NSMutableArray array];
-    for(NSArray *item in self.all){
-        NSString *label=[item[0] lowercaseString];
-        if([label isEqual:q] || [item[1] containsObject:q])[items insertObject:item atIndex:0];
-        else if(!q.length || [label containsString:q] || [[[item[1] componentsJoinedByString:@" "] lowercaseString] containsString:q])[items addObject:item];
-    }
+    if(!q.length)[items addObjectsFromArray:self.all];
+    else for(NSNumber *i in bloodJSON(fullbleed_language_filter(self.catalog.bytes,self.catalog.length,FB_TEXT(q))))
+        [items addObject:self.all[i.unsignedIntegerValue]];
     self.filtered=items;[self.list reloadData];
     if(items.count){[self.list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[self.list scrollRowToVisible:0];}
 }
@@ -80,17 +81,15 @@ static void closePicker(void){
     NSInteger row=self.list.selectedRow;
     if(row<0 || row>=self.filtered.count)return;
     NSArray *item=self.filtered[row];
-    NSString *key=@{@"Ruby":@"ruby",@"Python":@"python",@"JavaScript":@"javascript",@"TypeScript":@"typescript",@"Plain Text":@"text"}[item[0]]?:[item[1] firstObject]?:[item[0] lowercaseString];
+    NSString *key=item[1];
     NativeText *editor=self.anchor;
     closePicker();
     [editor.window makeKeyWindow];[editor.window makeFirstResponder:editor];
     if(![revision isEqual:self.version])return;
     if(self.quickRange.length){
-        NSString *prefix=[NSString stringWithFormat:@"```%@\n",key];
-        edit(self.quickRange,[prefix stringByAppendingString:@"code\n```"],NSMakeRange(self.quickRange.location+prefix.length,4));
+        formatSelection(self.quickRange,@"fence",key,YES,0,0);
     }else if(self.fence.location==NSNotFound){
-        NSString *s=[sourceText.string substringWithRange:sourceText.selectedRange];
-        block([NSString stringWithFormat:@"```%@\n",key],s.length?s:@"code",@"\n```");
+        formatSelection(sourceText.selectedRange,@"fence",key,NO,0,0);
     }else insertAt(self.fence,key);
 }
 @end
@@ -142,12 +141,9 @@ static void chooseLanguage(NSUInteger pos){
     picker.version=revision;picker.quickRange=NSMakeRange(0,0);
     picker.fence=NSMakeRange(NSNotFound,0);
     NSString *s=sourceText.string;
-    NSRegularExpression *rx=[NSRegularExpression regularExpressionWithPattern:@"(?m)^[ \\t]*(`{3,}|~{3,})[ \\t]*([^\\s]*)" options:0 error:nil];
-    for(NSTextCheckingResult *m in [rx matchesInString:s options:0 range:NSMakeRange(0,s.length)]){
-        if(m.range.location>pos)break;
-        if(picker.fence.location!=NSNotFound && pos<=NSMaxRange(m.range))break;
-        picker.fence=picker.fence.location==NSNotFound?[m rangeAtIndex:2]:NSMakeRange(NSNotFound,0);
-    }
+    extern Key fullbleed_language_range(STR(body),Key);
+    NSArray *span=bloodJSON(fullbleed_language_range(FB_TEXT(s),pos));
+    if(span.count==2)picker.fence=NSMakeRange([span[0] unsignedIntegerValue],[span[1] unsignedIntegerValue]);
     picker.block=nil;
     NativeText *host=sourceScroll.hidden?pageText:sourceText;
     if(!pageScroll.hidden){

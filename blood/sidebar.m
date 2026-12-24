@@ -46,15 +46,10 @@ static void saveLocations(void){
 static NSDictionary *fileRow(NSURL *url,NSUInteger depth,NSString *tint){
     NSString *ext=url.pathExtension.lowercaseString;
     UTType *type=ext.length?[UTType typeWithFilenameExtension:ext]:nil;
-    BOOL markdown=[@[@"md",@"markdown",@"mdown",@"mkd",@"mkdn",@"mdx",@"mdwn",@"mdtxt",@"mdtext",@"qmd",@"rmd"] containsObject:ext];
-    BOOL text=markdown || [type conformsToType:UTTypePlainText] || [type conformsToType:UTTypeSourceCode] ||
-              [@[@"txt",@"text",@"json",@"csv",@"toml",@"yaml",@"yml",@"blood",@"rst",@"log"] containsObject:ext] ||
-              [@[@"readme",@"license",@"changelog",@"makefile"] containsObject:url.lastPathComponent.lowercaseString];
-    NSString *icon=markdown?@"doc.text":[type conformsToType:UTTypeImage]?@"photo":
-        [type conformsToType:UTTypeSourceCode]?@"chevron.left.forwardslash.chevron.right":
-        [type conformsToType:UTTypeAudio]?@"music.note":[type conformsToType:UTTypeMovie]?@"film":
-        [ext isEqual:@"pdf"]?@"doc.richtext":text?@"doc.plaintext":@"doc";
-    return @{@"path":url.path,@"depth":@(depth),@"tint":tint,@"symbol":icon,@"reveal":text?@NO:@YES};
+    NSString *kind=[type conformsToType:UTTypeSourceCode]?@"source":[type conformsToType:UTTypePlainText]?@"text":
+        [type conformsToType:UTTypeImage]?@"image":[type conformsToType:UTTypeAudio]?@"audio":
+        [type conformsToType:UTTypeMovie]?@"movie":@"";
+    return @{@"path":url.path,@"depth":@(depth),@"tint":tint,@"kind":kind};
 }
 // Enumerate expanded directories only. No document contents are needed.
 static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSString *inherited,NSUInteger depth,NSMutableArray *rows){

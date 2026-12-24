@@ -1,28 +1,7 @@
 // Keep typing in the document. Escape or an unmatched query leaves the text
 // untouched, so a line starting with a path is still normal Markdown.
-static NSArray *quickItems(void){
-    return @[
-        @[@"Table…",@"tablecells",@"table"],
-        @[@"Note",@"note.text",@"callout:NOTE"],@[@"Tip",@"lightbulb",@"callout:TIP"],
-        @[@"Important",@"exclamationmark.circle",@"callout:IMPORTANT"],
-        @[@"Warning",@"exclamationmark.triangle",@"callout:WARNING"],@[@"Caution",@"octagon",@"callout:CAUTION"],
-        @[@"Code block…",@"curlybraces.square",@"fence"],@[@"Mermaid diagram",@"point.3.connected.trianglepath.dotted",@"diagram"],
-        @[@"Task list",@"checklist",@"task"],@[@"Bullet list",@"list.bullet",@"list"],@[@"Numbered list",@"list.number",@"number"],
-        @[@"Heading",@"textformat.size",@"heading"],@[@"Quote",@"text.quote",@"quote"],
-        @[@"Math",@"function",@"math"],@[@"Image",@"photo",@"image"],@[@"Link",@"link",@"link"]
-    ];
-}
-static NSString *tableMarkup(NSInteger cols,NSInteger rows){
-    NSMutableString *md=[NSMutableString string];
-    for(NSInteger y=0;y<rows+2;y++){
-        [md appendString:y?@"\n|":@"|"];
-        for(NSInteger x=1;x<=cols;x++){
-            if(!y)[md appendFormat:@" Column %ld |",(long)x];
-            else [md appendString:y==1?@" --- |":@"   |"];
-        }
-    }
-    return md.copy;
-}
+extern Key fullbleed_quick_items(STR(line));
+extern Key fullbleed_quick_move(STR(line),Key,bool);
 @interface SlashMenu:NSView
 @property NSArray *items;
 @property NSInteger index,cols,rows;
@@ -45,25 +24,12 @@ static void acceptQuick(void){
         quick.cols=quick.rows=3;
         [quick place];return;
     }
-    NSString *table=quick.cols?tableMarkup(quick.cols,quick.rows):nil;
+    NSInteger cols=quick.cols,rows=quick.rows;
     dismissQuick();
-    if(table){
-        edit(range,table,NSMakeRange(range.location+2,8));
-    }else if([op isEqual:@"fence"]){
+    if([op isEqual:@"fence"]){
         chooseLanguage(range.location);
         setQuickFence(range);
-    }else{
-        sourceText.selectedRange=range;
-        if([@[@"task",@"list",@"number",@"heading",@"quote"] containsObject:op]){
-            insertAt(range,@{@"task":@"- [ ] ",@"list":@"- ",@"number":@"1. ",@"heading":@"## ",@"quote":@"> "}[op]);
-        }else{
-            // Select only the command text, never use it as template contents.
-            NSString *snippet=@{@"diagram":@"```mermaid\nflowchart LR\n    A(Start) --> B(Finish)\n```",
-                @"link":@"[title](https://)",@"image":@"![description](image.png)",@"math":@"$x^2$"}[op];
-            if([op hasPrefix:@"callout:"])snippet=[NSString stringWithFormat:@"> [!%@]\n> ",[op substringFromIndex:8]];
-            if(snippet)insertAt(range,snippet);
-        }
-    }
+    }else formatSelection(range,op,@"",YES,cols,rows);
 }
 @implementation SlashMenu
 - (BOOL)isFlipped{return YES;}
@@ -144,9 +110,8 @@ static void updateQuick(void){
         }
     }
     NSRange range=NSMakeRange(first,cursor.location-first);
-    NSString *query=[[s substringWithRange:range] substringFromIndex:1];
-    NSMutableArray *matches=[NSMutableArray array];
-    for(NSArray *item in quickItems())if(!query.length || [item[0] localizedCaseInsensitiveContainsString:query] || [item[2] localizedCaseInsensitiveContainsString:query])[matches addObject:item];
+    NSString *query=[s substringWithRange:range];
+    NSArray *matches=bloodJSON(fullbleed_quick_items(FB_TEXT(query)));
     if(!matches.count){dismissQuick();return;}
     NativeText *editor=visual()?pageText:sourceText;
     NSWindow *host=editor.window;
@@ -172,9 +137,12 @@ static BOOL quickKey(NSEvent *event){
     switch(event.keyCode){
         case 53:dismissQuick();return YES;
         case 36:case 76:case 48:acceptQuick();return YES;
-        case 125:case 126:
-            quick.index=(quick.index+quick.items.count+(event.keyCode==125?1:-1))%quick.items.count;
+        case 125:case 126:{
+            if(![quick.version isEqual:revision]){dismissQuick();return YES;}
+            NSString *line=[sourceText.string substringWithRange:quick.query];
+            quick.index=fullbleed_quick_move(FB_TEXT(line),quick.index,event.keyCode==125);
             [quick setNeedsDisplay:YES];return YES;
+        }
         case 123:case 124:dismissQuick();break;
     }
     return NO;

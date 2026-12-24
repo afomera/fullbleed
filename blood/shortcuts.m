@@ -249,12 +249,12 @@ static void installShortcuts(void) {
     NSString *key=[event charactersByApplyingModifiers:0]?:event.charactersIgnoringModifiers;
     NSEventModifierFlags mods=event.modifierFlags&shortcutMask;
     unichar c=key.length?[key characterAtIndex:0]:0;
-    BOOL function=c>=NSF1FunctionKey && c<=NSF19FunctionKey;
-    if (!function && !(mods&(NSEventModifierFlagCommand|NSEventModifierFlagControl))) {
+    extern Key fullbleed_shortcut_error(Key,Key,bool,bool);
+    Key problem=fullbleed_shortcut_error(c,key.length,mods&NSEventModifierFlagCommand,mods&NSEventModifierFlagControl);
+    if(problem==1){
         [self message:@"Include ⌘ or ⌃ so the key stays available for typing." error:YES];return;
     }
-    if (key.length!=1 || !(function || (c>=NSUpArrowFunctionKey && c<=NSRightArrowFunctionKey) ||
-            (c>=32 && c<0xf700 && c!=127) || c==9 || c==13)) {
+    if(problem==2){
         [self message:@"Choose a letter, number, symbol, arrow or function key." error:YES];return;
     }
     [self save:binding(key,mods) forItem:item];

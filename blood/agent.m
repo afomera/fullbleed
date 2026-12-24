@@ -108,15 +108,14 @@ static NSDictionary *themeAgent(NSDictionary *request) {
         enqueue(@{@"op":@"theme",@"text":name,@"themes":themes(),@"dark":@(dark())});
         return @{@"appearance":name};
     }
-    NSMutableDictionary *draft=[namedTheme(library,request[@"base"]) mutableCopy];
-    if(!draft)return failure(@"Choose a base from themes.");
-    NSDictionary *colors=request[@"colors"];
+    NSDictionary *base=namedTheme(library,request[@"base"]),*colors=request[@"colors"];
+    if(!base)return failure(@"Choose a base from themes.");
     if(![colors isKindOfClass:NSDictionary.class])return failure(@"Expected color overrides.");
-    for(NSString *key in colors){
-        if(!draft[key] || [key isEqual:@"name"] || [key isEqual:@"dark"] || !themeHex(colors[key]))
-            return failure(@"Use palette color keys and #RRGGBB values.");
-        draft[key]=colors[key];
-    }
+    extern Key fullbleed_override_theme(const void *,size_t,const void *,size_t);
+    NSData *input=[NSJSONSerialization dataWithJSONObject:base options:0 error:nil];
+    NSData *changes=[NSJSONSerialization dataWithJSONObject:colors options:0 error:nil];
+    NSMutableDictionary *draft=[bloodJSON(fullbleed_override_theme(input.bytes,input.length,changes.bytes,changes.length)) mutableCopy];
+    if(!draft)return failure(@"Use palette color keys and #RRGGBB values.");
     if([op isEqual:@"theme_create"]){
         if(![name isKindOfClass:NSString.class])return failure(@"Expected a theme name.");
         name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];

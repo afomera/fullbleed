@@ -5,7 +5,7 @@ priv extern service Mac {
     fn cli_connect(path:[u8]) -> i32 = "fullbleed_cli_connect"
     fn cli_open(files:[u8]) -> bool = "fullbleed_cli_open"
     fn prepare() = "fullbleed_prepare"
-    fn start(host:u64) = "fullbleed_start"
+    fn start(host:u64,nodes:[u8]) = "fullbleed_start"
     fn logo(host:u64) -> u64 = "fullbleed_logo"
     fn shown() = "fullbleed_shown"
     fn next() -> u64 = "fullbleed_next"
@@ -307,6 +307,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
     } else if e.op=="outlineWidth" {
         s.outline_width=e.line
     } else if e.op=="folderOpened" || e.op=="folderUpdated" {
+        for entry in mut e.entries {classify_file(mut entry)}
         s.entries=move e.entries
         if e.op=="folderOpened" {s.sidebar=true;enter_editor(mut s)}
     } else if e.op=="ratio" {
@@ -339,7 +340,7 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
     let scene=ui.Scene.new<Action>(1260.0,830.0)
-    Mac.start(win.host_handle())
+    Mac.start(win.host_handle(),std.json.encode(menu_specs()))
     let s=State {}
     defer {Mac.finish();win.close()}
     let shown=false

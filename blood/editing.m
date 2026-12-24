@@ -69,25 +69,26 @@ static void exitBlock(NSDictionary *card){
         [pageText scrollRangeToVisible:pageText.selectedRange];
     }else insertAt(NSMakeRange(end,0),[source hasSuffix:@"\n"]||end<source.length?@"\n":@"\n\n");
 }
-// Pair only a newly typed fence at the start of a line. Pasting Markdown
-// and editing Source must always preserve the literal input.
-static BOOL beginFence(NSRange raw,NSString *input){
-    if(raw.length || !input.length || input.length>3 || ![@"```" hasSuffix:input])return NO;
+extern Key fullbleed_visual_input(STR(row),STR(input),Key,bool);
+static BOOL visualInput(NSRange raw,NSString *input){
+    if(raw.length || !input.length || input.length>3)return NO;
+    BOOL newline=[input isEqual:@"\n"];
+    if(!newline && [input characterAtIndex:0]!='`')return NO;
     NSString *s=sourceText.string;
     NSUInteger start=[s lineRangeForRange:raw].location;
-    NSString *prefix=[s substringWithRange:NSMakeRange(start,raw.location-start)];
-    NSString *ticks=[prefix stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    if(![[ticks stringByAppendingString:input] isEqual:@"```"] || (ticks.length && ![prefix hasSuffix:ticks]))return NO;
     for(NSDictionary *card in pageText.cards){
         if(!card[@"source"])continue;
         NSRange body=[card[@"source"] rangeValue];
-        if(start>=[card[@"fence"] unsignedIntegerValue] && start<=NSMaxRange(body))return NO;
+        NSUInteger pos=newline?raw.location:start;
+        if(pos>=(newline?body.location:[card[@"fence"] unsignedIntegerValue]) && pos<=NSMaxRange(body))return NO;
     }
-    NSString *indent=[prefix substringToIndex:prefix.length-ticks.length];
-    NSString *pair=[NSString stringWithFormat:@"%@\n\n%@```\n",input,indent];
-    if(raw.location<s.length && [s characterAtIndex:raw.location]!='\n')pair=[pair stringByAppendingString:@"\n"];
-    openingFence=start;
-    edit(raw,pair,NSMakeRange(raw.location+input.length,0));
+    NSString *prefix=[s substringWithRange:NSMakeRange(start,raw.location-start)];
+    BOOL trailing=raw.location<s.length && [s characterAtIndex:raw.location]!='\n';
+    NSDictionary *plan=bloodJSON(fullbleed_visual_input(FB_TEXT(prefix),FB_TEXT(input),raw.location,trailing));
+    if(!plan)return NO;
+    if(!newline)openingFence=start;
+    else quickPending=YES;
+    applyChange(plan);
     return YES;
 }
 static BOOL finishFence(NSRange raw,NSString *input){
@@ -138,26 +139,7 @@ static EditorDelegate *editorDelegate;
         if(!page && (r.length || !text.length || r.location!=v.selectedRange.location))return NO;
         NSRange raw=page?mapped(r,YES):sourceText.selectedRange;
         if(r.length==v.string.length && r.length) raw=NSMakeRange(0,sourceText.string.length);
-        if(finishFence(raw,text) || beginFence(raw,text))return NO;
-        if([text isEqual:@"\n"] && !raw.length){
-            NSString *s=sourceText.string;
-            NSRange line=[s lineRangeForRange:raw];
-            NSRange before=NSMakeRange(line.location,raw.location-line.location);
-            NSString *row=[s substringWithRange:before];
-            BOOL code=NO;
-            for(NSDictionary *card in pageText.cards){
-                if(!card[@"source"])continue;
-                NSRange body=[card[@"source"] rangeValue];
-                if(raw.location>=body.location && raw.location<=NSMaxRange(body))code=YES;
-            }
-            if(!code){
-                for(NSString *prefix in @[@"- [ ] ",@"- [x] ",@"- [X] ",@"- ",@"* ",@"> "]){
-                    if(![row hasPrefix:prefix])continue;
-                    if(row.length==prefix.length){insertAt(before,@"");return NO;}
-                    text=[@"\n" stringByAppendingString:prefix.length==6?@"- [ ] ":prefix];break;
-                }
-            }
-        }
+        if(finishFence(raw,text) || visualInput(raw,text))return NO;
         quickPending=YES;
         insertAt(raw,text);
     }
@@ -192,7 +174,7 @@ static EditorDelegate *editorDelegate;
 static NSDictionary *nativeAgent(NSDictionary *request,NSDictionary *tab){
     if(![tab[@"id"] isEqual:generation] || sourceText.hasMarkedText || pageText.hasMarkedText)
         return @{@"error":@"Editor changed or busy. Read again."};
-    NSString *op=request[@"op"],*text=request[@"text"],*find=request[@"find"];
+    NSString *op=request[@"op"];
     NSMutableDictionary *result=tab.mutableCopy;
     result[@"revision"]=revision;
     if([op isEqual:@"read"]){
@@ -202,20 +184,14 @@ static NSDictionary *nativeAgent(NSDictionary *request,NSDictionary *tab){
         return result;
     }
     if([op isEqual:@"new"]||[op isEqual:@"activate"])return result;
-    if(![revision isEqual:request[@"revision"]])return @{@"error":@"Stale revision. Read the active document again."};
-    if(![text isKindOfClass:NSString.class])return @{@"error":@"Expected Markdown text."};
+    extern Key fullbleed_agent_edit(STR(body),STR(version),STR(request),Key,Key);
+    NSData *args=[NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
     NSString *body=sourceText.string;
-    NSRange r=NSMakeRange(body.length,0);
-    if([op isEqual:@"replace"]){
-        if(![find isKindOfClass:NSString.class] || !find.length)return @{@"error":@"Provide a passage to replace."};
-        r=[body rangeOfString:find options:NSLiteralSearch];
-        if(r.location==NSNotFound || [body rangeOfString:find options:NSLiteralSearch|NSBackwardsSearch].location!=r.location)
-            return @{@"error":@"Passage must match exactly once."};
-    } else if(![op isEqual:@"append"])return @{@"error":@"Unknown edit."};
-    NSRange selection=sourceText.selectedRange;
-    if(selection.location>=NSMaxRange(r) && r.length)selection.location=selection.location-r.length+text.length;
-    else if(NSMaxRange(selection)>r.location)selection=NSMakeRange(r.location,0);
-    edit(r,text,selection);
+    NSRange r=sourceText.selectedRange;
+    NSDictionary *plan=bloodJSON(fullbleed_agent_edit(FB_TEXT(body),FB_TEXT(revision),args.bytes,args.length,r.location,r.length));
+    if(!plan)return @{@"error":@"Invalid request."};
+    if(plan[@"error"])return plan;
+    applyChange(plan);
     return @{@"id":generation,@"revision":revision,@"length":@(sourceText.string.length)};
 }
 
@@ -247,53 +223,13 @@ static void hit(NSDictionary *action){
     }
 }
 
-static void wrap(NSRange r,NSString *a,NSString *value,NSString *b){
-    NSString *s=sourceText.string;
-    if(r.location>=a.length && NSMaxRange(r)+b.length<=s.length &&
-       [[s substringWithRange:NSMakeRange(r.location-a.length,a.length)] isEqual:a] &&
-       [[s substringWithRange:NSMakeRange(NSMaxRange(r),b.length)] isEqual:b]){
-        NSString *chosen=[s substringWithRange:r];
-        edit(NSMakeRange(r.location-a.length,r.length+a.length+b.length),chosen,NSMakeRange(r.location-a.length,r.length));
-    }else{
-        NSString *text=[NSString stringWithFormat:@"%@%@%@",a,value,b];
-        edit(r,text,NSMakeRange(r.location+a.length,value.length));
-    }
-}
-static void block(NSString *prefix,NSString *value,NSString *suffix){
-    NSRange r=sourceText.selectedRange;
-    NSString *s=sourceText.string;
-    if(r.location && [s characterAtIndex:r.location-1]!='\n')prefix=[@"\n\n" stringByAppendingString:prefix];
-    suffix=[suffix stringByAppendingString:NSMaxRange(r)<s.length?@"\n\n":@"\n"];
-    wrap(r,prefix,value,suffix);
-}
 #include "picker.m"
 
 static void command(NSString *op){
     NSRange r=sourceText.selectedRange;
-    NSString *s=sourceText.string,*chosen=[s substringWithRange:r];
     if([op isEqual:@"undo"]){[history undo];return;}
     if([op isEqual:@"redo"]){[history redo];return;}
     if([op isEqual:@"find"]){showFind();return;}
     if([op isEqual:@"fence"]){chooseLanguage(r.location);return;}
-    if([op isEqual:@"diagram"]){block(@"```mermaid\n",@"flowchart LR\n    A(Start) --> B(Finish)",@"\n```");return;}
-    if([op isEqual:@"table"]){block(@"",@"| Column | Value |\n| --- | --- |\n| Item | 1 |",@"");return;}
-    if([op hasPrefix:@"callout:"]){
-        block([NSString stringWithFormat:@"> [!%@]\n> ",[op substringFromIndex:8]],chosen.length?[chosen stringByReplacingOccurrencesOfString:@"\n" withString:@"\n> "]:@"Add your text here",@"");return;
-    }
-    NSArray *pair=@{@"bold":@[@"**",@"bold",@"**"],@"italic":@[@"*",@"italic",@"*"],@"strike":@[@"~~",@"removed",@"~~"],
-        @"highlight":@[@"==",@"marked text",@"=="],@"link":@[@"[",@"title",@"](https://)"],@"image":@[@"![",@"description",@"](image.png)"],@"math":@[@"$",@"x^2",@"$"],@"code":@[@"`",@"code",@"`"]}[op];
-    if(pair){wrap(r,pair[0],chosen.length?chosen:pair[1],pair[2]);return;}
-    NSString *prefix=@{@"heading":@"## ",@"quote":@"> ",@"list":@"- ",@"number":@"1. ",@"task":@"- [ ] "}[op];
-    if(!prefix)return;
-    NSRange line=[s lineRangeForRange:r];
-    if(line.length && [s characterAtIndex:NSMaxRange(line)-1]=='\n')line.length--;
-    NSMutableArray *lines=[[[s substringWithRange:line] componentsSeparatedByString:@"\n"] mutableCopy];
-    BOOL remove=YES;
-    for(NSString *row in lines)if(![row hasPrefix:prefix])remove=NO;
-    for(NSUInteger i=0;i<lines.count;i++){
-        NSString *pre=[op isEqual:@"number"]?[NSString stringWithFormat:@"%lu. ",i+1]:prefix;
-        lines[i]=remove?[lines[i] substringFromIndex:prefix.length]:[pre stringByAppendingString:lines[i]];
-    }
-    NSString *value=[lines componentsJoinedByString:@"\n"];
-    edit(line,value,NSMakeRange(line.location+(remove?0:prefix.length),value.length-(remove?0:prefix.length)));
+    formatSelection(r,op,@"",NO,0,0);
 }

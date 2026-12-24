@@ -72,11 +72,8 @@ priv fn cli_call(tool:Tool,args:std.json.Value) -> str needs {Mac,std.os.Libc,st
             if id==0 || id>4294967295 {return problem("Expected a positive tab ID.")}
         } else if key=="colors" {
             if !(try args.get(key)).is_ok() {payload.push(key,std.json.object().finish());continue}
-            let .Object {keys:colors,..}=item else {return problem("Expected a JSON color object.")}
-            for i in 0..colors.len() {
-                let k=colors.get(i)
-                if !palette_keys().contains(k) || hex(field_text(item,k))>0xffffff {return problem("Use palette color keys and #RRGGBB values.")}
-            }
+            if !item.is_object() {return problem("Expected a JSON color object.")}
+            if !valid_overrides(item) {return problem("Use palette color keys and #RRGGBB values.")}
         } else {
             let .Str {value}=item else {return problem("Expected $key.")}
             if key!="text" && value.is_empty() {return problem("Empty $key.")}

@@ -311,11 +311,15 @@ priv fn typeset(s:str,generation:u64) -> Page {
             table=false
         } else if raw.starts_with("```") || raw.starts_with("~~~") || raw=="\u{24}\u{24}" {
             let math=raw=="\u{24}\u{24}"
-            let marker=if math {"\u{24}\u{24}"} else {raw[0..3].clone()}
+            let marker=if math {"\u{24}\u{24}"} else {fence_mark(raw)}
             let info=raw[marker.len()..raw.len()].trim()
-            let lang=if info.is_empty() {"text"} else {info.split(" ")[0].clone()}
+            let lang=if info.is_empty() {"text"} else {info.replace("\t"," ").split(" ")[0].clone()}
             let end=i+1
-            while end<lines.len() && lines[end].trim()!=marker {end+=1}
+            while end<lines.len() {
+                let candidate=lines[end].trim()
+                if (math && candidate==marker) || (!math && fence_end(candidate,marker)) {break}
+                end+=1
+            }
             let body=""
             for k in i+1..end {
                 if k>i+1 {body.push("\n")}

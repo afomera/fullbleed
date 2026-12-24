@@ -6,10 +6,10 @@ priv extern service Rx {
     fn start(tag:[u8]) -> u64 = "fb_rx_start"
     fn word(offset:u64) -> u64 = "fb_rx_word"
     fn next() = "fb_rx_next"
-    fn search(id:u64,source:[u8],origin:u64,end:u64,pos:u64,depth:u64) -> u64 = "fb_rx_search"
+    fn search(id:u64,source:[u8],origin:u64,end:u64,pos:u64,custom:bool,pattern:[u8]) -> u64 = "fb_rx_search"
     fn select() = "fb_rx_select"
     fn group(index:u64) -> u64 = "fb_rx_group"
-    fn save(depth:u64,origin:u64) = "fb_rx_save"
+    fn pattern(id:u64,mut target:[u8]) -> u64 = "fb_rx_pattern"
 }
 
 // Table layout is emitted by compile.py. A context has its normal prototype,
@@ -21,6 +21,7 @@ priv struct Frame {
     rules:u64
     before:Vec<u64> = []
     prototypes:Vec<u64> = []
+    captures:Vec<u64> = []
     border:u64=0
     role:u64=0
 }
@@ -53,15 +54,55 @@ priv fn enter(mut scopes:Vec<u64>,ctx:u64) -> Frame needs {Rx} {
     Frame {ctx,rules:ctx+5+meta+body,before:move old,border,role:effective(scopes)}
 }
 
+// Sublime rules can refer to a capture from the opening delimiter. Only
+// unescaped single-digit references expand. A captured label is literal.
+priv fn substitute(pattern:[u8],source:str,captures:[u64]) -> Option<Vec<u8>> {
+    let out:Vec<u8> = []
+    let i:u64=0
+    while i<pattern.len() {
+        let c=pattern[i]
+        i+=1
+        if c!=92 || i==pattern.len() {out.push(c);continue}
+        let digit=pattern[i]
+        i+=1
+        if digit<48 || digit>57 {out.push(c);out.push(digit);continue}
+        let index=digit.to_u64()-48
+        if index>=captures.len() || captures[index]==0 {continue}
+        let a=captures[index]/1000000-1
+        let b=captures[index]%1000000
+        if b>source.len() || b<a || out.len()+2*(b-a)>65536+i {return .None}
+        for j in a..b {
+            let ch=source.byte(j)
+            for special in "\\.^$$|?*+()[]{}#- \t\n".chars() {
+                if ch.to_u32()==special {out.push(92);break}
+            }
+            out.push(ch)
+        }
+    }
+    .Some(move out)
+}
+
+test "heredoc labels escape metacharacters without expanding escaped references" {
+    let .Some(out)=substitute("^\\1:\\\\1\\2","a+b.c",[0u64,1000005u64]) else {assert false;return}
+    assert (std.text.from_utf8_slice(out) ?? "")=="^a\\+b\\.c:\\\\1"
+}
+
 // Earlier matches win, then rule order. A zero-width pop that would undo
 // the push at this position loses ties so a consuming rule can make progress.
 priv fn consider(mut best:MatchResult,s:str,origin:u64,end:u64,pos:u64,rules:u64,
-                 depth:u64,injected:bool,guard:bool) needs {Rx} {
+                 captures:[u64],injected:bool,guard:bool) needs {Rx} {
     if best.start==pos && !best.repeats {return}
     for i in 0..Rx.word(rules) {
         let rule=Rx.word(rules+1+i)
-        let capture=if Rx.word(rule+1)!=0 {depth} else {0}
-        let match_id=Rx.search(Rx.word(rule),s,origin,end,pos,capture)
+        let id=Rx.word(rule)
+        let match_id=if Rx.word(rule+1)!=0 && !captures.is_empty() {
+            let pattern:Vec<u8> = []
+            let n=Rx.pattern(id,mut pattern)
+            pattern=Vec.filled(n,0)
+            if Rx.pattern(id,mut pattern)!=n {continue}
+            let .Some(expanded)=substitute(pattern,s,captures) else {continue}
+            Rx.search(id,s,origin,end,pos,true,expanded)
+        } else {Rx.search(id,s,origin,end,pos,false,"")}
         if match_id==0 {continue}
         let a=match_id/1000000-1
         let b=match_id%1000000
@@ -127,12 +168,12 @@ priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
             let best=MatchResult {start:end-origin+1}
             for i in first..depth {
                 for proto in stack[i].prototypes {
-                    consider(mut best,s,origin,end,pos,rules_of(proto),i+1,true,pushed==depth)
+                    consider(mut best,s,origin,end,pos,rules_of(proto),stack[i].captures,true,pushed==depth)
                 }
             }
             let proto=Rx.word(stack[top].ctx)
-            if proto!=0 {consider(mut best,s,origin,end,pos,rules_of(proto),0,false,pushed==depth)}
-            consider(mut best,s,origin,end,pos,stack[top].rules,depth,false,pushed==depth)
+            if proto!=0 {consider(mut best,s,origin,end,pos,rules_of(proto),[],false,pushed==depth)}
+            consider(mut best,s,origin,end,pos,stack[top].rules,stack[top].captures,false,pushed==depth)
             if best.rule==0 {
                 tint(mut colors,origin+pos,end,stack[top].role)
                 break
@@ -173,7 +214,14 @@ priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
                 if i==0 {frame.prototypes=inherited.clone()}
                 let injected=Rx.word(rule+4)
                 if i+1==n && injected!=0 {frame.prototypes.push(injected)}
-                if Rx.word(ctx+1)!=0 || !frame.prototypes.is_empty() {Rx.save(stack.len()+1,origin)}
+                if Rx.word(ctx+1)!=0 || !frame.prototypes.is_empty() {
+                    // Store absolute byte spans on the owning frame. The two
+                    // packed offsets stay below 1,000,000 (250 KB input cap).
+                    for j in 0..10 {
+                        let span=Rx.group(j)
+                        frame.captures.push(if span==0 {0} else {span+origin*1000001})
+                    }
+                }
                 if op==2 && Rx.word(ctx+2)>0 {role=frame.border}
                 for j in 0..Rx.word(ctx+3) {
                     let meta=Rx.word(ctx+5+j)

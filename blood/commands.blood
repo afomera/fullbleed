@@ -1,0 +1,59 @@
+namespace fullbleed
+
+// Keep SF Symbol names beside their commands. The native overlay only
+// handles caret geometry, event delivery and drawing over TextKit.
+priv fn quick_matches(query:str) -> Vec<Vec<str>> {
+    let q=std.text.ascii_lower_str(query)
+    let result:Vec<Vec<str>> = []
+    for item in [
+        ["Table…","tablecells","table"],
+        ["Note","note.text","callout:NOTE"],
+        ["Tip","lightbulb","callout:TIP"],
+        ["Important","exclamationmark.circle","callout:IMPORTANT"],
+        ["Warning","exclamationmark.triangle","callout:WARNING"],
+        ["Caution","octagon","callout:CAUTION"],
+        ["Code block…","curlybraces.square","fence"],
+        ["Mermaid diagram","point.3.connected.trianglepath.dotted","diagram"],
+        ["Task list","checklist","task"],
+        ["Bullet list","list.bullet","list"],
+        ["Numbered list","list.number","number"],
+        ["Heading","textformat.size","heading"],
+        ["Quote","text.quote","quote"],
+        ["Math","function","math"],
+        ["Image","photo","image"],
+        ["Link","link","link"]
+    ] {
+        if q.is_empty() || std.text.ascii_lower_str(item[0]).contains(q) || std.text.ascii_lower_str(item[2]).contains(q) {
+            result.push([item[0].clone(),item[1].clone(),item[2].clone()])
+        }
+    }
+    move result
+}
+
+@export("fullbleed_quick_items")
+pub fn quick_items(input:[u8]) -> u64 {
+    let line=std.text.from_utf8_slice(input) ?? return 0
+    if !line.starts_with("/") || units(line)>24 {return 0}
+    let items=quick_matches(line[1..line.len()])
+    provide {Mac} {Mac.copy_json(std.json.encode(items))}
+}
+
+@export("fullbleed_quick_move")
+pub fn quick_move(input:[u8],index:u64,down:bool) -> u64 {
+    let line=std.text.from_utf8_slice(input) ?? return 0
+    if !line.starts_with("/") {return 0}
+    let entries:Vec<ui.kit.MenuEntry> = []
+    for row in quick_matches(line[1..line.len()]) {
+        entries.push(.Action {id:row[2].clone(),label:row[0].clone()})
+    }
+    let state=ui.kit.MenuState {open:true,highlighted:.Some(index.to_u32())}
+    if down {let _=state.move_next(entries)} else {let _=state.move_prev(entries)}
+    (state.highlighted ?? 0).to_u64()
+}
+
+test "slash commands filter both labels and commands, and wrap navigation" {
+    assert quick_matches("NOte")[0][2]=="callout:NOTE"
+    assert quick_matches("callout").len()==5
+    assert quick_move("/",0,false)==quick_matches("").len()-1
+    assert quick_move("/",quick_matches("").len()-1,true)==0
+}

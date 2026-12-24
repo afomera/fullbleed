@@ -97,18 +97,8 @@ static void pinSettingsView(NSView *parent,NSView *child){
     if(!self.updating && row>=0 && row<self.matches.count)self.onSelect(self.matches[row]);
 }
 - (void)filter {
-    NSArray *keywords=@[@"documents launch start screen remote images default Markdown editor Finder CLI MCP local agents access read edit",
-        @"theme library colors light dark system palette custom browse folder reload",
-        @"documents startup view source visual split preview default editor tabs text size zoom line numbers wrap highlight slash commands code blocks",
-        @"split view position preview left right top bottom width height balance scrolling synchronize window separate pop out dock",
-        @"keyboard keys commands bindings record restore"];
-    NSString *query=[self.search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSMutableArray *results=[NSMutableArray array];
-    for(NSUInteger i=0;i<pages().count;i++){
-        NSString *page=pages()[i];
-        NSString *terms=[NSString stringWithFormat:@"%@ %@",page,keywords[i]];
-        if(!query.length || [terms localizedCaseInsensitiveContainsString:query])[results addObject:page];
-    }
+    NSString *query=self.search.stringValue;
+    NSArray *results=query.length?bloodJSON(fullbleed_settings_pages(FB_TEXT(query))):pages();
     self.matches=results;
     self.empty.hidden=results.count>0;
     self.updating=YES;
