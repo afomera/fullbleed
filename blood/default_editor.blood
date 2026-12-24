@@ -38,7 +38,6 @@ pub fn settings_access() {
     provide {Mac,Foundation,DefaultEditor,Finder} {
         let event=Foundation.dict(Foundation.dict_class())
         Foundation.put(event,ns("settingsAccess"),ns("op"))
-        put_number(event,"line",Mac.access_level())
         put_number(event,"column",default_status())
         Mac.enqueue(event)
     }

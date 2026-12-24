@@ -6,7 +6,6 @@ priv extern service Lifecycle {
     fn pool() -> u64 = "objc_autoreleasePoolPush"
     fn drain(token:u64) = "objc_autoreleasePoolPop"
     fn home() -> Cocoa = "NSHomeDirectory"
-    fn access(level:u64) -> bool = "fullbleed_set_agent_access"
     @objc_class("Bridge") fn bridge() -> Cocoa
     @objc_class("OffscreenApplication") fn offscreen() -> Cocoa
     @objc_class("NSAppleEventManager") fn events() -> Cocoa
@@ -72,12 +71,13 @@ pub fn receive_files(items:Cocoa,launch:Cocoa) {
     }
 }
 
-priv fn start_application(host:u64,files:Cocoa) -> bool needs {Lifecycle,Mac,Foundation} {
+priv fn start_application(mut s:State,host:u64,files:Cocoa) -> bool needs {std.os.Libc,Lifecycle,Mac,Foundation} {
     let bundle=Lifecycle.main_bundle(Lifecycle.bundles())
     let id=cocoa_text(Lifecycle.identifier(bundle) ?? Cocoa {})
     let store=Foundation.standard(Foundation.defaults_class())
     let home=Foundation.file(Foundation.url_class(),Lifecycle.home())
-    let (setup,folder)=startup(store,Lifecycle.resources(bundle),home,files,Mac.testing(),id=="app.fullbleed")
+    let (setup,folder,access)=startup(store,Lifecycle.resources(bundle),home,files,Mac.testing(),id=="app.fullbleed")
+    if access>0 && access<=2 {let _=set_agent_access(mut s,access)}
     let _=Lifecycle.mkdir(Lifecycle.shared(Lifecycle.managers()),folder,true,0,0)
     let paths=Foundation.pool(Lifecycle.copy(files))
     let roots=Mac.start(host,setup,folder)

@@ -25,12 +25,12 @@ priv fn open_settings(mut s:State) needs {Mac,Foundation} {
 priv fn settings_event(mut s:State,move e:Event) {
     if e.op=="settingsClose" {s.settings_open=false}
     else if e.op=="settingsSearch" {s.settings_search=true}
-    else if e.op=="settingsAccess" {s.access=e.line;s.handler=e.column}
+    else if e.op=="settingsAccess" {s.handler=e.column}
     else if e.op=="shortcutUpdate" {shortcut_update(mut s,e.text)}
     else if e.op=="settingsAction" {s.settings_actions.push(Action {op:move e.text,text:move e.path,index:e.line,target:e.column})}
 }
 
-priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
+priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {std.os.Libc,Lifecycle,
         Mac, Foundation, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost, TextControls,
         std.sys.Fs, std.sys.Random, std.sys.Clock, Typesetter, Canvas, LineIndex, Editor, LanguageAssets,
         Gallery, EditorHost, Pictures
@@ -59,7 +59,7 @@ priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
     else if op=="shortcutQuery" {s.shortcuts.query=a.text.clone()}
     else if op=="access" {
         if a.index>2 {return}
-        if !Mac.access(a.index) {
+        if !set_agent_access(mut s,a.index) {
             report_error("Couldn’t start local access. Check whether another copy of FullBleed is running.")
         } else if !Mac.testing() {
             put_number(Foundation.standard(Foundation.defaults_class()),"AgentAccess",a.index)

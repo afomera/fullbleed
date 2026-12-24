@@ -33,9 +33,6 @@ priv extern service Mac {
     fn find_focus(open:bool) -> u64 = "fullbleed_find_focus"
     fn find_show(spans:[u64],stride:u64,index:u64,marks:bool,preview:bool) = "fullbleed_find_show"
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
-    fn agent_listener() -> i32 = "fullbleed_agent_listener"
-    fn agent_epoch() -> u64 = "fullbleed_agent_epoch"
-    fn agent_draft() -> AgentDraft = "fullbleed_agent_draft"
     fn local_themes() -> Cocoa = "fullbleed_local_themes"
     fn gallery() -> u64 = "fullbleed_gallery"
     fn dark() -> bool = "fullbleed_is_dark"
@@ -60,8 +57,6 @@ priv extern service Mac {
     fn testing() -> bool = "fullbleed_testing"
     fn shortcut(op:[u8],index:u64) = "fullbleed_shortcut"
     fn settings_access() = "fullbleed_settings_access"
-    fn access(level:u64) -> bool = "fullbleed_set_agent_access"
-    fn access_level() -> u64 = "fullbleed_access_level"
     fn resources() -> Cocoa = "fullbleed_resources"
     fn load_theme(name:[u8]) = "fullbleed_load_theme"
     fn snapshot(payload:[u8]) = "fullbleed_snapshot"
@@ -393,7 +388,7 @@ priv fn handle(mut s:State,move e:Event) needs {
         if s.waiting {
             s.waiting=false
             capture_position(mut s.doc)
-            if e.text=="agent" {agent_action(mut s,e.line,e.column)}
+            if e.text=="agent" {agent_action(mut s,e.line)}
             else {file_action(mut s,e.text,e.path)}
         }
     } else {action(mut s,e.op,e.line,e.path)}
@@ -438,8 +433,9 @@ priv fn run() -> u8 needs {
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
     let scene=ui.Scene.new<Action>(1260.0,830.0)
-    let system_dark=start_application(win.host_handle(),files)
     let s=State {}
+    let system_dark=start_application(mut s,win.host_handle(),files)
+    defer {let _=set_agent_access(mut s,0)}
     let pane=ui.Window.headless(.Dark)
     let detached_scene=ui.Scene.new<Action>(620.0,680.0)
     let picker=ui.Window.headless(.Dark)

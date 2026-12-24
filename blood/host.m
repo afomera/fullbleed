@@ -108,8 +108,6 @@ void fullbleed_begin_menu(NSMenu *menu){
 extern NSArray *fullbleed_local_themes(void);
 bool fullbleed_testing(void){return testing;}
 NSURL *fullbleed_theme_folder(void){return themeFolder;}
-static NSInteger agentAccess;
-bool fullbleed_set_agent_access(Key);
 static NSColor *rgb(NSString *hex) {
     unsigned int v=0;
     if (hex.length==7) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];
@@ -124,7 +122,6 @@ NSString *fullbleed_json_text(id value){
 #include "shortcuts.m"
 #include "settings.m"
 #include "native.m"
-#include "agent.m"
 #ifdef FULLBLEED_UI_TESTS
 #include "../tests/native.m"
 #endif
@@ -193,7 +190,6 @@ void fullbleed_place(double x,double y,double bottom,double right,double splitRa
     ratio=splitRatio;leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
     placePanes();
 }
-Key fullbleed_access_level(void){return agentAccess;}
 // Let Foundation preserve macOS save semantics, including permissions and
 // metadata handling. Blood checks the saved bytes before authorizing this write.
 bool fullbleed_write(STR(file),STR(text)) {
@@ -211,7 +207,6 @@ void fullbleed_configure(NSDictionary *cmd){
     configureEditor(cmd);
 }
 void fullbleed_finish(void) {
-    fullbleed_set_agent_access(0);
     if (floating) setPane(@"");
     window.delegate=oldDelegate;
 }

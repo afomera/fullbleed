@@ -31,7 +31,7 @@ priv fn env_text(env:Cocoa,key:str) -> str needs {Foundation} {
     cocoa_text(Foundation.get(env,ns(key)) ?? Cocoa {})
 }
 
-priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,can_migrate:bool) -> (Cocoa,Cocoa) needs {Foundation,Lifecycle} {
+priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,can_migrate:bool) -> (Cocoa,Cocoa,u64) needs {Foundation,Lifecycle} {
     let process=Foundation.process(Foundation.process_class())
     let env=Foundation.env(process)
     let args=Foundation.args(process)
@@ -78,12 +78,11 @@ priv fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,
     Foundation.put(options,prefs,ns("prefs"))
     Foundation.put(options,recent,ns("recent"))
     Foundation.put(options,theme,ns("text"))
-    if access>0 && access<=2 {let _=Lifecycle.access(access)}
     let sidebar=if testing {0} else {defaults_number(store,"SidebarWidth")}
     let outline=if testing {0} else {defaults_number(store,"OutlineWidth")}
     put_number(options,"line",if sidebar==0 {240} else {sidebar})
     put_number(options,"column",if outline==0 {240} else {outline})
-    (options,folder)
+    (options,folder,access)
 }
 
 priv fn context_menu(labels:Vec<str>,checked:u64,anchor:str) -> u64 needs {Mac,Foundation} {
@@ -258,7 +257,6 @@ priv fn flush_editor(op:str,path:str,index:u64) needs {Mac,Foundation} {
     Foundation.put(cmd,ns(op),ns("text"))
     Foundation.put(cmd,ns(path),ns("path"))
     put_number(cmd,"line",index)
-    put_number(cmd,"column",Mac.access_level())
     Mac.enqueue(cmd)
 }
 

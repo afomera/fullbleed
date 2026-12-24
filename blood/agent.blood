@@ -29,25 +29,23 @@ priv fn tab_for_id(s:State,id:u64) -> Option<u64> {
 
 // Synchronous borrowed pointers. Read the selection from the live TextKit
 // view only after verifying that the published draft still matches.
-@repr(C) @derive(Copy)
-priv struct AgentDraft {tab:u64,source:Cocoa,shown:Cocoa,version:Cocoa}
 priv struct AgentSelection {revision:str,from:u64,to:u64,text:str}
 
 priv fn agent_selection(d:Document) -> Option<AgentSelection> needs {Mac,Foundation,EditorKit} {
-    let draft=Mac.agent_draft()
-    if draft.tab!=d.generation || draft.source.raw==0 || draft.shown.raw==0 || draft.version.raw==0 {return .None}
-    if EditorKit.marked(draft.source) || EditorKit.marked(draft.shown) {return .None}
+    let draft=Mac.views()
+    if draft.tab!=d.generation || draft.source.raw==0 || draft.preview.raw==0 || draft.revision.raw==0 {return .None}
+    if EditorKit.marked(draft.source) || EditorKit.marked(draft.preview) {return .None}
     let text=EditorKit.string(draft.source)
     if !EditorKit.equal(text,ns(d.source)) {return .None}
     let selected=EditorKit.selected(draft.source)
     let fragment=EditorKit.substring(text,selected)
-    .Some(AgentSelection {revision:cocoa_text(draft.version),from:selected.start,
+    .Some(AgentSelection {revision:cocoa_text(draft.revision),from:selected.start,
         to:selected.start+selected.length,text:cocoa_text(fragment)})
 }
 
 priv fn agent_change(change:Change) -> str needs {Mac,Foundation} {
     editor_apply(change)
-    cocoa_text(Mac.agent_draft().version)
+    cocoa_text(Mac.views().revision)
 }
 
 // Every socket caller, including clients that bypass the CLI, goes through
@@ -64,18 +62,18 @@ priv fn request_error(req:std.json.Value,access:u64) -> str {
     ""
 }
 
-priv fn agent_action(mut s:State,index:u64,access:u64) needs {
+priv fn agent_action(mut s:State,index:u64) needs {
         Mac, Foundation, EditorKit, std.sys.Fs, std.sys.Random, Typesetter, Canvas, LineIndex, Editor,
         LanguageAssets, Gallery, EditorHost, Pictures
 } {
     if s.channel.client<0 || s.channel.serial!=index || !s.channel.waiting {return}
-    if s.channel.epoch!=Mac.agent_epoch() {
+    if s.channel.epoch!=s.listener.epoch {
         agent_reply(mut s.channel,problem("Access changed."))
         return
     }
     let input=s.channel.input.to_str() ?? ""
     let req=std.json.decode<std.json.Value>(input) ?? std.json.Value.Null
-    let error=request_error(req,access)
+    let error=request_error(req,s.access)
     let result=if error.is_empty() {agent_dispatch(mut s,req)} else {problem(error)}
     agent_reply(mut s.channel,move result)
 }

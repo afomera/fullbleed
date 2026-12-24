@@ -32,27 +32,35 @@ priv fn bind_listener(lock:std.os.Fd,path:str,uid:u32) -> std.os.Fd needs {std.o
     move fd
 }
 
-priv extern service AgentHome {
-    fn directory() -> Cocoa = "NSHomeDirectory"
+// Invalidate accepted requests on every access change, including a
+// downgrade while an edit is waiting for the editor to flush.
+priv struct AgentListener {
+    sockets:Vec<i32> =[-1,-1]
+    epoch:u64=0
 }
 
-@export("fullbleed_agent_access")
-pub fn agent_access(mut pair:[i32],testing:bool,enabled:bool) -> bool {
-    if pair.len()!=2 {return false}
-    provide {std.os.Libc,AgentHome,Foundation,std.sys.SystemEnv} {
-        let path=if testing {std.sys.Env.var("FULLBLEED_SOCKET") ?? ""}
-            else {std.path.join(cocoa_text(AgentHome.directory()),"Library/Caches/app.fullbleed/agent.sock")}
-        if path.is_empty() {return !enabled}
-        if enabled {return pair[0]>=0 || start_listener(mut pair,path)}
-        if pair[0]>=0 {
-            std.os.unlink_quiet(path)
-            for i in 0..2 {
-                std.os.close_quiet(std.os.from_raw(pair[i]))
-                pair[i]=-1
-            }
+priv fn set_agent_access(mut s:State,level:u64) -> bool needs {Mac,Foundation,Lifecycle,std.os.Libc} {
+    if level>2 {return false}
+    s.listener.epoch+=1
+    let path=if Mac.testing() {
+        env_text(Foundation.env(Foundation.process(Foundation.process_class())),"FULLBLEED_SOCKET")
+    } else {std.path.join(cocoa_text(Lifecycle.home()),"Library/Caches/app.fullbleed/agent.sock")}
+    if !agent_access(mut s.listener.sockets.slice_mut(0,2),path,level!=0) {return false}
+    s.access=level
+    true
+}
+
+priv fn agent_access(mut pair:[i32],path:str,enabled:bool) -> bool needs {std.os.Libc} {
+    if path.is_empty() {return !enabled}
+    if enabled {return pair[0]>=0 || start_listener(mut pair,path)}
+    if pair[0]>=0 {
+        std.os.unlink_quiet(path)
+        for i in 0..2 {
+            std.os.close_quiet(std.os.from_raw(pair[i]))
+            pair[i]=-1
         }
-        true
     }
+    true
 }
 
 priv fn same_user(fd:std.os.Fd) -> bool needs {std.os.Libc} {
@@ -125,8 +133,8 @@ priv fn receive_request(mut c:AgentChannel,fd:std.os.Fd,now:u64) -> bool needs {
 }
 
 priv fn poll_agent(mut s:State) needs {Mac,Foundation,std.os.Libc,std.sys.Clock} {
-    let raw=Mac.agent_listener()
-    let epoch=Mac.agent_epoch()
+    let raw=s.listener.sockets[0]
+    let epoch=s.listener.epoch
     let now=std.sys.Clock.now()
     if raw>=0 {accept_client(mut s.channel,raw,epoch,now)}
     if s.channel.client<0 {return}

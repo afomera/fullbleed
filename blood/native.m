@@ -118,14 +118,14 @@ static void startEditor(void){
     [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(resized:) name:NSWindowDidResizeNotification object:nil];
 }
 typedef struct {
-    __unsafe_unretained id source,preview,editor,reader,window,history,undoManagers,syntaxCache,imagePanel,preferences;
+    __unsafe_unretained id source,preview,editor,reader,window,history,undoManagers,syntaxCache,imagePanel,preferences,revision;
     Key tab;
     double zoom;
     bool visual,start,ready,reveal;
     Key header,diagram;
 } EditorSurfaces;
 EditorSurfaces fullbleed_views(void){
-    return (EditorSurfaces){sourceText,pageText,sourceScroll,pageScroll,window,history,undoManagers,syntaxCache,imagePanel,preferences,
+    return (EditorSurfaces){sourceText,pageText,sourceScroll,pageScroll,window,history,undoManagers,syntaxCache,imagePanel,preferences,revision,
         generation.unsignedLongLongValue,zoom,visual(),[mode isEqual:@"start"],pageReady,revealAfterLayout,
         visualDraft[HeaderOffset],visualDraft[DiagramOffset]};
 }
