@@ -132,14 +132,14 @@ test "menu tree retains callouts and alternate tab shortcuts" {
 // AppKit only needs the labels, checkmark and location. Zero means cancel.
 priv struct MenuChoice {label:str="",op:str=""}
 
-priv fn pick_menu(rows:Vec<MenuChoice>,current:str,anchor:str) -> str needs {Mac} {
+priv fn pick_menu(rows:Vec<MenuChoice>,current:str,anchor:str) -> str needs {Mac,Foundation} {
     let labels:Vec<str> =[]
     let checked:u64=0
     for row in rows {
         labels.push(row.label.clone())
         if !current.is_empty() && row.op==current {checked=labels.len()}
     }
-    let picked=Mac.menu(std.json.encode(labels),checked,anchor)
+    let picked=context_menu(labels,checked,anchor)
     if picked==0 || picked>rows.len() {return ""}
     rows[picked-1].op.clone()
 }
@@ -162,7 +162,7 @@ priv fn location_options(directory:bool,pinned:bool) -> Vec<MenuChoice> {
     move rows
 }
 
-priv fn location_menu(mut s:State,i:u64) needs {Mac} {
+priv fn location_menu(mut s:State,i:u64) needs {Mac,Foundation} {
     if !s.sidebar || i>=s.entries.len() {return}
     let entry=s.entries[i]
     let options=location_options(entry.folder,s.locations.roots.contains(entry.path))
@@ -177,7 +177,7 @@ priv fn theme_menu(s:State) needs {Mac,Foundation} {
     let count=names.len()
     names.push("")
     names.push("Open Themes Folder…")
-    let picked=Mac.menu(std.json.encode(names),if s.system {1} else {s.theme+2},"themes")
+    let picked=context_menu(names,if s.system {1} else {s.theme+2},"themes")
     if picked==names.len() {browse_themes(false)}
     else if picked>0 && picked<=count {Mac.load_theme(names[picked-1])}
 }

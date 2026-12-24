@@ -295,5 +295,5 @@ void fullbleed_export_page(STR(name)){
     NSError *err=nil;
     NSData *html=[pageText.attributedString dataFromRange:NSMakeRange(0,pageText.string.length)
         documentAttributes:@{NSDocumentTypeDocumentAttribute:NSHTMLTextDocumentType} error:&err];
-    if(![html writeToURL:panel.URL options:NSDataWritingAtomic error:&err])error(err.localizedDescription?:@"Export failed");
+    if(![html writeToURL:panel.URL options:NSDataWritingAtomic error:&err])fullbleed_report_error(err.localizedDescription?:@"Export failed");
 }

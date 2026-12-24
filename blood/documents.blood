@@ -2,10 +2,10 @@ namespace fullbleed
 
 // Keep successful reads of empty files distinct from failures. Newline
 // normalization happens in load_document, after validating the original bytes.
-priv fn read_markdown(path:str) -> Option<str> needs {Mac,std.sys.Fs} {
+priv fn read_markdown(path:str) -> Option<str> needs {Mac,Foundation,std.sys.Fs} {
     if path.is_empty() {return .None}
     let text=std.sys.Fs.read_text(path) ?? {
-        Mac.error("Couldn’t read this file as UTF-8 text.")
+        report_error("Couldn’t read this file as UTF-8 text.")
         return .None
     }
     .Some(move text)

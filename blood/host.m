@@ -7,8 +7,6 @@ typedef uint64_t Key;
 #define STR(x) const char *x, size_t x##Len
 #define READ(x) ([[NSString alloc] initWithBytes:x length:x##Len encoding:NSUTF8StringEncoding] ?: @"")
 extern void *blood_mac_nswindow(Key);
-static Key uploadImage(Key,NSImage *,int);
-extern Key blood_ui_image(Key,Key,const uint8_t *,Key,Key,Key);
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
 static void *pool;
@@ -43,12 +41,7 @@ static BOOL dark(void) {
     return [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]]
             isEqual:NSAppearanceNameDarkAqua];
 }
-static void error(NSString *message) {
-    NSAlert *a=[NSAlert new];
-    a.messageText=@"FullBleed";
-    a.informativeText=message;
-    [a runModal];
-}
+extern void fullbleed_report_error(NSString *message);
 static NSData *data(NSString *s) {return [s dataUsingEncoding:NSUTF8StringEncoding];}
 static id json(NSData *bytes) {
     return bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
@@ -113,24 +106,18 @@ static BOOL windowShown;
 - (void)pickContextItem:(NSMenuItem *)item {contextChoice=item.tag;}
 @end
 
-Key fullbleed_menu(STR(names),Key checked,STR(anchor)) {
-    extern NSMenu *fullbleed_build_context(STR(labels),id,Key);
-    NSMenu *menu=fullbleed_build_context(names,namesLen,bridge,checked);
+typedef struct {__unsafe_unretained id target, main, pane, mode, side; NSPoint click;} FBDesktop;
+FBDesktop fullbleed_desktop(void){return (FBDesktop){bridge,window,floating,mode,detached,contextPoint};}
+Key fullbleed_context_choice(void){return contextChoice;}
+void fullbleed_begin_menu(NSMenu *menu){
     contextChoice=0;
 #ifdef FULLBLEED_UI_TESTS
     if(testContextChoice){
         NSInteger index=[menu indexOfItemWithTitle:testContextChoice];
         testContextChoice=nil;
         if(index>=0)[menu performActionForItemAtIndex:index];
-        return contextChoice;
     }
 #endif
-    NSString *source=READ(anchor);
-    NSPoint point=[window.contentView convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
-    if([source isEqual:@"sidebar"])point=contextPoint;
-    if([source isEqual:@"themes"])point=NSMakePoint(NSWidth(window.contentView.bounds)-165,NSHeight(window.contentView.bounds)-45);
-    [menu popUpMenuPositioningItem:nil atLocation:point inView:window.contentView];
-    return contextChoice;
 }
 extern Key fullbleed_themes(STR(bundle),STR(library));
 static NSArray *themes(void) {
@@ -191,22 +178,6 @@ void fullbleed_prepare(void) {
        forEventClass:kCoreEventClass andEventID:kAEOpenDocuments];
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:bridge andSelector:@selector(openTheme:reply:)
        forEventClass:kInternetEventClass andEventID:kAEGetURL];
-}
-// Reuse the installed app icon. Only a launch without a document needs it.
-Key fullbleed_logo(Key host) {
-    return uploadImage(host,NSApp.applicationIconImage,224);
-}
-static Key uploadImage(Key host,NSImage *image,int n) {
-    if(!image)return 0;
-    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:n pixelsHigh:n
-        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
-        bytesPerRow:4*n bitsPerPixel:32];
-    if(!rep)return 0;
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    [image drawInRect:NSMakeRect(0,0,n,n)];
-    [NSGraphicsContext restoreGraphicsState];
-    return blood_ui_image(host,0,rep.bitmapData,n*n*4,n,n);
 }
 void fullbleed_start(Key host) {
     queue=[NSMutableArray array];
@@ -274,53 +245,23 @@ void fullbleed_place(double x,double y,double bottom,double right,double splitRa
     ratio=splitRatio;leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
     placePanes();
 }
-void fullbleed_store_recents(STR(paths)) {
-    if(!testing)[defaults setObject:json(data(READ(paths))) forKey:@"Recent"];
-}
-void fullbleed_title(STR(title),STR(path),bool dirty,bool night) {
-    document=READ(path);
-    extern void fullbleed_caption(id,id,STR(name),bool,bool,bool,bool);
-    fullbleed_caption(window,floating,title,titleLen,dirty,night,[mode isEqual:@"start"],[detached isEqual:@"write"]);
-}
-Key fullbleed_choose(bool save,STR(name)) {
-    extern NSURL *fullbleed_panel(bool,STR(name));
-    NSURL *url=fullbleed_panel(save,name,nameLen);
-    if(!url)return 0;
-    if(!save && url.hasDirectoryPath){browseFolder(url);return 0;}
-    buffer=data(url.path);return buffer.length;
-}
+void fullbleed_document(NSString *path){document=path;}
+Key fullbleed_access_level(void){return agentAccess;}
 // Let Foundation preserve macOS save semantics, including permissions and
 // metadata handling. Blood checks the saved bytes before authorizing this write.
 bool fullbleed_write(STR(file),STR(text)) {
     NSError *err=nil;
     NSData *bytes=[NSData dataWithBytes:text length:textLen];
-    if (![bytes writeToFile:READ(file) options:NSDataWritingAtomic error:&err]) {error(err.localizedDescription);return false;}
+    if (![bytes writeToFile:READ(file) options:NSDataWritingAtomic error:&err]) {fullbleed_report_error(err.localizedDescription);return false;}
     if(locations.count)refreshFolder(NO);
     return true;
 }
-void fullbleed_width(STR(key),Key points){
-    if(!testing)[defaults setInteger:points forKey:READ(key)];
-    drawPage();
-}
-static void storeEditor(NSDictionary *prefs){
-    preferences=prefs;
-    if(!testing)[defaults setObject:prefs forKey:@"Editor"];
-}
-void fullbleed_store_editor(STR(payload)){
-    storeEditor(fullbleed_json_value(payload,payloadLen));
-    drawPage();
-}
+void fullbleed_preferences(NSDictionary *prefs){preferences=prefs;}
 void fullbleed_focus_editor(void){focusEditor();}
-void fullbleed_error(STR(text)){error(READ(text));}
-void fullbleed_configure(STR(payload)){
-    NSDictionary *cmd=fullbleed_json_value(payload,payloadLen);
+void fullbleed_configure(NSDictionary *cmd){
     appearance=cmd[@"text"];
-    if(!testing)[defaults setObject:appearance forKey:@"Appearance"];
-    storeEditor(cmd[@"prefs"]);
+    preferences=cmd[@"prefs"];
     configureEditor(cmd);
-}
-void fullbleed_flush(STR(op),STR(path),Key index){
-    enqueue(@{@"op":@"flushed",@"text":READ(op),@"path":READ(path),@"line":@(index),@"column":@(agentAccess)});
 }
 void fullbleed_finish(void) {
     setAgentAccess(0);

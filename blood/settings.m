@@ -40,7 +40,7 @@ void fullbleed_make_default(void){
         completionHandler:^(NSError *err){
             dispatch_async(dispatch_get_main_queue(),^{
                 fullbleed_settings_access();
-                if(err && err.code!=NSUserCancelledError)error(err.localizedDescription);
+                if(err && err.code!=NSUserCancelledError)fullbleed_report_error(err.localizedDescription);
             });
         }];
 }

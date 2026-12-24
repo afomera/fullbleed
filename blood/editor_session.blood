@@ -74,7 +74,7 @@ priv fn html_name(path:str) -> str {
 
 // Read-only actions preserve Preview. Editing commands first establish
 // a visible source pane, then operate on TextKit's live selection.
-priv fn editor_action(mut s:State,op:str,index:u64) needs {Mac} {
+priv fn editor_action(mut s:State,op:str,index:u64) needs {Mac,Foundation} {
     if op=="jump" {Mac.editor_jump(index);return}
     if op=="export" {Mac.export_page(html_name(s.doc.path));return}
     if op=="print" {Mac.print_page();return}

@@ -56,7 +56,7 @@ priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
     else if op=="shortcutQuery" {s.shortcuts.query=a.text.clone()}
     else if op=="access" {
         if a.index<=2 && !Mac.access(a.index) {
-            Mac.error("Couldn’t start local access. Check whether another copy of FullBleed is running.")
+            report_error("Couldn’t start local access. Check whether another copy of FullBleed is running.")
         }
     } else if op=="default" {Mac.make_default()}
     else if op.starts_with("shortcut") {Mac.shortcut(op,a.index)}

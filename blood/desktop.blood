@@ -90,35 +90,48 @@ pub fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,c
     }
 }
 
-@export("fullbleed_build_context")
-pub fn build_context(names:[u8],target:Cocoa,checked:u64) -> Cocoa {
-    provide {Foundation} {
-        let labels=Foundation.json_value(names)
-        let menu=temporary(Foundation.menu_class())
-        for i in 0..Foundation.count(labels) {
-            let label=Foundation.at(labels,i)
-            if Foundation.length(label)==0 {
-                Foundation.add_item(menu,Foundation.separator(Foundation.menu_item_class()))
-            } else {
-                let item=Foundation.menu_item(menu,label,Foundation.selector(c"pickContextItem:"),ns(""))
-                Foundation.target(item,target)
-                Foundation.tag(item,i+1)
-                if i+1==checked {Foundation.state(item,1)}
-            }
+priv fn context_menu(labels:Vec<str>,checked:u64,anchor:str) -> u64 needs {Mac,Foundation} {
+    let desktop=Mac.desktop()
+    let menu=temporary(Foundation.menu_class())
+    for i in 0..labels.len() {
+        let label=ns(labels[i])
+        if Foundation.length(label)==0 {
+            Foundation.add_item(menu,Foundation.separator(Foundation.menu_item_class()))
+        } else {
+            let item=Foundation.menu_item(menu,label,Foundation.selector(c"pickContextItem:"),ns(""))
+            Foundation.target(item,desktop.target)
+            Foundation.tag(item,i+1)
+            if i+1==checked {Foundation.state(item,1)}
         }
-        menu
     }
+    Mac.begin_menu(menu)
+    if Mac.context_choice()==0 {
+        let view=Mac.content(desktop.window)
+        let bounds=Mac.bounds(view)
+        let point=match anchor {
+            "sidebar"=>desktop.click,
+            "themes"=>CocoaPoint {x:bounds.w-165.0,y:bounds.h-45.0},
+            _=>Foundation.convert(view,Foundation.pointer(desktop.window),0)
+        }
+        let _=Foundation.popup(menu,0,point,view)
+    }
+    Mac.context_choice()
 }
 
-@export("fullbleed_panel")
-pub fn file_panel(save:bool,name:[u8]) -> u64 {
-    provide {Foundation} {
-        let p=if save {Foundation.save(Foundation.save_class())} else {Foundation.choose(Foundation.open_class())}
-        if save {Foundation.name(p,Foundation.string(name))} else {Foundation.directories(p,true)}
-        if Foundation.modal(p)!=1 {return 0}
-        let .Some(url)=Foundation.location(p) else {return 0}
-        url.raw
+priv fn file_panel(save:bool,name:str) -> str needs {Mac,Foundation} {
+    let p=if save {Foundation.save(Foundation.save_class())} else {Foundation.choose(Foundation.open_class())}
+    if save {Foundation.name(p,Foundation.string(name))} else {Foundation.directories(p,true)}
+    if Foundation.modal(p)!=1 {return ""}
+    let .Some(url)=Foundation.location(p) else {return ""}
+    let path=Foundation.path(url)
+    if !save && Foundation.directory_path(url) {
+        let cmd=Foundation.dict(Foundation.dict_class())
+        Foundation.put(cmd,ns("pinFolder"),ns("op"))
+        Foundation.put(cmd,path,ns("path"))
+        Mac.enqueue(cmd)
+        return ""
     }
+    cocoa_text(path)
 }
 
 priv fn put_flag(dict:Cocoa,key:str,value:bool) needs {Foundation} {
@@ -132,17 +145,19 @@ priv fn caption(view:Cocoa,title:str,style:Cocoa) needs {Foundation} {
     if current.raw!=style.raw {Foundation.style(view,style)}
 }
 
-@export("fullbleed_caption")
-pub fn window_title(window:Cocoa,pane:u64,name:[u8],dirty:bool,night:bool,start:bool,editor:bool) {
-    let doc=std.text.from_utf8_slice(name) ?? return
-    provide {Foundation} {
-        let style=Foundation.named(Foundation.appearance_class(),ns(if night {"NSAppearanceNameDarkAqua"} else {"NSAppearanceNameAqua"}))
-        caption(window,if start {"FullBleed"} else {"$doc — FullBleed"},style)
-        Foundation.dirty(window,dirty)
-        if pane!=0 {
-            let label=if editor {"Editor"} else {"Preview"}
-            caption(Cocoa {raw:pane},"$doc — $label",style)
-        }
+priv fn window_title(doc:str,path:str,dirty:bool,night:bool) needs {Mac,Foundation} {
+    Mac.document(ns(path))
+    let desktop=Mac.desktop()
+    let start=Foundation.equal(desktop.mode,ns("start"))
+    let editor=Foundation.equal(desktop.side,ns("write"))
+    let window=desktop.window
+    let pane=desktop.pane.raw
+    let style=Foundation.named(Foundation.appearance_class(),ns(if night {"NSAppearanceNameDarkAqua"} else {"NSAppearanceNameAqua"}))
+    caption(window,if start {"FullBleed"} else {"$doc — FullBleed"},style)
+    Foundation.dirty(window,dirty)
+    if pane!=0 {
+        let label=if editor {"Editor"} else {"Preview"}
+        caption(Cocoa {raw:pane},"$doc — $label",style)
     }
 }
 
@@ -211,4 +226,52 @@ test "menu actions follow the key window" {
     assert menu_route("close",false,false)=="close"
     assert menu_route("find",true,false)=="settingsSearch"
     assert menu_route("find",false,true)=="find"
+}
+
+// AppKit owns the windows. Fetch a fresh snapshot for each synchronous action.
+@repr(C) @derive(Copy)
+priv struct Desktop {
+    target:Cocoa,window:Cocoa,pane:Cocoa,mode:Cocoa,side:Cocoa,click:CocoaPoint
+}
+
+priv fn save_preference(key:str,value:Cocoa) needs {Mac,Foundation} {
+    if !Mac.testing() {Foundation.put(Foundation.standard(Foundation.defaults_class()),value,ns(key))}
+}
+
+priv fn configure_desktop(config:EditorConfiguration) needs {Mac,Foundation} {
+    let cmd=Foundation.json_value(std.json.encode(config))
+    save_preference("Appearance",ns(config.text))
+    save_preference("Editor",Foundation.get(cmd,ns("prefs")) ?? return)
+    Mac.configure(cmd)
+}
+
+priv fn store_preferences(prefs:Preferences) needs {Mac,Foundation} {
+    let value=Foundation.json_value(std.json.encode(prefs))
+    save_preference("Editor",value)
+    Mac.preferences(value)
+    Mac.redraw()
+}
+
+priv fn store_width(key:str,points:u64) needs {Mac,Foundation} {
+    save_preference(key,Foundation.number(Foundation.number_class(),points))
+    Mac.redraw()
+}
+
+priv fn flush_editor(op:str,path:str,index:u64) needs {Mac,Foundation} {
+    let cmd=Foundation.dict(Foundation.dict_class())
+    Foundation.put(cmd,ns("flushed"),ns("op"))
+    Foundation.put(cmd,ns(op),ns("text"))
+    Foundation.put(cmd,ns(path),ns("path"))
+    put_number(cmd,"line",index)
+    put_number(cmd,"column",Mac.access_level())
+    Mac.enqueue(cmd)
+}
+
+priv fn report_error(message:str) needs {Foundation} {
+    let _=alert("FullBleed",message,[])
+}
+
+@export("fullbleed_report_error")
+pub fn native_error(message:Cocoa) {
+    provide {Foundation} {report_error(cocoa_text(message))}
 }

@@ -49,16 +49,20 @@ priv extern service Mac {
     fn picker_icon(host:u64,alias:[u8]) -> u64 = "fullbleed_picker_icon"
     fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
     fn picker_host(host:u64) = "fullbleed_picker_host"
-    fn logo(host:u64) -> u64 = "fullbleed_logo"
     fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) -> u64 = "fullbleed_settings_host"
     fn shown() = "fullbleed_shown"
     fn next() -> u64 = "fullbleed_next"
     fn read(mut data:[u8]) = "fullbleed_read"
-    fn configure(payload:[u8]) = "fullbleed_configure"
-    fn flush(op:[u8],path:[u8],index:u64) = "fullbleed_flush"
+    fn desktop() -> Desktop = "fullbleed_desktop"
+    fn access_level() -> u64 = "fullbleed_access_level"
+    fn begin_menu(menu:Cocoa) = "fullbleed_begin_menu"
+    fn context_choice() -> u64 = "fullbleed_context_choice"
+    fn document(path:Cocoa) = "fullbleed_document"
+    fn preferences(prefs:Cocoa) = "fullbleed_preferences"
+    fn redraw() = "fullbleed_redraw"
+    fn configure(payload:Cocoa) = "fullbleed_configure"
     fn focus_editor() = "fullbleed_focus_editor"
-    fn error(text:[u8]) = "fullbleed_error"
     fn settings_access() = "fullbleed_settings_access"
     fn testing() -> bool = "fullbleed_testing"
     fn shortcut(op:[u8],index:u64) = "fullbleed_shortcut"
@@ -67,17 +71,11 @@ priv extern service Mac {
     fn resources() -> Cocoa = "fullbleed_resources"
     fn tool_copied() = "fullbleed_tool_copied"
     fn load_theme(name:[u8]) = "fullbleed_load_theme"
-    fn width(key:[u8],points:u64) = "fullbleed_width"
-    fn store_editor(payload:[u8]) = "fullbleed_store_editor"
     fn snapshot(payload:[u8]) = "fullbleed_snapshot"
-    fn menu(json:[u8],checked:u64,anchor:[u8]) -> u64 = "fullbleed_menu"
-    fn choose(save:bool,name:[u8]) -> u64 = "fullbleed_choose"
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
     fn confirm_replace() -> bool = "fullbleed_confirm_replace"
     fn write(path:[u8],source:[u8]) -> bool = "fullbleed_write"
     fn scan_locations(snapshot:[u8],reveal:bool,persist:bool) = "fullbleed_scan_locations"
-    fn store_recents(paths:[u8]) = "fullbleed_store_recents"
-    fn title(name:[u8],path:[u8],dirty:bool,dark:bool) = "fullbleed_title"
     fn place(x:f64,y:f64,bottom:f64,right:f64,ratio:f64) = "fullbleed_place"
     fn finish() = "fullbleed_finish"
 }
@@ -97,13 +95,13 @@ priv struct EditorConfiguration {
     theme:Theme
 }
 
-priv fn configure(mut s:State) needs {Mac} {
+priv fn configure(mut s:State) needs {Mac,Foundation} {
     dismiss_find(mut s.find)
-    Mac.configure(std.json.encode(EditorConfiguration {theme:s.themes[s.theme].clone(),
-        text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:if s.starting {"start"} else {s.mode.clone()},prefs:s.prefs.clone(),detached:s.detached.clone()}))
+    configure_desktop(EditorConfiguration {theme:s.themes[s.theme].clone(),
+        text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:if s.starting {"start"} else {s.mode.clone()},prefs:s.prefs.clone(),detached:s.detached.clone()})
 }
 
-priv fn enter_editor(mut s:State) needs {Mac} {
+priv fn enter_editor(mut s:State) needs {Mac,Foundation} {
     if !s.starting {return}
     s.starting=false
     document_layout(mut s)
@@ -117,7 +115,7 @@ priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
     d.headings=move page.headings
 }
 
-priv fn display(mut s:State) needs {Mac} {
+priv fn display(mut s:State) needs {Mac,Foundation} {
     dismiss_find(mut s.find)
     if !s.starting {
         let before=s.mode.clone()
@@ -127,13 +125,13 @@ priv fn display(mut s:State) needs {Mac} {
     present_editor(mut s.doc)
 }
 
-priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
+priv fn save(mut s:State,copy:bool) -> bool needs {Mac,Foundation,std.sys.Fs} {
     let path=s.doc.path.clone()
-    if copy || path.is_empty() {path=read(Mac.choose(true,s.doc.name))}
+    if copy || path.is_empty() {path=file_panel(true,s.doc.name)}
     if path.is_empty() {return false}
     let bytes=if s.doc.crlf {s.doc.source.replace("\n","\r\n")} else {s.doc.source.clone()}
     if lookup_file(s,path) is .Some(at) {
-        if at!=s.active {Mac.error("That file is already open in another tab.");return false}
+        if at!=s.active {report_error("That file is already open in another tab.");return false}
     }
     let previous=if s.doc.crlf {s.doc.saved.replace("\n","\r\n")} else {s.doc.saved.clone()}
     if path==s.doc.path && disk_changed(path,previous) && !Mac.confirm_replace() {return false}
@@ -147,7 +145,7 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
     true
 }
 
-priv fn approved(mut s:State,tab:bool) -> bool needs {Mac,std.sys.Fs} {
+priv fn approved(mut s:State,tab:bool) -> bool needs {Mac,Foundation,std.sys.Fs} {
     if !s.doc.dirty {return true}
     let answer=Mac.confirm(s.doc.name,tab)
     if answer==1 {return save(mut s,false)}
@@ -156,7 +154,7 @@ priv fn approved(mut s:State,tab:bool) -> bool needs {Mac,std.sys.Fs} {
 
 // The native editor has committed pending edits before this function runs. Tab IDs double
 // as document generations so a late message cannot edit a different tab.
-priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
+priv fn file_action(mut s:State,op:str,path:str) needs {Mac,Foundation,std.sys.Fs} {
     if op=="save" || op=="saveAs" {let _=save(mut s,op=="saveAs");return}
     if op=="quit" || (op=="close" && !tabbed(s)) {
         let start=s.active
@@ -201,7 +199,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
     }
     let target=path.clone()
     if op=="open" && target.is_empty() {
-        target=read(Mac.choose(false,""))
+        target=file_panel(false,"")
         if target.is_empty() {return}
     }
     let fresh=op=="new" || op=="newTab"
@@ -252,15 +250,15 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation} {
     }
     if op=="middle" {
         let i=hit_tab(s,index.to_f32())
-        if tabbed(s) && i<=s.others.len() {s.waiting=true;s.action_target=i;Mac.flush("closeAt","",0)}
+        if tabbed(s) && i<=s.others.len() {s.waiting=true;s.action_target=i;flush_editor("closeAt","",0)}
         return
     }
     if op=="open" || op=="openTab" || op=="new" || op=="recent" || op=="quit" || op=="save" || op=="saveAs" ||
         op=="close" || op=="closeAt" || op=="selectTab" || op=="prevTab" || op=="nextTab" || op=="reopen" || op=="newTab" {
         s.action_target=index
         s.waiting=true
-        if op=="recent" {Mac.flush("open",s.recent[index],0)}
-        else {Mac.flush(op,path,0)}
+        if op=="recent" {flush_editor("open",s.recent[index],0)}
+        else {flush_editor(op,path,0)}
         return
     }
     if op=="stats" {s.stats=!s.stats;return}
@@ -287,7 +285,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation} {
         else if entry.reveal {Mac.folder_command("revealFile",entry.path)}
         else if entry.path!=s.doc.path && !s.waiting {
             s.waiting=true
-            Mac.flush("open",entry.path,0)
+            flush_editor("open",entry.path,0)
         }
         return
     }
@@ -424,7 +422,7 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,Foundation,EditorKit,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+priv fn run() -> u8 needs {Mac,Foundation,Bitmap,EditorKit,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     Mac.prepare()
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
@@ -476,7 +474,7 @@ priv fn run() -> u8 needs {Mac,Foundation,EditorKit,ui.WindowHost,std.os.Libc,st
         poll_agent(mut s)
         if s.themes.len()<2 {return 2}
         if redraw {
-            if s.starting && s.logo.is_none() {s.logo=ui.ImageId {raw:Mac.logo(win.host_handle()).to_u32()}}
+            if s.starting && s.logo.is_none() {s.logo=ui.ImageId {raw:app_logo(win.host_handle()).to_u32()}}
             let dark=s.themes[s.theme].dark
             let _=win.set_theme(if dark {.Dark} else {.Light})
             if s.doc.path!=s.last_path {
@@ -484,10 +482,10 @@ priv fn run() -> u8 needs {Mac,Foundation,EditorKit,ui.WindowHost,std.os.Libc,st
                 if !s.last_path.is_empty() {
                     let path=s.last_path.clone()
                     remember(mut s,path)
-                    Mac.store_recents(std.json.encode(s.recent))
+                    save_preference("Recent",Foundation.json_value(std.json.encode(s.recent)))
                 }
             }
-            Mac.title(s.doc.name,s.doc.path,s.doc.dirty,dark)
+            window_title(s.doc.name,s.doc.path,s.doc.dirty,dark)
             scene.invalidate()
         }
         let kind=scene.step_host_with(s,mut win,render)
@@ -517,5 +515,5 @@ pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,Foundation,EditorKit,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
+    provide {Mac,Foundation,Bitmap,EditorKit,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
 }

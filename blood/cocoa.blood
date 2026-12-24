@@ -45,6 +45,11 @@ priv extern service Foundation {
     @objc("setInformativeText:") fn info(a0:Cocoa,a1:Cocoa)
     @objc("addButtonWithTitle:") fn button(a0:Cocoa,a1:Cocoa) -> Cocoa
     @objc("runModal") fn modal(a0:Cocoa) -> i64
+    @objc("standardUserDefaults") fn standard(cls:Cocoa) -> Cocoa
+    @objc("hasDirectoryPath") fn directory_path(url:Cocoa) -> bool
+    @objc("mouseLocationOutsideOfEventStream") fn pointer(window:Cocoa) -> CocoaPoint
+    @objc("convertPoint:fromView:") fn convert(view:Cocoa,move point:CocoaPoint,from:u64) -> CocoaPoint
+    @objc("popUpMenuPositioningItem:atLocation:inView:") fn popup(menu:Cocoa,item:u64,move point:CocoaPoint,view:Cocoa) -> bool
     @objc_class("NSUserDefaults") fn defaults_class() -> Cocoa
     fn selector(name:std.ffi.CStr) -> u64 = "sel_registerName"
     fn json_value(bytes:[u8]) -> Cocoa = "fullbleed_json_value"

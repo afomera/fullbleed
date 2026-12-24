@@ -1,0 +1,39 @@
+namespace fullbleed
+
+priv extern service Bitmap {
+    @objc("applicationIconImage") fn icon(app:Cocoa) -> Option<Cocoa>
+    @objc_class("NSBitmapImageRep") fn rep() -> Cocoa
+    @objc("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:")
+    fn pixels(rep:Cocoa,planes:u64,w:i64,h:i64,bits:i64,count:i64,alpha:bool,planar:bool,space:Cocoa,stride:i64,depth:i64) -> Option<Cocoa>
+    @objc_class("NSGraphicsContext") fn graphics() -> Cocoa
+    @objc("saveGraphicsState") fn save(cls:Cocoa)
+    @objc("restoreGraphicsState") fn restore(cls:Cocoa)
+    @objc("graphicsContextWithBitmapImageRep:") fn context(cls:Cocoa,rep:Cocoa) -> Option<Cocoa>
+    @objc("setCurrentContext:") fn activate(cls:Cocoa,ctx:Cocoa)
+    @objc("drawInRect:") fn draw(image:Cocoa,move rect:CocoaRect)
+    @objc("bitmapData") fn bytes(rep:Cocoa) -> u64
+    fn upload(host:u64,id:u64,bytes:u64,count:u64,width:u64,height:u64) -> u64 = "blood_ui_image"
+}
+
+// Rasterize the app icon and language badges straight into pkg/ui's RGBA input.
+priv fn upload_image(host:u64,image:Cocoa,n:u64) -> u64 needs {Bitmap,Foundation} {
+    if image.raw==0 {return 0}
+    let size=n.to_i64()
+    let rep=Foundation.pool(Bitmap.pixels(Foundation.alloc(Bitmap.rep()),0,size,size,
+        8,4,true,false,ns("NSDeviceRGBColorSpace"),4*size,32) ?? return 0)
+    let cls=Bitmap.graphics()
+    let context=Bitmap.context(cls,rep) ?? return 0
+    Bitmap.save(cls)
+    Bitmap.activate(cls,context)
+    Bitmap.draw(image,CocoaRect {w:n.to_f64(),h:n.to_f64()})
+    Bitmap.restore(cls)
+    Bitmap.upload(host,0,Bitmap.bytes(rep),n*n*4,n,n)
+}
+
+priv fn app_logo(host:u64) -> u64 needs {Bitmap,Foundation} {
+    let app=Foundation.application(Foundation.application_class())
+    upload_image(host,Bitmap.icon(app) ?? return 0,224)
+}
+
+@export("fullbleed_upload_badge")
+pub fn upload_badge(host:u64,image:Cocoa) -> u64 {provide {Bitmap,Foundation} {upload_image(host,image,36)}}

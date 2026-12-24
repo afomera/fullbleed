@@ -36,7 +36,7 @@ priv fn resize_control(mut v:ui.View<Action>,name:str,r:ui.Rect,slot:ui.Rect,p:P
     }
 }
 
-priv fn handle_resize(mut s:State,a:Action) -> bool needs {Mac} {
+priv fn handle_resize(mut s:State,a:Action) -> bool needs {Mac,Foundation} {
     if a.op!="moveHandle" && a.op!="resetHandle" && a.op!="endHandle" {return false}
     let reset=a.op=="resetHandle"
     if a.op!="endHandle" {
@@ -45,9 +45,9 @@ priv fn handle_resize(mut s:State,a:Action) -> bool needs {Mac} {
         else {s.outline_width=if reset {240} else {a.index}}
     }
     if a.op!="moveHandle" {
-        if a.text=="divider" {Mac.store_editor(std.json.encode(s.prefs))}
-        else if a.text=="sidebarWidth" {Mac.width("SidebarWidth",s.sidebar_width)}
-        else {Mac.width("OutlineWidth",s.outline_width)}
+        if a.text=="divider" {store_preferences(s.prefs)}
+        else if a.text=="sidebarWidth" {store_width("SidebarWidth",s.sidebar_width)}
+        else {store_width("OutlineWidth",s.outline_width)}
     }
     true
 }

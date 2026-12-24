@@ -124,7 +124,7 @@ priv fn receive_request(mut c:AgentChannel,fd:std.os.Fd,now:u64) -> bool needs {
     false
 }
 
-priv fn poll_agent(mut s:State) needs {Mac,std.os.Libc,std.sys.Clock} {
+priv fn poll_agent(mut s:State) needs {Mac,Foundation,std.os.Libc,std.sys.Clock} {
     let raw=Mac.agent_listener()
     let epoch=Mac.agent_epoch()
     let now=std.sys.Clock.now()
@@ -146,7 +146,7 @@ priv fn poll_agent(mut s:State) needs {Mac,std.os.Libc,std.sys.Clock} {
             if s.ready && !s.waiting {
                 s.waiting=true
                 s.channel.waiting=true
-                Mac.flush("agent","",s.channel.serial)
+                flush_editor("agent","",s.channel.serial)
                 return
             }
             agent_reply(mut s.channel,problem("Editor busy. Try again."))

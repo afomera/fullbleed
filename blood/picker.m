@@ -40,5 +40,5 @@ Key fullbleed_picker_catalog(void){
     buffer=[NSJSONSerialization dataWithJSONObject:languageCatalog() options:0 error:nil];
     return buffer.length;
 }
-Key fullbleed_picker_icon(Key host,STR(alias)){return uploadImage(host,badge(READ(alias)),36);}
+Key fullbleed_picker_icon(Key host,STR(alias)){extern Key fullbleed_upload_badge(Key,id);return fullbleed_upload_badge(host,badge(READ(alias)));}
 void fullbleed_picker_change(STR(plan)){applyChange(json(data(READ(plan))));}
