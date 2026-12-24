@@ -1,0 +1,295 @@
+namespace fullbleed
+
+// Borrowed AppKit objects live for the current draw event. TextKit supplies
+// glyph metrics, while the card and gutter painters work in view points.
+priv extern service Canvas {
+    @objc_class("NSBezierPath") fn paths() -> Cocoa
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(cls:Cocoa,move rect:CocoaRect,x:f64,y:f64) -> Cocoa
+    @objc("colorWithAlphaComponent:") fn alpha(ink:Cocoa,a:f64) -> Cocoa
+    @objc("setFill") fn set_fill(ink:Cocoa)
+    @objc("setStroke") fn set_stroke(ink:Cocoa)
+    @objc("fill") fn fill(path:Cocoa)
+    @objc("stroke") fn stroke(path:Cocoa)
+    @objc_class("NSGraphicsContext") fn context() -> Cocoa
+    @objc("saveGraphicsState") fn save(cls:Cocoa)
+    @objc("restoreGraphicsState") fn restore(cls:Cocoa)
+    @objc("addClip") fn clip(path:Cocoa)
+    @objc("sizeWithAttributes:") fn measure(text:Cocoa,attrs:Cocoa) -> CocoaPoint
+    @objc("drawAtPoint:withAttributes:") fn text(text:Cocoa,move origin:CocoaPoint,attrs:Cocoa)
+    @objc("drawInRect:fromRect:operation:fraction:respectFlipped:hints:") fn image(image:Cocoa,move rect:CocoaRect,move src:CocoaRect,op:u64,alpha:f64,flipped:bool,hints:u64)
+    @objc("textContainer") fn container(text:Cocoa) -> Cocoa
+    @objc("bounds") fn bounds(view:Cocoa) -> CocoaRect
+    @objc("lineRangeForRange:") fn line(text:Cocoa,move range:CocoaRange) -> CocoaRange
+    @objc("glyphRangeForCharacterRange:actualCharacterRange:") fn glyphs(layout:Cocoa,move range:CocoaRange,actual:u64) -> CocoaRange
+    @objc("boundingRectForGlyphRange:inTextContainer:") fn box(layout:Cocoa,move range:CocoaRange,container:Cocoa) -> CocoaRect
+    @objc("glyphRangeForBoundingRect:inTextContainer:") fn visible_glyphs(layout:Cocoa,move rect:CocoaRect,container:Cocoa) -> CocoaRange
+    @objc("characterRangeForGlyphRange:actualGlyphRange:") fn chars(layout:Cocoa,move glyphs:CocoaRange,actual:u64) -> CocoaRange
+    @objc("glyphIndexForPoint:inTextContainer:") fn at_point(layout:Cocoa,move pt:CocoaPoint,container:Cocoa) -> u64
+    @objc("numberOfGlyphs") fn glyph_count(layout:Cocoa) -> u64
+    @objc("characterIndexForGlyphAtIndex:") fn char_index(layout:Cocoa,glyph:u64) -> u64
+    @objc("cards") fn cards(view:Cocoa) -> Option<Cocoa>
+    @objc("count") fn count(cards:Cocoa) -> u64
+    @objc("layoutManager") fn layout(text:Cocoa) -> Cocoa
+    @objc("textContainerOrigin") fn origin(text:Cocoa) -> CocoaPoint
+    @objc("string") fn string(text:Cocoa) -> Cocoa
+    @objc("length") fn length(text:Cocoa) -> u64
+    @objc("characterAtIndex:") fn char_at(text:Cocoa,index:u64) -> u16
+    @objc("glyphIndexForCharacterAtIndex:") fn glyph(layout:Cocoa,pos:u64) -> u64
+    @objc("locationForGlyphAtIndex:") fn location(layout:Cocoa,glyph:u64) -> CocoaPoint
+    @objc("lineFragmentRectForGlyphAtIndex:effectiveRange:") fn fragment(layout:Cocoa,glyph:u64,range:u64) -> CocoaRect
+    @objc("extraLineFragmentRect") fn extra(layout:Cocoa) -> CocoaRect
+    @objc("defaultBaselineOffsetForFont:") fn baseline(layout:Cocoa,font:Cocoa) -> f64
+    @objc("visibleRect") fn visible(view:Cocoa) -> CocoaRect
+    @objc("selectedRange") fn selection(view:Cocoa) -> CocoaRange
+    @objc("objectAtIndex:") fn at(array:Cocoa,index:u64) -> Cocoa
+    @objc("objectForKey:") fn get(dictionary:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("rangeValue") fn range(value:Cocoa) -> CocoaRange
+    @objc("doubleValue") fn number(value:Cocoa) -> f64
+    @objc("boolValue") fn flag(value:Cocoa) -> bool
+    @objc("isEqual:") fn same(a:Cocoa,b:Cocoa) -> bool
+    fn start(lines:Cocoa,index:u64) -> u64 = "fullbleed_start_line"
+    fn find(lines:Cocoa,pos:u64) -> u64 = "fullbleed_find_line"
+    fn card_action(card:Cocoa,kind:Cocoa) -> Cocoa = "fullbleed_card_action"
+    fn glyph_action(view:Cocoa,i:u64) -> u64 = "fullbleed_glyph_action"
+    fn tone(name:Cocoa) -> Cocoa = "fullbleed_ink"
+    fn label(size:f64,mono:bool,ink:Cocoa,kern:f64) -> Cocoa = "fullbleed_label"
+    fn mono(size:f64) -> Cocoa = "fullbleed_mono"
+    fn symbol(name:Cocoa,title:Cocoa) -> Cocoa = "fullbleed_symbol"
+}
+
+priv fn paint_rect(x:f64,y:f64,w:f64,h:f64) -> CocoaRect {CocoaRect {x,y,w,h}}
+
+priv fn panel(r:CocoaRect,radius:f64,fill:Cocoa,stroke:Cocoa) -> Cocoa needs {Canvas,Foundation} {
+    let path=Canvas.rounded(Canvas.paths(),r,radius,radius)
+    Canvas.set_fill(fill)
+    Canvas.fill(path)
+    if !no_object(stroke) {
+        Canvas.set_stroke(stroke)
+        Canvas.stroke(path)
+    }
+    path
+}
+
+priv fn tone(key:str) -> Cocoa needs {Canvas,Foundation} {Canvas.tone(ns(key))}
+priv fn value(item:Cocoa,key:str) -> Cocoa needs {Canvas,Foundation} {Canvas.get(item,ns(key)) ?? Cocoa {}}
+priv fn flag_value(item:Cocoa,key:str) -> bool needs {Canvas,Foundation} {
+    let obj=Canvas.get(item,ns(key)) ?? return false
+    Canvas.flag(obj)
+}
+priv fn paint_icon(icon:Cocoa,rect:CocoaRect) needs {Canvas,Foundation} {
+    if no_object(icon) {return}
+    Canvas.image(icon,rect,paint_rect(0.0,0.0,0.0,0.0),2,1.0,true,0)
+}
+
+// A single index and baseline calculation serves both gutters. A newline
+// glyph (or the extra trailing fragment) uses the editor's standard font.
+priv fn paint_gutter(view:Cocoa,lines:Cocoa,visible:CocoaRange,body:CocoaRange,x:f64,z:f64,numbers:bool,highlight:bool,source:bool) needs {Canvas,Foundation} {
+    if no_object(lines) || (!numbers && !highlight) {return}
+    let text=Canvas.string(view)
+    let length=Canvas.length(text)
+    if body.start+body.length>length {return}
+    let layout=Canvas.layout(view)
+    let top=Canvas.origin(view).y
+    let viewport=Canvas.visible(view)
+    let first=Canvas.find(lines,std.num.max(visible.start,body.start)-body.start)
+    let current=if source {Canvas.find(lines,Canvas.selection(view).start)} else {std.u64.MAX}
+    let end=std.num.min(visible.start+visible.length,body.start+body.length)
+    let offset=Canvas.baseline(layout,Canvas.mono(14.0))
+    let number_offset=Canvas.baseline(layout,Canvas.mono(12.0))
+    let normal=Canvas.label(12.0*z,true,tone("muted"),0.0)
+    let active=Canvas.label(12.0*z,true,tone("accent"),0.0)
+    for i in first..Canvas.length(lines)/8 {
+        let pos=body.start+Canvas.start(lines,i)
+        if pos>=end && !(source && (i==first || pos==length)) {break}
+        let fragment=if pos<length {Canvas.fragment(layout,Canvas.glyph(layout,pos),0)} else {Canvas.extra(layout)}
+        let y=top+fragment.y
+        if y>viewport.y+viewport.h {break}
+        if highlight && i==current {
+            let _=panel(paint_rect(viewport.x,y,viewport.w,fragment.h),0.0,Canvas.alpha(tone("accent"),0.055),Cocoa {})
+        }
+        if numbers {
+            let baseline=if pos==length || Canvas.char_at(text,pos)==10 {offset} else {Canvas.location(layout,Canvas.glyph(layout,pos)).y}
+            let label=ns("${i+1}")
+            let attrs=if i==current {active} else {normal}
+            Canvas.text(label,CocoaPoint {x:x-Canvas.measure(label,attrs).x,y:y+baseline-number_offset},attrs)
+        }
+    }
+}
+
+priv fn first_card(cards:Cocoa,count:u64,pos:u64) -> u64 needs {Canvas,Foundation} {
+    let lo:u64=0
+    let hi=count
+    let key=ns("range")
+    while lo<hi {
+        let mid=(lo+hi)/2
+        let r=Canvas.range(Canvas.get(Canvas.at(cards,mid),key) ?? return count)
+        if r.start+r.length<=pos {lo=mid+1} else {hi=mid}
+    }
+    lo
+}
+
+priv fn paint_header(card:Cocoa,box:CocoaRect,buttons:[f64],copied:Cocoa,z:f64) needs {Canvas,Foundation} {
+    let shape=panel(box,12.0,tone("code"),tone("line"))
+    if !flag_value(card,"opening") {
+        Canvas.save(Canvas.context())
+        Canvas.clip(shape)
+        let _=panel(paint_rect(box.x,box.y,box.w,37.0*z),0.0,Canvas.alpha(tone("ink"),0.028),Cocoa {})
+        Canvas.restore(Canvas.context())
+        let badge=paint_rect(buttons[0],buttons[1],buttons[2],buttons[3])
+        let _=panel(badge,7.0,tone("hover"),Canvas.alpha(tone("muted"),0.26))
+        let attrs=Canvas.label(12.0*z,false,tone("muted"),0.0)
+        if buttons[6]>0.0 {
+            let icon=Canvas.symbol(ns("doc.on.doc"),ns("Copy"))
+            paint_icon(icon,paint_rect(buttons[4]+2.0*z,buttons[5]+4.0*z,14.0*z,14.0*z))
+            let title=if !no_object(copied) && Canvas.same(copied,value(card,"copy")) {"Copied"} else {"Copy"}
+            Canvas.text(ns(title),CocoaPoint {x:buttons[4]+20.0*z,y:buttons[5]+3.0*z},attrs)
+        }
+        if buttons[10]>0.0 {
+            let title=if flag_value(card,"diagram") {"Edit"} else {"↩"}
+            Canvas.text(ns(title),CocoaPoint {x:buttons[8]+9.0*z,y:buttons[9]+3.0*z},attrs)
+        }
+    }
+    let _=panel(paint_rect(box.x,box.y+37.0*z,box.w,1.0),0.0,tone("line"),Cocoa {})
+}
+
+priv fn no_object(obj:Cocoa) -> bool {obj.raw==0}
+
+priv fn card_range(card:Cocoa) -> CocoaRange needs {Canvas,Foundation} {
+    Canvas.range(value(card,"range"))
+}
+
+// Only ask TextKit for the endpoint glyphs. Measuring a whole code fence
+// would force layout of thousands of lines on each scroll event.
+priv fn card_bounds(view:Cocoa,card:Cocoa,z:f64) -> CocoaRect needs {Canvas,Foundation} {
+    let r=card_range(card)
+    if r.length==0 || r.start+r.length>Canvas.length(Canvas.string(view)) {return CocoaRect {}}
+    let layout=Canvas.layout(view)
+    let container=Canvas.container(view)
+    let first=Canvas.glyph(layout,r.start)
+    let last=Canvas.glyph(layout,r.start+r.length-1)
+    let a=Canvas.box(layout,CocoaRange {start:first,length:1},container)
+    let b=if first==last {a} else {Canvas.box(layout,CocoaRange {start:last,length:1},container)}
+    let top=std.num.min(a.y,b.y)-Canvas.number(value(card,"top"))*z
+    let bottom=std.num.max(a.y+a.h,b.y+b.h)+Canvas.number(value(card,"bottom"))*z
+    let origin=Canvas.origin(view)
+    paint_rect(origin.x,origin.y+top,std.num.max(1.0f64,Canvas.bounds(view).w-origin.x*2.0),bottom-top)
+}
+
+priv fn controls(view:Cocoa,card:Cocoa,box:CocoaRect,z:f64,visual:bool) -> Vec<f64> needs {Canvas,Foundation} {
+    let buttons:Vec<f64> =Vec.filled(12,0.0)
+    if flag_value(card,"opening") {return move buttons}
+    let text=Canvas.string(view)
+    let line=Canvas.line(text,CocoaRange {start:card_range(card).start})
+    if line.length>0 && Canvas.char_at(text,line.start+line.length-1)==10 {line.length-=1}
+    let layout=Canvas.layout(view)
+    let glyphs=Canvas.glyphs(layout,line,0)
+    let rect=Canvas.box(layout,glyphs,Canvas.container(view))
+    header_controls(mut buttons,box.x,box.y,box.w,rect.w,z,visual || flag_value(card,"diagram"))
+    move buttons
+}
+
+@export("fullbleed_card_bounds")
+pub fn picker_card(view:Cocoa,card:Cocoa,z:f64) -> CocoaRect {
+    provide {Canvas,Foundation} {card_bounds(view,card,z)}
+}
+
+@export("fullbleed_badge_box")
+pub fn picker_badge(view:Cocoa,card:Cocoa,box:CocoaRect,z:f64) -> CocoaRect {
+    provide {Canvas,Foundation} {
+        let buttons=controls(view,card,box,z,false)
+        paint_rect(buttons[0],buttons[1],buttons[2],buttons[3])
+    }
+}
+
+priv fn characters(view:Cocoa,rect:CocoaRect,z:f64) -> CocoaRange needs {Canvas} {
+    let layout=Canvas.layout(view)
+    let origin=Canvas.origin(view)
+    let local=paint_rect(rect.x-origin.x,rect.y-origin.y-12.0*z,rect.w,rect.h+24.0*z)
+    let glyphs=Canvas.visible_glyphs(layout,local,Canvas.container(view))
+    Canvas.chars(layout,glyphs,0)
+}
+
+priv fn contains_point(box:CocoaRect,x:f64,y:f64) -> bool {
+    x>=box.x && y>=box.y && x<box.x+box.w && y<box.y+box.h
+}
+
+priv fn glyph_hit(view:Cocoa,x:f64,y:f64) -> u64 needs {Canvas} {
+    let origin=Canvas.origin(view)
+    let pt=CocoaPoint {x:x-origin.x,y:y-origin.y}
+    let layout=Canvas.layout(view)
+    let container=Canvas.container(view)
+    let glyph=Canvas.at_point(layout,pt,container)
+    if glyph>=Canvas.glyph_count(layout) {return 0}
+    let i=Canvas.char_index(layout,glyph)
+    if i>=Canvas.length(Canvas.string(view)) {return 0}
+    let box=Canvas.box(layout,CocoaRange {start:glyph,length:1},container)
+    if !contains_point(box,pt.x,pt.y) {return 0}
+    Canvas.glyph_action(view,i)
+}
+
+priv fn paint_card(view:Cocoa,card:Cocoa,box:CocoaRect,visible:CocoaRange,visual:bool,numbers:bool,copied:Cocoa,dark:bool,z:f64) needs {Canvas,Foundation} {
+    let ink=Canvas.tone(value(card,"tone"))
+    if !no_object(value(card,"alert")) {
+        let rect=paint_rect(box.x+0.5,box.y+0.5,box.w-1.0,box.h-1.0)
+        let _=panel(rect,10.0*z,Canvas.alpha(ink,if dark {0.08} else {0.055}),Canvas.alpha(ink,0.2))
+        paint_icon(value(card,"icon"),paint_rect(box.x+14.0*z,box.y+11.0*z,18.0*z,18.0*z))
+    } else if no_object(value(card,"copy")) {
+        let _=panel(paint_rect(box.x,box.y,3.0*z,box.h),1.5,ink,Cocoa {})
+    } else {
+        let buttons=controls(view,card,box,z,visual)
+        paint_header(card,box,buttons,copied,z)
+        let x=box.x+Canvas.number(value(card,"gutter"))*z
+        let numbered=numbers && !flag_value(card,"diagram")
+        paint_gutter(view,value(card,"lines"),visible,Canvas.range(value(card,"body")),x,z,numbered,false,false)
+    }
+}
+
+priv fn walk_cards(view:Cocoa,rect:CocoaRect,z:f64,visual:bool,numbers:bool,copied:Cocoa,dark:bool,hit:Option<CocoaPoint>) -> u64 needs {Canvas,Foundation} {
+    let cards=Canvas.cards(view) ?? return 0
+    let count=Canvas.count(cards)
+    let visible=characters(view,rect,z)
+    let first=first_card(cards,count,visible.start)
+    for i in first..count {
+        let card=Canvas.at(cards,i)
+        if card_range(card).start>=visible.start+visible.length {break}
+        let box=card_bounds(view,card,z)
+        if box.w==0.0 || box.y>=rect.y+rect.h || box.y+box.h<=rect.y {continue}
+        if hit is .Some(pt) {
+            if !contains_point(box,pt.x,pt.y) || no_object(value(card,"copy")) {continue}
+            let buttons=controls(view,card,box,z,visual)
+            let kinds=["picker","copy","editBlock"]
+            for j in 0..3 {
+                let n=j*4
+                let button=paint_rect(buttons[n],buttons[n+1],buttons[n+2],buttons[n+3])
+                if contains_point(button,pt.x,pt.y) {return Canvas.card_action(card,ns(kinds[j])).raw}
+            }
+        } else {paint_card(view,card,box,visible,visual,numbers,copied,dark,z)}
+    }
+    0
+}
+
+@export("fullbleed_background")
+pub fn background(view:Cocoa,rect:CocoaRect,source:bool,starts:u64,visual:bool,pref_id:u64,copy_id:u64,dark:bool,z:f64) {
+    if pref_id==0 {return}
+    let prefs=Cocoa {raw:pref_id}
+    provide {Canvas,Foundation} {
+        if source {
+            let visible=characters(view,Canvas.visible(view),z)
+            let body=CocoaRange {length:Canvas.length(Canvas.string(view))}
+            paint_gutter(view,Cocoa {raw:starts},visible,body,Canvas.origin(view).x-15.0*z,z,
+                flag_value(prefs,"numbers"),flag_value(prefs,"current"),true)
+        } else {
+            let _=walk_cards(view,rect,z,visual,flag_value(prefs,"code_numbers"),Cocoa {raw:copy_id},dark,.None)
+        }
+    }
+}
+
+@export("fullbleed_hit")
+pub fn hit_test(view:Cocoa,x:f64,y:f64,z:f64,visual:bool) -> u64 {
+    provide {Canvas,Foundation} {
+        if Canvas.length(Canvas.string(view))==0 {return 0}
+        let rect=paint_rect(0.0,y,Canvas.bounds(view).w,1.0)
+        let hit=walk_cards(view,rect,z,visual,false,Cocoa {},false,.Some(CocoaPoint {x,y}))
+        if hit==0 {glyph_hit(view,x,y)} else {hit}
+    }
+}

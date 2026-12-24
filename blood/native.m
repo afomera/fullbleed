@@ -8,7 +8,8 @@
 @end
 static NativeText *sourceText,*pageText;
 static NSScrollView *sourceScroll,*pageScroll;
-static NSDictionary *palette,*page;
+static NSDictionary *palette;
+static NSData *page;
 static NSString *revision, *pathForImages, *lastSource;
 static NSNumber *generation;
 static BOOL updating,syncing;
@@ -38,7 +39,6 @@ static void drawPage(void);
 static void chooseLanguage(NSUInteger);
 static void updatePickerAnchor(void);
 static void edit(NSRange,NSString *,NSRange);
-static void notifyEditor(BOOL);
 static void selectSource(NSRange,BOOL);
 static void hit(NSDictionary *);
 static NSRange mapped(NSRange,BOOL);
@@ -125,8 +125,6 @@ static void formatSelection(NSRange r,NSString *op,NSString *lang,BOOL slash,NSI
     applyChange(bloodJSON(fullbleed_format(FB_TEXT(s),r.location,r.length,FB_TEXT(op),FB_TEXT(lang),slash,cols,rows)));
 }
 #include "slash.m"
-typedef struct {NSRect badge,copy,edit;} CodeControls;
-extern void fullbleed_code_controls(double *,size_t,double,double,double,double,double,bool);
 @implementation NativeText
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
 // the insertion point, consuming the top inset or jumping a restored tab.
@@ -147,186 +145,39 @@ extern void fullbleed_code_controls(double *,size_t,double,double,double,double,
 
 // TextKit geometry queries can lay out the entire range. Skip every block
 // outside the dirty strip and only measure the endpoints of long fences.
-- (NSRange)charactersInRect:(NSRect)rect{
-    NSPoint origin=self.textContainerOrigin;
-    NSRect local=NSOffsetRect(NSInsetRect(rect,0,-12*zoom),-origin.x,-origin.y);
-    NSRange glyphs=[self.layoutManager glyphRangeForBoundingRect:local inTextContainer:self.textContainer];
-    return [self.layoutManager characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
-}
-- (NSUInteger)firstCard:(NSUInteger)position{
-    NSUInteger lo=0,hi=self.cards.count;
-    while(lo<hi){
-        NSUInteger mid=(lo+hi)/2;
-        if(NSMaxRange([self.cards[mid][@"range"] rangeValue])<=position)lo=mid+1;
-        else hi=mid;
-    }
-    return lo;
-}
 - (NSRect)cardBounds:(NSDictionary *)card {
-    NSRange r=[card[@"range"] rangeValue];
-    if(!r.length || NSMaxRange(r)>self.string.length)return NSZeroRect;
-    NSLayoutManager *lm=self.layoutManager;
-    NSUInteger first=[lm glyphIndexForCharacterAtIndex:r.location];
-    NSUInteger last=[lm glyphIndexForCharacterAtIndex:NSMaxRange(r)-1];
-    NSRect box=[lm boundingRectForGlyphRange:NSMakeRange(first,1) inTextContainer:self.textContainer];
-    if(last!=first)box=NSUnionRect(box,[lm boundingRectForGlyphRange:NSMakeRange(last,1) inTextContainer:self.textContainer]);
-    NSPoint origin=self.textContainerOrigin;
-    CGFloat top=[card[@"top"] doubleValue]*zoom,bottom=[card[@"bottom"] doubleValue]*zoom;
-    return NSMakeRect(origin.x,origin.y+box.origin.y-top,MAX(1,self.bounds.size.width-origin.x*2),box.size.height+top+bottom);
-}
-- (CodeControls)controls:(NSDictionary *)card box:(NSRect)box{
-    NSRange r=[card[@"range"] rangeValue];
-    NSRange chars=[self.string lineRangeForRange:NSMakeRange(r.location,0)];
-    if(chars.length && [self.string characterAtIndex:NSMaxRange(chars)-1]=='\n')chars.length--;
-    NSRange glyphs=[self.layoutManager glyphRangeForCharacterRange:chars actualCharacterRange:NULL];
-    NSRect bounds=[self.layoutManager boundingRectForGlyphRange:glyphs inTextContainer:self.textContainer];
-    CodeControls controls;
-    _Static_assert(sizeof(controls)==12*sizeof(double),"Code controls require three 64-bit rectangles");
-    fullbleed_code_controls((double *)&controls,12,box.origin.x,box.origin.y,box.size.width,bounds.size.width,zoom,visual()||[card[@"diagram"] boolValue]);
-    return controls;
+    extern NSRect fullbleed_card_bounds(NativeText *,NSDictionary *,double);
+    return fullbleed_card_bounds(self,card,zoom);
 }
 - (NSRect)badgeRect:(NSDictionary *)card box:(NSRect)box{
-    return [self controls:card box:box].badge;
+    extern NSRect fullbleed_badge_box(NativeText *,NSDictionary *,const NSRect *,double);
+    return fullbleed_badge_box(self,card,&box,zoom);
 }
-- (void)drawCodeNumbers:(NSDictionary *)card box:(NSRect)box visible:(NSRange)visible{
-    if(![preferences[@"code_numbers"] boolValue] || [card[@"diagram"] boolValue])return;
-    NSRange body=[card[@"body"] rangeValue];
-    if(NSMaxRange(body)>self.string.length)return;
-    NSFont *font=mono(12);
-    NSDictionary *label=@{NSFontAttributeName:font,NSForegroundColorAttributeName:ink(@"muted")};
-    NSData *lines=card[@"lines"];
-    CGFloat x=NSMinX(box)+[card[@"gutter"] doubleValue]*zoom;
-    NSUInteger line=findLine(lines,MAX(visible.location,body.location)-body.location);
-    for(;line<lineCount(lines);line++){
-        NSUInteger i=body.location+startOfLine(lines,line);
-        if(i>=MIN(NSMaxRange(body),NSMaxRange(visible)))break;
-        NSUInteger g=[self.layoutManager glyphIndexForCharacterAtIndex:i];
-        NSRect fragment=[self.layoutManager lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
-        CGFloat offset=[self.string characterAtIndex:i]=='\n'?[self.layoutManager defaultBaselineOffsetForFont:mono(14)]:[self.layoutManager locationForGlyphAtIndex:g].y;
-        CGFloat y=self.textContainerOrigin.y+fragment.origin.y+offset-[self.layoutManager defaultBaselineOffsetForFont:font];
-        NSString *num=[@(line+1) stringValue];
-        [num drawAtPoint:NSMakePoint(x-[num sizeWithAttributes:label].width,y) withAttributes:label];
-    }
+Key fullbleed_start_line(NSData *lines,Key index){return startOfLine(lines,index);}
+Key fullbleed_find_line(NSData *lines,Key pos){return findLine(lines,pos);}
+NSColor *fullbleed_ink(NSString *name){return ink(name);}
+NSImage *fullbleed_symbol(NSString *name,NSString *title){return symbol(name,title);}
+NSFont *fullbleed_mono(double size){return mono(size);}
+NSDictionary *fullbleed_label(double size,bool fixed,NSColor *color,double kern){
+    NSFont *font=fixed?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular]:[NSFont systemFontOfSize:size weight:NSFontWeightMedium];
+    return @{NSFontAttributeName:font,NSForegroundColorAttributeName:color,NSKernAttributeName:@(kern)};
 }
 - (void)drawViewBackgroundInRect:(NSRect)rect {
     [super drawViewBackgroundInRect:rect];
-    if(!self.source){
-        NSRange visible=[self charactersInRect:rect];
-        for(NSUInteger idx=[self firstCard:visible.location];idx<self.cards.count;idx++){
-            NSDictionary *card=self.cards[idx];
-            if([card[@"range"] rangeValue].location>=NSMaxRange(visible))break;
-            NSRect box=[self cardBounds:card];
-            if(!NSIntersectsRect(box,rect))continue;
-            if(card[@"alert"]){
-                NSColor *tone=ink(card[@"tone"]);
-                NSBezierPath *panel=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box,.5,.5) xRadius:10*zoom yRadius:10*zoom];
-                [[tone colorWithAlphaComponent:[palette[@"dark"] boolValue]?.08:.055] setFill];[panel fill];
-                [[tone colorWithAlphaComponent:.20] setStroke];[panel stroke];
-                NSRect icon=NSMakeRect(box.origin.x+14*zoom,box.origin.y+11*zoom,18*zoom,18*zoom);
-                [(NSImage *)card[@"icon"] drawInRect:icon fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-                continue;
-            }
-            if(!card[@"copy"]){
-                [ink(card[@"tone"]) setFill];
-                [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(box.origin.x,box.origin.y,3*zoom,box.size.height) xRadius:1.5 yRadius:1.5] fill];
-                continue;
-            }
-            NSBezierPath *shape=[NSBezierPath bezierPathWithRoundedRect:box xRadius:12 yRadius:12];
-            [ink(@"code") setFill];[shape fill];[ink(@"line") setStroke];[shape stroke];
-            if([card[@"opening"] boolValue]){
-                [ink(@"line") setFill];
-                NSRectFill(NSMakeRect(box.origin.x,box.origin.y+37*zoom,box.size.width,1));
-                [self drawCodeNumbers:card box:box visible:visible];
-            }else if(card[@"copy"]){
-                CodeControls controls=[self controls:card box:box];
-                NSRect copy=controls.copy;
-                [NSGraphicsContext saveGraphicsState];[shape addClip];
-                [[ink(@"ink") colorWithAlphaComponent:.028] setFill];
-                NSRectFill(NSMakeRect(box.origin.x,box.origin.y,box.size.width,37*zoom));
-                [NSGraphicsContext restoreGraphicsState];
-                NSBezierPath *pill=[NSBezierPath bezierPathWithRoundedRect:controls.badge xRadius:7 yRadius:7];
-                [ink(@"hover") setFill];[pill fill];[[ink(@"muted") colorWithAlphaComponent:.26] setStroke];[pill stroke];
-                NSDictionary *label=@{NSForegroundColorAttributeName:ink(@"muted"),NSFontAttributeName:[NSFont systemFontOfSize:12*zoom weight:NSFontWeightMedium]};
-                BOOL diagram=[card[@"diagram"] boolValue];
-                if(!NSIsEmptyRect(copy)){
-                    NSImage *icon=symbol(@"doc.on.doc",@"Copy");
-                    [icon drawInRect:NSMakeRect(copy.origin.x+2*zoom,copy.origin.y+4*zoom,14*zoom,14*zoom) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-                    [([copied isEqual:card[@"copy"]]?@"Copied":@"Copy") drawAtPoint:NSMakePoint(copy.origin.x+20*zoom,copy.origin.y+3*zoom) withAttributes:label];
-                }
-                if(!NSIsEmptyRect(controls.edit))
-                    [(diagram?@"Edit":@"↩") drawAtPoint:NSMakePoint(controls.edit.origin.x+9*zoom,controls.edit.origin.y+3*zoom) withAttributes:label];
-                [ink(@"line") setFill];
-                NSRectFill(NSMakeRect(box.origin.x,box.origin.y+37*zoom,box.size.width,1));
-                [self drawCodeNumbers:card box:box visible:visible];
-            }
-        }
-        return;
-    }
-    if (!lineCount(self.starts)) return;
-    NSLayoutManager *lm=self.layoutManager;
-    NSPoint origin=self.textContainerOrigin;
-    BOOL numbers=[preferences[@"numbers"] boolValue];
-    BOOL highlight=[preferences[@"current"] boolValue];
-    NSFont *font=mono(12);
-    NSRect visible=self.visibleRect;
-    NSRect bounds=NSOffsetRect(visible,-origin.x,-origin.y);
-    NSRange glyphs=[lm glyphRangeForBoundingRect:bounds inTextContainer:self.textContainer];
-    NSUInteger first=lineAt([lm characterRangeForGlyphRange:glyphs actualGlyphRange:NULL].location);
-    NSUInteger current=lineAt(self.selectedRange.location);
-    for(NSUInteger i=first;i<lineCount(self.starts);i++){
-        NSUInteger pos=startOfLine(self.starts,i);
-        NSRect line;
-        CGFloat baseline;
-        if(pos<self.string.length){
-            NSUInteger glyph=[lm glyphIndexForCharacterAtIndex:pos];
-            if (glyph>=NSMaxRange(glyphs) && i>first) break;
-            line=[lm lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
-            CGFloat offset=[lm locationForGlyphAtIndex:glyph].y;
-            if([self.string characterAtIndex:pos]=='\n')offset=[lm defaultBaselineOffsetForFont:mono(14)];
-            baseline=NSMinY(line)+offset;
-        }else{
-            line=lm.extraLineFragmentRect;
-            baseline=NSMinY(line)+[lm defaultBaselineOffsetForFont:mono(14)];
-        }
-        if (NSMinY(line)+origin.y>NSMaxY(visible)) break;
-        if(highlight && i==current){
-            [[ink(@"accent") colorWithAlphaComponent:.055] setFill];
-            NSRectFill(NSMakeRect(visible.origin.x,origin.y+line.origin.y,visible.size.width,line.size.height));
-        }
-        if(numbers){
-            NSString *number=[@(i+1) stringValue];
-            NSDictionary *style=@{NSFontAttributeName:font,NSForegroundColorAttributeName:i==current?ink(@"accent"):ink(@"muted")};
-            CGFloat x=origin.x-15*zoom-[number sizeWithAttributes:style].width;
-            [number drawAtPoint:NSMakePoint(x,origin.y+baseline-[lm defaultBaselineOffsetForFont:font]) withAttributes:style];
-        }
-    }
+    extern void fullbleed_background(NativeText *,const NSRect *,bool,NSData *,bool,NSDictionary *,NSString *,bool,double);
+    fullbleed_background(self,&rect,self.source,self.starts,visual(),preferences,copied,[palette[@"dark"] boolValue],zoom);
 }
-- (NSDictionary *)actionAt:(NSPoint)pt {
-    if(self.source || !self.string.length)return nil;
-    NSRange near=[self charactersInRect:NSMakeRect(0,pt.y,self.bounds.size.width,1)];
-    for(NSUInteger idx=[self firstCard:near.location];idx<self.cards.count;idx++){
-        NSDictionary *card=self.cards[idx];
-        if([card[@"range"] rangeValue].location>=NSMaxRange(near))break;
-        if(!card[@"copy"] || [card[@"opening"] boolValue])continue;
-        NSRect box=[self cardBounds:card];
-        if(!NSPointInRect(pt,box))continue;
-        CodeControls controls=[self controls:card box:box];
-        if(NSPointInRect(pt,controls.badge))return @{@"kind":@"picker",@"card":card};
-        if(NSPointInRect(pt,controls.copy))return @{@"kind":@"copy",@"card":card};
-        if(NSPointInRect(pt,controls.edit))return @{@"kind":@"editBlock",@"card":card};
-    }
-    pt.x-=self.textContainerOrigin.x;pt.y-=self.textContainerOrigin.y;
-    NSLayoutManager *lm=self.layoutManager;
-    NSUInteger glyph=[lm glyphIndexForPoint:pt inTextContainer:self.textContainer];
-    if(glyph>=lm.numberOfGlyphs)return nil;
-    NSUInteger i=[lm characterIndexForGlyphAtIndex:glyph];
-    if(i>=self.string.length)return nil;
-    NSDictionary *action=[self.textStorage attribute:@"FBAction" atIndex:i effectiveRange:NULL];
-    if(!action || !NSPointInRect(pt,[lm boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:self.textContainer]))return nil;
-    NSTextAttachment *attachment=[self.textStorage attribute:NSAttachmentAttributeName atIndex:i effectiveRange:NULL];
+NSDictionary *fullbleed_card_action(NSDictionary *card,NSString *kind){return @{@"kind":kind,@"card":card};}
+NSDictionary *fullbleed_glyph_action(NativeText *view,Key i){
+    NSDictionary *action=[view.textStorage attribute:@"FBAction" atIndex:i effectiveRange:NULL];
+    NSTextAttachment *attachment=[view.textStorage attribute:NSAttachmentAttributeName atIndex:i effectiveRange:NULL];
     if(attachment.image && [action[@"zoom"] length])
         return @{@"kind":@"enlarge",@"image":attachment.image,@"title":action[@"zoom"]};
     return action;
+}
+- (NSDictionary *)actionAt:(NSPoint)pt {
+    extern NSDictionary *fullbleed_hit(NativeText *,double,double,double,bool);
+    return self.source?nil:fullbleed_hit(self,pt.x,pt.y,zoom,visual());
 }
 - (void)updateTrackingAreas{
     [super updateTrackingAreas];
@@ -515,10 +366,10 @@ void fullbleed_load_editor(Key tab,STR(body),STR(path),Key start,Key length){
     updating=NO;
     focusEditor();
 }
-bool fullbleed_editor_page(STR(payload)){
-    NSDictionary *next=json(data(READ(payload)));
-    if(![generation isEqual:next[@"generation"]])return false;
-    page=next;drawPage();
+bool fullbleed_editor_page(Key tab,STR(payload)){
+    if(![generation isEqual:@(tab)])return false;
+    page=[NSData dataWithBytes:payload length:payloadLen];
+    drawPage();
     if(visual() && visualDraft[CompletionPending]){visualDraft[CompletionPending]=0;updateQuick();}
     return visual();
 }

@@ -698,7 +698,7 @@ static void smoke(int step){
                 if([action[@"kind"] isEqual:@"equation"])equations++;
             }];
             fprintf(stderr,"FIGURES %d diagrams, %d equations\n",charts,equations);
-            for(NSDictionary *run in page[@"runs"])if([run[@"kind"] isEqual:@"diagram"] && ![run[@"rendered"] length])
+            for(NSDictionary *run in json(page)[@"runs"])if([run[@"kind"] isEqual:@"diagram"] && ![run[@"rendered"] length])
                 fprintf(stderr,"NO SVG %s\n",[run[@"text"] UTF8String]);
             CHECK(charts==23 && equations>=3,"gallery");
             SHOT("gallery");break;

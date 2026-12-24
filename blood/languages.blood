@@ -47,23 +47,42 @@ priv fn language_matches(rows:Vec<Vec<str>>,q:str) -> Vec<u64> {
     move exact
 }
 
+@derive(std.Json)
+priv struct LanguageIndex {
+    rows:Vec<Vec<str>>
+    titles:std.json.Value
+}
+
 @export("fullbleed_language_catalog")
 pub fn language_catalog(input:[u8]) -> u64 {
     let source=std.json.decode_bytes<std.json.Value>(input) ?? return 0
     let rows=language_rows(source)
-    provide {Mac} {Mac.copy_json(std.json.encode(rows))}
+    let titles=language_titles(rows)
+    provide {Mac} {Mac.copy_json(std.json.encode(LanguageIndex {rows:move rows,titles:move titles}))}
 }
-@export("fullbleed_language_titles")
-pub fn language_titles() -> u64 {
-    let names=std.json.object()
+
+priv fn language_titles(rows:Vec<Vec<str>>) -> std.json.Value {
+    let names=Map.new<str,str>()
+    for row in rows {
+        if row.is_empty() {continue}
+        for i in 1..row.len() {
+            let alias=std.text.ascii_lower_str(row[i])
+            if !names.contains(alias) {names.insert(move alias,row[0].clone())}
+        }
+        names.insert(std.text.ascii_lower_str(row[0]),row[0].clone())
+    }
     for pair in [["text","Plain Text"],["plaintext","Plain Text"],["csharp","C#"],["fsharp","F#"],
         ["objc","Objective-C"],["jsx","JSX"],["mdx","MDX"],["sh","Shell"],["gql","GraphQL"],
         ["svg","SVG"],["jsonc","JSONC"],["json5","JSON5"],["ndjson","NDJSON"],["http","HTTP"],
         ["xml","XML"],["js","JavaScript"],["ts","TypeScript"],["vue","Vue"],["proto","Protocol Buffers"],
         ["gdscript","GDScript"],["gd","GDScript"],["m","Objective-C"]] {
-        names.push(pair[0],.Str {value:pair[1].clone()})
+        names.insert(pair[0].clone(),pair[1].clone())
     }
-    provide {Mac} {Mac.copy_json(std.json.encode(names.finish()))}
+    let catalog=std.json.object()
+    for key in names.keys_view() {
+        catalog.push(key.clone(),.Str {value:names.get(key) ?? continue})
+    }
+    catalog.finish()
 }
 
 test "an exact grammar alias wins over a partial language name" {

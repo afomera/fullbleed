@@ -199,19 +199,7 @@ priv fn accept_visual_key(mut draft:[u64],plan:VisualKey,start:u64) -> bool {
     false
 }
 
-@export("fullbleed_visual_input")
-pub fn input_request(line:[u8],input:[u8],start:u64,pos:u64,mut draft:[u64],fences:[u64]) -> bool {
-    if draft.len()!=3 {return false}
-    let .Some(plan)=visual_key(std.text.from_utf8_slice(line) ?? return false,
-        std.text.from_utf8_slice(input) ?? return false,start,pos,start==draft[header_slot],fences) else {return false}
-    let moving=accept_visual_key(mut draft,plan,start)
-    let c=plan.change
-    provide {Mac} {Mac.visual_apply(c.start,c.length,c.text,c.caret,moving)}
-    true
-}
-
-@export("fullbleed_visual_selection")
-pub fn visual_selection(mut draft:[u64],fences:[u64],line:u64,pos:u64) -> bool {
+priv fn visual_selection(mut draft:[u64],fences:[u64],line:u64,pos:u64) -> bool {
     if draft.len()!=3 {return false}
     let changed=false
     if draft[header_slot]!=no_fence && draft[header_slot]!=line {
@@ -225,8 +213,7 @@ pub fn visual_selection(mut draft:[u64],fences:[u64],line:u64,pos:u64) -> bool {
     changed
 }
 
-@export("fullbleed_visual_header")
-pub fn edited_header(opening:u64,before:u64,after:u64,line:[u8]) -> u64 {
+priv fn edited_header(opening:u64,before:u64,after:u64,line:[u8]) -> u64 {
     if before!=opening || after!=opening {return no_fence}
     let row=std.text.from_utf8_slice(line) ?? return no_fence
     if row.trim().starts_with("```") {opening} else {no_fence}
@@ -310,7 +297,11 @@ test "fences respect marker width, indentation and UTF-16 positions" {
 // Hidden markup has no width on one side. A trailing selection includes
 // the last visible run, while a caret stays with the following run.
 @export("fullbleed_map_range")
-pub fn map_range(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {
+pub fn map_range_request(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {
+    map_range(spans,fences,mut r,to_source)
+}
+
+priv fn map_range(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {
     if r.len()!=2 {return}
     let first=map_position(spans,fences,r[0],to_source,false)
     if r[1]>0 {
@@ -322,8 +313,7 @@ pub fn map_range(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {
 
 // A second key can arrive before the new page. Only an insertion at the
 // visual caret is safe to replay against the already advanced source caret.
-@export("fullbleed_visual_target")
-pub fn visual_target(spans:[u64],fences:[u64],mut r:[u64],fresh:bool,typing:bool,
+priv fn visual_target(spans:[u64],fences:[u64],mut r:[u64],fresh:bool,typing:bool,
     caret:u64,shown:u64,start:u64,length:u64,total:u64) -> bool {
     if r.len()!=2 {return false}
     if !fresh {
@@ -402,12 +392,6 @@ priv fn exit_fence(source:str,end:u64,opening:u64) -> Option<Change> {
     let empty=newline && (eol+1==source.len() || source.byte(eol+1)==10)
     let text=if empty {""} else if newline {"\n"} else {"\n\n"}
     .Some(Change {start,length:0,caret:if newline {start} else {start+1},text:move text})
-}
-
-@export("fullbleed_exit_fence")
-pub fn exit_fence_request(input:[u8],end:u64,opening:u64) -> u64 {
-    let .Some(plan)=exit_fence(std.text.from_utf8_slice(input) ?? return 0,end,opening) else {return 0}
-    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
 }
 
 test "leaving a code block respects the original fence and next paragraph" {

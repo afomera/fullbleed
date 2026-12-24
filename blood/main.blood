@@ -1,8 +1,7 @@
 namespace fullbleed
 
 priv extern service Mac {
-    fn visual_apply(start:u64,length:u64,text:[u8],caret:u64,move_only:bool) = "fullbleed_visual_apply"
-    fn editor_page(payload:[u8]) -> bool = "fullbleed_editor_page"
+    fn editor_page(tab:u64,payload:[u8]) -> bool = "fullbleed_editor_page"
     fn editor_reveal() = "fullbleed_editor_reveal"
     fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
     fn editor_forget(id:u64) = "fullbleed_editor_forget"
@@ -98,7 +97,7 @@ priv fn enter_editor(mut s:State) needs {Mac} {
 
 priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
     let page=document_page(d)
-    let visual=Mac.editor_page(std.json.encode(page))
+    let visual=Mac.editor_page(d.generation,std.json.encode(page))
     if visual && !refresh {Mac.editor_reveal()}
     d.headings=move page.headings
 }

@@ -1,0 +1,246 @@
+namespace fullbleed
+
+// The native delegate lends its AppKit objects for one event. Only the
+// undo manager retains the original text beyond the synchronous callback.
+priv extern service EditorKit {
+    @objc("string") fn string(view:Cocoa) -> Cocoa
+    @objc("length") fn length(string:Cocoa) -> u64
+    @objc("selectedRange") fn selected(view:Cocoa) -> CocoaRange
+    @objc("setSelectedRange:") fn select(view:Cocoa,move range:CocoaRange)
+    @objc("scrollRangeToVisible:") fn reveal(view:Cocoa,move range:CocoaRange)
+    @objc("lineRangeForRange:") fn line(string:Cocoa,move range:CocoaRange) -> CocoaRange
+    @objc("substringWithRange:") fn substring(string:Cocoa,move range:CocoaRange) -> Cocoa
+    @objc("textStorage") fn storage(view:Cocoa) -> Cocoa
+    @objc("replaceCharactersInRange:withString:") fn replace(storage:Cocoa,move range:CocoaRange,text:Cocoa)
+    @objc("isEqual:") fn equal(lhs:Cocoa,rhs:Cocoa) -> bool
+    @objc("hasMarkedText") fn marked(view:Cocoa) -> bool
+    @objc("window") fn window(view:Cocoa) -> Option<Cocoa>
+    @objc("isKeyWindow") fn active(window:Cocoa) -> bool
+    @objc("isUndoing") fn undoing(manager:Cocoa) -> bool
+    @objc("isRedoing") fn redoing(manager:Cocoa) -> bool
+    @objc("beginUndoGrouping") fn begin(manager:Cocoa)
+    @objc("endUndoGrouping") fn end(manager:Cocoa)
+    @objc("objectForKey:") fn lookup(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("unsignedIntegerValue") fn number(obj:Cocoa) -> u64
+    @objc_class("NSMutableDictionary") fn dict_class() -> Cocoa
+    @objc("dictionary") fn dict(cls:Cocoa) -> Cocoa
+    @objc("setObject:forKey:") fn put(dict:Cocoa,value:Cocoa,key:Cocoa)
+    @objc_class("NSNumber") fn number_class() -> Cocoa
+    @objc("numberWithUnsignedLongLong:") fn integer(cls:Cocoa,n:u64) -> Cocoa
+    @objc("setNeedsDisplay:") fn invalidate(view:Cocoa,dirty:bool)
+    fn register(move range:CocoaRange,old:Cocoa,move selection:CocoaRange) = "fullbleed_register_edit"
+    fn updating(value:bool) = "fullbleed_updating"
+    fn reindex(undo:bool) -> Cocoa = "fullbleed_reindex"
+    fn cursor(pos:u64) -> CocoaRange = "fullbleed_line_column"
+    fn quick() = "fullbleed_update_quick"
+    fn draw() = "fullbleed_redraw"
+    fn click_image(key:Cocoa) = "fullbleed_click_image"
+    fn language(start:u64) = "fullbleed_choose_language"
+    fn link(url:Cocoa) = "fullbleed_open_link"
+    fn enqueue(event:Cocoa) = "fullbleed_enqueue"
+}
+
+@derive(Copy)
+priv struct EditorViews {
+    source:Cocoa
+    page:Cocoa
+    history:Cocoa
+    generation:Cocoa
+    visible:bool
+    visual:bool
+    fresh:bool
+}
+
+priv fn clipped_range(r:CocoaRange,n:u64) -> CocoaRange {
+    let start=std.num.min(r.start,n)
+    CocoaRange {start,length:std.num.min(r.length,n-start)}
+}
+
+priv fn translated_range(r:CocoaRange,spans:[u64],fences:[u64],to_source:bool) -> CocoaRange {
+    let raw:Vec<u64> =[r.start,r.length]
+    map_range(spans,fences,mut raw,to_source)
+    CocoaRange {start:raw[0],length:raw[1]}
+}
+
+priv fn post_editor(v:EditorViews,op:str,text:Cocoa,line:u64,column:u64) needs {EditorKit,Foundation} {
+    let event=EditorKit.dict(EditorKit.dict_class())
+    EditorKit.put(event,ns(op),ns("op"))
+    EditorKit.put(event,v.generation,ns("generation"))
+    if text.raw!=0 {EditorKit.put(event,text,ns("text"))}
+    if op=="change" || op=="cursor" || op=="disclosure" {
+        let numbers=EditorKit.number_class()
+        EditorKit.put(event,EditorKit.integer(numbers,line),ns("line"))
+        if column>0 {EditorKit.put(event,EditorKit.integer(numbers,column),ns("column"))}
+    }
+    EditorKit.enqueue(event)
+}
+
+priv fn editor_notice(v:EditorViews,changed:bool,undo:bool) needs {EditorKit,Foundation} {
+    let text=if changed {EditorKit.reindex(undo)} else {Cocoa {}}
+    let pos=EditorKit.cursor(EditorKit.selected(v.source).start)
+    EditorKit.invalidate(v.source,true)
+    post_editor(v,if changed {"change"} else {"cursor"},text,pos.start+1,pos.length+1)
+}
+
+priv fn select_text(v:EditorViews,range:CocoaRange,reveal:bool,spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+    let r=clipped_range(range,EditorKit.length(EditorKit.string(v.source)))
+    EditorKit.updating(true)
+    EditorKit.select(v.source,r)
+    if v.visual && v.fresh {
+        let mapped=translated_range(r,spans,fences,false)
+        EditorKit.select(v.page,clipped_range(mapped,EditorKit.length(EditorKit.string(v.page))))
+    }
+    if reveal {EditorKit.reveal(v.source,r)}
+    EditorKit.updating(false)
+    editor_notice(v,false,false)
+}
+
+priv fn remember_edit(manager:Cocoa,range:CocoaRange,old:Cocoa,selection:CocoaRange) needs {EditorKit} {
+    if manager.raw==0 {return}
+    let group=!EditorKit.undoing(manager) && !EditorKit.redoing(manager)
+    if group {EditorKit.begin(manager)}
+    EditorKit.register(range,old,selection)
+    if group {EditorKit.end(manager)}
+}
+
+@export("fullbleed_remember_edit")
+pub fn save_undo(manager:u64,move range:CocoaRange,old:Cocoa,move selection:CocoaRange) {
+    provide {EditorKit} {remember_edit(Cocoa {raw:manager},range,old,selection)}
+}
+
+priv fn edit_text(v:EditorViews,r:CocoaRange,input:Cocoa,selection:CocoaRange,mut draft:[u64]) needs {EditorKit,Foundation} {
+    let current=EditorKit.string(v.source)
+    let total=EditorKit.length(current)
+    if r.start>total || r.length>total-r.start || input.raw==0 {return}
+    let undo=CocoaRange {start:r.start,length:EditorKit.length(input)}
+    remember_edit(v.history,undo,EditorKit.substring(current,r),EditorKit.selected(v.source))
+    let before=if draft[header_slot]==no_fence {no_fence} else {EditorKit.line(current,r).start}
+    EditorKit.updating(true)
+    EditorKit.replace(EditorKit.storage(v.source),r,input)
+    let updated=EditorKit.string(v.source)
+    EditorKit.select(v.source,clipped_range(selection,EditorKit.length(updated)))
+    let selected=EditorKit.selected(v.source)
+    if before!=no_fence {
+        let line=EditorKit.line(updated,selected)
+        let header=cocoa_text(EditorKit.substring(updated,line))
+        draft[header_slot]=edited_header(draft[header_slot],before,line.start,header)
+    }
+    EditorKit.updating(false)
+    editor_notice(v,true,false)
+    if v.visible && EditorKit.window(v.source) is .Some(window) {
+        if EditorKit.active(window) {EditorKit.reveal(v.source,selected)}
+    }
+}
+
+priv fn apply_visual(v:EditorViews,change:Change,moving:bool,reveal:bool,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+    let caret=CocoaRange {start:change.caret,length:change.selected}
+    if !moving {
+        edit_text(v,CocoaRange {start:change.start,length:change.length},ns(change.text),caret,mut draft)
+        return
+    }
+    select_text(v,caret,reveal,spans,fences)
+    EditorKit.draw()
+    EditorKit.reveal(v.page,EditorKit.selected(v.page))
+}
+
+priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+    let selection=EditorKit.selected(v.source)
+    let source=EditorKit.string(v.source)
+    let length=EditorKit.length(input)
+    let range:Vec<u64> =[r.start,r.length]
+    if !visual_target(spans,fences,mut range,v.fresh,length>0,EditorKit.selected(v.page).start,
+        EditorKit.length(EditorKit.string(v.page)),selection.start,selection.length,EditorKit.length(source)) {return}
+    let raw=CocoaRange {start:range[0],length:range[1]}
+    // Most keystrokes can directly replace the mapped range without copying a line.
+    if raw.length==0 && length>0 && length<=3 {
+        let key=cocoa_text(input)
+        if key=="\n" || key.starts_with("`") {
+            let line=EditorKit.line(source,raw)
+            let row=cocoa_text(EditorKit.substring(source,line))
+            if visual_key(row,key,line.start,raw.start,line.start==draft[header_slot],fences) is .Some(plan) {
+                let moving=accept_visual_key(mut draft,plan,line.start)
+                apply_visual(v,plan.change,moving,false,mut draft,spans,fences)
+                return
+            }
+        }
+    }
+    draft[completion_slot]=1
+    edit_text(v,raw,input,CocoaRange {start:raw.start+length},mut draft)
+}
+
+priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+    let kind=cocoa_text(EditorKit.lookup(action,ns("kind")) ?? Cocoa {})
+    let arg=EditorKit.lookup(action,ns("arg")) ?? ns("")
+    let start=if EditorKit.lookup(action,ns("start")) is .Some(n) {EditorKit.number(n)} else {0u64}
+    match kind {
+        "image" => {EditorKit.click_image(arg);EditorKit.draw()}
+        "details" => post_editor(v,"disclosure",Cocoa {},start,0)
+        "task" => {
+            if v.fresh && start<EditorKit.length(EditorKit.string(v.source)) {
+                edit_text(v,CocoaRange {start,length:1},arg,EditorKit.selected(v.source),mut draft)
+            }
+        }
+        "language" => EditorKit.language(start)
+        "anchor" => post_editor(v,"anchor",arg,0,0)
+        "link" => EditorKit.link(arg)
+        _ => {
+            select_text(v,CocoaRange {start},true,spans,fences)
+            post_editor(v,"write",Cocoa {},0,0)
+        }
+    }
+}
+
+@export("fullbleed_editor_event")
+pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange,source:Cocoa,shown:Cocoa,
+    manager:u64,previous:u64,generation:Cocoa,visible:bool,visual:bool,fresh:bool,mut draft:[u64],spans:[u64],fences:[u64]) {
+    if draft.len()!=3 {return}
+    let v=EditorViews {source,page:shown,history:Cocoa {raw:manager},generation,visible,visual,fresh}
+    let arg=Cocoa {raw:payload}
+    provide {EditorKit,Foundation} {
+        let name=cocoa_text(op)
+        match name {
+            "reveal" | "select" => select_text(v,r,name=="reveal",spans,fences)
+            "edit" => edit_text(v,r,arg,after,mut draft)
+            "input" => type_visual(v,r,arg,mut draft,spans,fences)
+            "hit" => {if payload!=0 {editor_hit(v,arg,mut draft,spans,fences)}}
+            "exit" => {
+                let source=cocoa_text(EditorKit.string(v.source))
+                if exit_fence(source,r.start+r.length,after.start) is .Some(change) {
+                    draft[diagram_slot]=no_fence
+                    apply_visual(v,change,change.text.is_empty(),true,mut draft,spans,fences)
+                }
+            }
+            "selection" => {
+                if payload==shown.raw {
+                    if !visual || !fresh {return}
+                    let raw=translated_range(EditorKit.selected(shown),spans,fences,true)
+                    select_text(v,raw,false,spans,fences)
+                    if draft[header_slot]!=no_fence || draft[diagram_slot]!=no_fence {
+                        let line=EditorKit.line(EditorKit.string(source),raw)
+                        if visual_selection(mut draft,fences,line.start,raw.start) {EditorKit.draw()}
+                    }
+                } else if previous!=0 && EditorKit.equal(Cocoa {raw:previous},EditorKit.string(source)) {
+                    editor_notice(v,false,false)
+                }
+            }
+            "change" => {
+                if payload!=source.raw || EditorKit.marked(source) {return}
+                if previous!=0 && EditorKit.equal(Cocoa {raw:previous},EditorKit.string(source)) {return}
+                editor_notice(v,true,true)
+                EditorKit.quick()
+            }
+            _ => {}
+        }
+    }
+}
+
+test "native line and substring ranges use UTF-16 through the editor bridge" {
+    provide {EditorKit,Foundation} {
+        let text=ns("🩸a\neditor")
+        let line=EditorKit.line(text,CocoaRange {start:5})
+        assert line.start==4 && line.length==6
+        assert cocoa_text(EditorKit.substring(text,line))=="editor"
+        let clipped=clipped_range(CocoaRange {start:8,length:7},EditorKit.length(text))
+        assert clipped.start==8 && clipped.length==2
+    }
+}

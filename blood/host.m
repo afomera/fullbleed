@@ -408,3 +408,4 @@ NSString *fullbleed_string(STR(value)) NS_RETURNS_NOT_RETAINED;
 NSString *fullbleed_string(STR(value)){return READ(value);}
 Key fullbleed_string_size(NSString *s){return [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding];}
 void fullbleed_string_copy(NSString *s,void *out,size_t n){[s getBytes:out maxLength:n usedLength:NULL encoding:NSUTF8StringEncoding options:0 range:NSMakeRange(0,s.length) remainingRange:NULL];}
+void fullbleed_enqueue(id event){enqueue(event);}

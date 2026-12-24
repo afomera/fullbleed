@@ -1,121 +1,53 @@
-static void notifyEditor(BOOL change){
+extern void fullbleed_editor_event(NSString *,NSRange,id,NSRange,NSTextView *,NSTextView *,NSUndoManager *,
+    NSString *,NSNumber *,bool,bool,bool,Key *,size_t,const Key *,size_t,const Key *,size_t);
+static void editorEvent(NSString *op,NSRange r,id value,NSRange after){
     if(updating || !generation)return;
-    if(change){
-        revision=NSUUID.UUID.UUIDString;
-        page=nil;
-    }
-    NSUInteger pos=sourceText.selectedRange.location,line=lineAt(pos);
-    [sourceText setNeedsDisplay:YES];
-    NSMutableDictionary *event=[@{@"op":change?@"change":@"cursor",@"line":@(line+1),
-        @"column":@(1+pos-startOfLine(sourceText.starts,line)),@"generation":generation} mutableCopy];
-    if(change)event[@"text"]=lastSource;
-    enqueue(event);
+    fullbleed_editor_event(op,r,value,after,sourceText,pageText,history,lastSource,generation,
+        !sourceScroll.hidden,visual(),page!=nil,visualDraft,DraftCount,DISPLAY_SPANS);
 }
-static void selectSource(NSRange range,BOOL reveal){
-    updating=YES;
-    NSRange r=safeRange(range,sourceText.string.length);
-    sourceText.selectedRange=r;
-    if(visual() && page)pageText.selectedRange=safeRange(mapped(r,NO),pageText.string.length);
-    if(reveal) [sourceText scrollRangeToVisible:r];
-    updating=NO;
-    notifyEditor(NO);
-}
-static void rememberEdit(NSRange range,NSString *old,NSRange selection){
-    BOOL group=!history.isUndoing && !history.isRedoing;
-    if(group)[history beginUndoGrouping];
-    [history registerUndoWithTarget:sourceText handler:^(NativeText *target){
-        edit(range,old,selection);
-    }];
-    if(group)[history endUndoGrouping];
-}
-static void edit(NSRange range,NSString *replacement,NSRange selected){
-    if(NSMaxRange(range)>sourceText.string.length)return;
-    NSString *before=[sourceText.string substringWithRange:range];
-    rememberEdit(NSMakeRange(range.location,replacement.length),before,sourceText.selectedRange);
-    NSUInteger lineBefore=visualDraft[HeaderOffset]==NSNotFound?NSNotFound:[sourceText.string lineRangeForRange:range].location;
-    updating=YES;
-    [sourceText.textStorage replaceCharactersInRange:range withString:replacement];
-    sourceText.selectedRange=safeRange(selected,sourceText.string.length);
-    if(lineBefore!=NSNotFound){
-        extern Key fullbleed_visual_header(Key,Key,Key,STR(line));
-        NSRange line=[sourceText.string lineRangeForRange:sourceText.selectedRange];
-        NSString *header=[sourceText.string substringWithRange:line];
-        visualDraft[HeaderOffset]=fullbleed_visual_header(visualDraft[HeaderOffset],lineBefore,line.location,FB_TEXT(header));
-    }
-    updating=NO;
-    indexLines(NO);
-    notifyEditor(YES);
-    if(sourceText.window.isKeyWindow && !sourceScroll.hidden)[sourceText scrollRangeToVisible:sourceText.selectedRange];
-}
-static void insertAt(NSRange r,NSString *text){
-    edit(r,text,NSMakeRange(r.location+text.length,0));
-}
-extern Key fullbleed_exit_fence(STR(source),Key,Key);
+static const NSRange caret={0,0};
+static void selectSource(NSRange r,BOOL reveal){editorEvent(reveal?@"reveal":@"select",r,nil,caret);}
+static void edit(NSRange r,NSString *text,NSRange selected){editorEvent(@"edit",r,text,selected);}
+static void insertAt(NSRange r,NSString *text){edit(r,text,NSMakeRange(r.location+text.length,0));}
 static void exitBlock(NSDictionary *card){
-    NSDictionary *plan=bloodJSON(fullbleed_exit_fence(FB_TEXT(sourceText.string),
-        NSMaxRange([card[@"source"] rangeValue]),[card[@"fence"] unsignedIntegerValue]));
-    if(!plan)return;
-    visualDraft[DiagramOffset]=NSNotFound;
-    if([plan[@"text"] length])applyChange(plan);
-    else {
-        selectSource(NSMakeRange([plan[@"caret"] unsignedIntegerValue],0),YES);
-        drawPage();
-        [pageText scrollRangeToVisible:pageText.selectedRange];
-    }
+    editorEvent(@"exit",[card[@"source"] rangeValue],nil,NSMakeRange([card[@"fence"] unsignedIntegerValue],0));
 }
-extern bool fullbleed_visual_input(STR(row),STR(input),Key,Key,Key *,size_t,const Key *,size_t);
-extern bool fullbleed_visual_selection(Key *,size_t,const Key *,size_t,Key,Key);
-extern bool fullbleed_visual_target(const Key *,size_t,const Key *,size_t,Key *,size_t,bool,bool,Key,Key,Key,Key,Key);
-void fullbleed_visual_apply(Key start,Key length,STR(text),Key caret,bool moveOnly){
-    if(!moveOnly){edit(NSMakeRange(start,length),READ(text),NSMakeRange(caret,0));return;}
-    selectSource(NSMakeRange(caret,0),NO);
-    drawPage();
-    [pageText scrollRangeToVisible:pageText.selectedRange];
+static void hit(NSDictionary *action){editorEvent(@"hit",caret,action,caret);}
+extern void fullbleed_remember_edit(NSUndoManager *,NSRange,NSString *,NSRange);
+static void rememberEdit(NSRange r,NSString *old,NSRange selection){fullbleed_remember_edit(history,r,old,selection);}
+void fullbleed_register_edit(NSRange r,NSString *old,NSRange selection){
+    [history registerUndoWithTarget:sourceText handler:^(NativeText *target){edit(r,old,selection);}];
 }
-static void visualInput(NSTextView *view,NSRange r,NSString *input){
-    NSRange selection=sourceText.selectedRange;
-    Key range[]={r.location,r.length};
-    if(!fullbleed_visual_target(DISPLAY_SPANS,range,2,page!=nil,input.length>0,
-        view.selectedRange.location,view.string.length,selection.location,selection.length,sourceText.string.length))return;
-    NSRange raw=NSMakeRange(range[0],range[1]);
-    // Avoid copying a whole line for ordinary typing or paste.
-    if(!raw.length && input.length && input.length<=3 && ([input isEqual:@"\n"] || [input characterAtIndex:0]=='`')){
-        NSRange line=[sourceText.string lineRangeForRange:raw];
-        NSString *row=[sourceText.string substringWithRange:line];
-        if(fullbleed_visual_input(FB_TEXT(row),FB_TEXT(input),line.location,raw.location,
-            visualDraft,DraftCount,fences.bytes,fences.length/sizeof(Key)))return;
-    }
-    visualDraft[CompletionPending]=1;
-    insertAt(raw,input);
+void fullbleed_updating(bool value){updating=value;}
+NSString *fullbleed_reindex(bool undo){
+    indexLines(undo);
+    revision=NSUUID.UUID.UUIDString;
+    page=nil;
+    return lastSource;
+}
+void fullbleed_update_quick(void){updateQuick();}
+void fullbleed_redraw(void){drawPage();}
+void fullbleed_choose_language(Key start){chooseLanguage(start);}
+void fullbleed_open_link(NSString *url){external([NSURL URLWithString:url]);}
+void fullbleed_click_image(NSString *url){
+    FBPictureSlot result={0};
+    documentPicture(&result,url,@"",YES);
+}
+NSRange fullbleed_line_column(Key pos){
+    Key line=lineAt(pos);
+    return NSMakeRange(line,pos-startOfLine(sourceText.starts,line));
 }
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
 @end
 static EditorDelegate *editorDelegate;
 @implementation EditorDelegate
-- (void)textViewDidChangeSelection:(NSNotification *)n {
-    if(updating || !generation)return;
-    if(n.object==pageText){
-        if(visual() && page){
-            NSRange raw=mapped(pageText.selectedRange,YES);
-            selectSource(raw,NO);
-            if((visualDraft[HeaderOffset]!=NSNotFound || visualDraft[DiagramOffset]!=NSNotFound) &&
-                fullbleed_visual_selection(visualDraft,DraftCount,fences.bytes,fences.length/sizeof(Key),
-                    [sourceText.string lineRangeForRange:raw].location,raw.location))drawPage();
-        }
-    } else if([lastSource isEqual:sourceText.string]) notifyEditor(NO);
-}
+- (void)textViewDidChangeSelection:(NSNotification *)n {editorEvent(@"selection",caret,n.object,caret);}
 - (BOOL)textView:(NSTextView *)v shouldChangeTextInRange:(NSRange)r replacementString:(NSString *)text {
     if(updating || v==sourceText || !text)return YES;
-    if(visual())visualInput(v,r,text);
+    if(visual())editorEvent(@"input",r,text,caret);
     return NO;
 }
-- (void)textDidChange:(NSNotification *)n {
-    if(updating || !generation || n.object!=sourceText || sourceText.hasMarkedText)return;
-    if([lastSource isEqual:sourceText.string])return;
-    indexLines(YES);
-    notifyEditor(YES);
-    updateQuick();
-}
+- (void)textDidChange:(NSNotification *)n {editorEvent(@"change",caret,n.object,caret);}
 - (void)scrolled:(NSNotification *)n {
     if(!updating)updatePickerAnchor();
     scrollSync(n.object==sourceScroll.contentView?sourceScroll:pageScroll);
@@ -128,24 +60,6 @@ static EditorDelegate *editorDelegate;
 }
 - (void)reflow {drawPage();}
 @end
-
-static void hit(NSDictionary *action){
-    NSString *kind=action[@"kind"],*arg=action[@"arg"];
-    NSUInteger start=[action[@"start"] unsignedIntegerValue];
-    if([kind isEqual:@"image"]){
-        FBPictureSlot result={0};documentPicture(&result,arg,@"",YES);drawPage();
-    }else if([kind isEqual:@"details"]){
-        enqueue(@{@"op":@"disclosure",@"line":@(start),@"generation":generation});
-    }else if([kind isEqual:@"task"]){
-        if(page && start<sourceText.string.length)edit(NSMakeRange(start,1),arg,sourceText.selectedRange);
-    }else if([kind isEqual:@"language"])chooseLanguage(start);
-    else if([kind isEqual:@"anchor"])enqueue(@{@"op":@"anchor",@"text":arg,@"generation":generation});
-    else if([kind isEqual:@"link"])external([NSURL URLWithString:arg]);
-    else {
-        selectSource(NSMakeRange(start,0),YES);
-        enqueue(@{@"op":@"write"});
-    }
-}
 
 #include "picker.m"
 
