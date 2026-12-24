@@ -87,7 +87,7 @@ priv extern service Typesetter {
     @objc_class("NSCursor") fn cursors() -> Cocoa
     @objc("pointingHandCursor") fn hand(cls:Cocoa) -> Cocoa
     fn keycap(label:Cocoa,attrs:Cocoa,width:f64,y:f64) -> Cocoa = "fullbleed_keycap"
-    fn mapping(spans:[u64],fences:[u64]) = "fullbleed_mapping"
+    fn mapping(spans:Cocoa,fences:Cocoa) = "fullbleed_mapping"
 }
 
 priv fn inset_text(view:Cocoa,w:f64,h:f64) needs {Typesetter} {
@@ -296,7 +296,8 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
         let code=if card.code {ns(p.runs[i].text)} else {Cocoa {}}
         install_card(cards,record,range,source,body,code,card.fence==header)
     }
-    Typesetter.mapping(spans,fences)
+    let data=LineIndex.data_class()
+    Typesetter.mapping(LineIndex.data(data,spans,8*spans.len()),LineIndex.data(data,fences,8*fences.len()))
 }
 
 priv fn clamped_range(range:CocoaRange,length:u64) -> CocoaRange {
@@ -362,7 +363,7 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
     Typesetter.typing(e.preview,text_attrs(text_font(16.0*z,0.0,false,false),tone("ink"),Cocoa {},s.style,Cocoa {},false,false,0))
     if keep_top && clip_bounds(e.reader).y!=0.0 {Editor.scroll(Editor.content(e.reader),CocoaPoint {})}
     Typesetter.redraw(e.source,true)
-    Mac.did_render()
+    did_render()
     if visual && (reveal || e.reveal) {reveal_preview()}
 }
 

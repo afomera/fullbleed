@@ -1,5 +1,18 @@
 #include "controls.m"
-static void testInactive(void){
+static Key testHost;
+static NSString *testContextChoice;
+extern Key blood_ui_post_event(Key,Key,Key,int64_t,int64_t);
+extern NSArray *fullbleed_local_themes(void);
+extern NSDictionary *fullbleed_gallery_offer(NSString *,NSDictionary *,NSWindow *);
+extern NSDictionary *fullbleed_gallery(void);
+void fullbleed_begin_menu(NSMenu *menu){
+    if(!testContextChoice)return;
+    NSInteger index=[menu indexOfItemWithTitle:testContextChoice];
+    testContextChoice=nil;
+    if(index>=0)[menu performActionForItemAtIndex:index];
+}
+static void testInactive(Key host){
+    testHost=host;
     if(NSApp.active){fprintf(stderr,"TEST FAIL offscreen app already active\n");_exit(1);}
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
         usingBlock:^(NSNotification *note){
@@ -15,8 +28,8 @@ static void exitBlock(NSDictionary *card){editorEvent(@"exit",caret,card,caret);
 static void hit(NSDictionary *action){editorEvent(@"hit",caret,action,caret);}
 extern NSRect fullbleed_badge_bounds(id,id);
 extern NSDictionary *fullbleed_hit(id,double,double,double,bool);
-static NSDictionary *previewAction(NSPoint pt){return fullbleed_hit(pageText,pt.x,pt.y,zoom,visual());}
-static NSDictionary *galleryTheme(NSString *url){return [galleryOffer(url)[@"palettes"] firstObject];}
+static NSDictionary *previewAction(NSPoint pt){return fullbleed_hit(pageText,pt.x,pt.y,geometry.zoom,visual());}
+static NSDictionary *galleryTheme(NSString *url){return [fullbleed_gallery_offer(url,fullbleed_gallery(),nil)[@"palettes"] firstObject];}
 static void applyGalleryTheme(NSDictionary *entry){enqueue(@{@"op":@"installThemes",@"themes":@[entry]});}
 static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":fullbleed_local_themes(),@"dark":@(fullbleed_dark())});}
 #include "scroll.m"
@@ -88,7 +101,7 @@ static void languageKey(NSString *text,NSUInteger code){
 // Runs in an isolated offscreen process with a disposable file and preferences.
 static void smoke(int step){
     if(!testing)return;
-    if(queue.count || !pageReady || needsLayout || (captureAck && ![NSFileManager.defaultManager fileExistsAtPath:captureAck])){
+    if([sessionState[@"events"] count] || !pageReady || needsLayout || (captureAck && ![NSFileManager.defaultManager fileExistsAtPath:captureAck])){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,75*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(step);});
         return;
     }
@@ -186,7 +199,7 @@ static void smoke(int step){
             [window setContentSize:size];ACT(@"split");break;
         case 14: ACT(@"vertical");break;
         case 15:
-            CHECK(pageScroll.frame.size.height+sourceScroll.frame.size.height==slot.size.height,"stacked split");
+            CHECK(pageScroll.frame.size.height+sourceScroll.frame.size.height==geometry.slot.size.height,"stacked split");
             ACT(@"detachWrite");break;
         case 16:
             CHECK(sourceScroll.window==floating && pageScroll.window==window,"detach");
@@ -220,7 +233,7 @@ static void smoke(int step){
         case 22:{
             CHECK([s containsString:@"```ruby"],"language choice");
             NSUInteger pos=[s rangeOfString:@"- [ ] Check"].location;
-            hit([pageText.textStorage attribute:@"FBAction" atIndex:mapped(NSMakeRange(pos,0),NO).location effectiveRange:nil]);break;
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:fullbleed_preview_range(NSMakeRange(pos,0)).location effectiveRange:nil]);break;
         }
         case 23:CHECK([s containsString:@"[x] Check"],"task toggle");ACT(@"save");break;
         case 24:testSettings(@"open");testSettings(@"Shortcuts");break;
@@ -250,13 +263,13 @@ static void smoke(int step){
         case 35:SHOT("editor");break;
         case 36:testSettings(@"numbers");break;
         case 37:{
-            CHECK(sourceText.textContainerInset.width==20*zoom && [preferences[@"code_numbers"] boolValue],"hide source numbers independently");
+            CHECK(sourceText.textContainerInset.width==20*geometry.zoom && [preferences[@"code_numbers"] boolValue],"hide source numbers independently");
             testSettings(@"code_numbers");break;
         }
         case 38:{
             NSUInteger i=[pageText.cards.firstObject[@"body"] rangeValue].location;
             NSParagraphStyle *style=[pageText.textStorage attribute:NSParagraphStyleAttributeName atIndex:i effectiveRange:nil];
-            CHECK(style.headIndent==12*zoom && ![preferences[@"code_numbers"] boolValue],"code gutter collapses");
+            CHECK(style.headIndent==12*geometry.zoom && ![preferences[@"code_numbers"] boolValue],"code gutter collapses");
             testSettings(@"close");SHOT("visual-no-numbers");break;
         }
         case 39: CHECK([preferences[@"slash"] boolValue],"slash enabled by default");testSettings(@"open");testSettings(@"Editor");testSettings(@"slash");break;
@@ -285,41 +298,41 @@ static void smoke(int step){
         case 49:CHECK([json(data(quick))[@"first"] isEqual:@"callout:NOTE"],"note search");fullbleed_slash_event(false,36,0,0);break;
         case 50:CHECK([s hasSuffix:@"> [!NOTE]\n> "],"note inserted");ACT(@"split");break;
         case 51:{
-            int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(slot)+44;
-            int target=NSMinX(slot)+NSWidth(slot)*.6;
+            int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(geometry.slot)+44;
+            int target=NSMinX(geometry.slot)+NSWidth(geometry.slot)*.6;
             blood_ui_post_event(testHost,4,0,x*16,y*16);
             blood_ui_post_event(testHost,3,0,target*16,y*16);
             blood_ui_post_event(testHost,5,0,target*16,y*16);
             step=263;break;
         }
         case 264:{
-            CHECK(ratio==60 && [preferences[@"ratio"] intValue]==60,"drag split divider");
-            int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(slot)+44;
+            CHECK(geometry.ratio==60 && [preferences[@"ratio"] intValue]==60,"drag split divider");
+            int x=NSMaxX(sourceScroll.frame),y=NSHeight(window.contentView.bounds)-NSMaxY(geometry.slot)+44;
             sidebarClick(x,y);sidebarClick(x,y);break;
         }
         case 265:{
-            CHECK(ratio==50 && [preferences[@"ratio"] intValue]==50,"double click to balance");
+            CHECK(geometry.ratio==50 && [preferences[@"ratio"] intValue]==50,"double click to balance");
             testContextChoice=@"Preview on Left";
-            sidebarClick(NSMidX(slot),NSHeight(window.contentView.bounds)-NSMidY(slot));break;
+            sidebarClick(NSMidX(geometry.slot),NSHeight(window.contentView.bounds)-NSMidY(geometry.slot));break;
         }
         case 266:{
-            CHECK(reverse && !stacked && !testContextChoice,"choose preview position from grip");
+            CHECK(geometry.reverse && !geometry.stacked && !testContextChoice,"choose preview position from grip");
             testContextChoice=@"Preview on Right";
-            sidebarClick(NSMidX(slot),NSHeight(window.contentView.bounds)-NSMidY(slot));break;
+            sidebarClick(NSMidX(geometry.slot),NSHeight(window.contentView.bounds)-NSMidY(geometry.slot));break;
         }
         case 267:{
-            CHECK(!reverse && !stacked && !testContextChoice,"restore preview position from grip");
+            CHECK(!geometry.reverse && !geometry.stacked && !testContextChoice,"restore preview position from grip");
             step=51;
-            int x=NSMidX(slot),y=NSHeight(window.contentView.bounds)-NSMidY(slot);
+            int x=NSMidX(geometry.slot),y=NSHeight(window.contentView.bounds)-NSMidY(geometry.slot);
             blood_ui_post_event(testHost,4,0,x*16,y*16);
-            blood_ui_post_event(testHost,3,0,x*16,(NSHeight(window.contentView.bounds)-NSMinY(slot)-8)*16);
+            blood_ui_post_event(testHost,3,0,x*16,(NSHeight(window.contentView.bounds)-NSMinY(geometry.slot)-8)*16);
             SHOT("drag");break;
         }
         case 52:{
-            blood_ui_post_event(testHost,5,0,NSMidX(slot)*16,(NSHeight(window.contentView.bounds)-NSMinY(slot)-8)*16);
+            blood_ui_post_event(testHost,5,0,NSMidX(geometry.slot)*16,(NSHeight(window.contentView.bounds)-NSMinY(geometry.slot)-8)*16);
             break;
         }
-        case 53:CHECK(stacked && !reverse && NSMaxY(pageScroll.frame)==NSMinY(sourceScroll.frame),"drag preview below");testSettings(@"open");testSettings(@"Panes");break;
+        case 53:CHECK(geometry.stacked && !geometry.reverse && NSMaxY(pageScroll.frame)==NSMinY(sourceScroll.frame),"drag preview below");testSettings(@"open");testSettings(@"Panes");break;
         case 54:SHOT("panes");break;
         case 55:testSettings(@"close");ACT(@"visual");break;
         case 56:
@@ -383,7 +396,7 @@ static void smoke(int step){
             break;
         case 70:
             CHECK([s containsString:@"\n```\n\n```\n\nThe **next paragraph**"],"paired fence before existing content");
-            CHECK(visualDraft[HeaderOffset]==10 && sourceText.selectedRange.location==13,"caret after opening ticks");
+            CHECK(visualDraft[0]==10 && sourceText.selectedRange.location==13,"caret after opening ticks");
             CHECK(pageText.cards.count==2 && [pageText.string containsString:@"YAML"],"separate YAML block");
             [pageText insertText:@"php" replacementRange:pageText.selectedRange];break;
         case 71:
@@ -392,7 +405,7 @@ static void smoke(int step){
         case 72:[pageText insertNewline:nil];break;
         case 73:{
             NSRange code=[pageText.cards.firstObject[@"source"] rangeValue];
-            CHECK(visualDraft[HeaderOffset]==NSNotFound && code.length==0 && sourceText.selectedRange.location==code.location,"Return enters existing blank line");
+            CHECK(visualDraft[0]==NSNotFound && code.length==0 && sourceText.selectedRange.location==code.location,"Return enters existing blank line");
             CHECK([pageText.string containsString:@"PHP"],"PHP capitalization");
             NSDictionary *names=artwork[@"languages"][@"titles"];
             CHECK([names[@"tsx"] isEqual:@"TSX"] && [names[@"yml"] isEqual:@"YAML"] && [names[@"graphql"] isEqual:@"GraphQL"],"catalog names");
@@ -426,7 +439,7 @@ static void smoke(int step){
         }
         case 87:[window setContentSize:NSMakeSize(840,640)];break;
         case 89:
-            CHECK(bottomInset==42,"bottom controls");
+            CHECK(geometry.bottom==42,"bottom controls");
             sidebarClick(42,619);break;
         case 90:
             CHECK(sourceScroll.hidden!=pageScroll.hidden,"Edit shows one editor");
@@ -460,7 +473,7 @@ static void smoke(int step){
             ACT(@"outline");ACT(@"visual");break;
         }
         case 96:
-            CHECK(leftInset==240 && rightInset==240 && NSWidth(slot)==window.contentView.bounds.size.width-480,"two sidebars");
+            CHECK(geometry.left==240 && geometry.right==240 && NSWidth(geometry.slot)==window.contentView.bounds.size.width-480,"two sidebars");
             sidebarClick(90,145);break;
         case 97:
             CHECK([folderState[@"plan"][@"expanded"] count]==4,"expand folder");
@@ -476,7 +489,7 @@ static void smoke(int step){
             step=97;break;
         }
         case 98:
-            CHECK(leftInset==268 && rightInset==218 && NSMinX(pageScroll.frame)==268,"resize sidebars");
+            CHECK(geometry.left==268 && geometry.right==218 && NSMinX(pageScroll.frame)==268,"resize sidebars");
             SHOT("locations");break;
         case 99:
             sidebarClick(100,207);break;
@@ -487,10 +500,10 @@ static void smoke(int step){
         case 102:
             sidebarClick(54,145);break;
         case 103:{
-            SHOT("folder-icons");sidebarClick(leftInset+5+205,100+44);step=249;break;
+            SHOT("folder-icons");sidebarClick(geometry.left+5+205,100+44);step=249;break;
         }
         case 250:{
-            sidebarClick(leftInset+5+140,100+107);break;
+            sidebarClick(geometry.left+5+140,100+107);break;
         }
         case 251:{
             NSString *path=[locations().firstObject stringByAppendingPathComponent:@"Notes"];
@@ -504,9 +517,7 @@ static void smoke(int step){
             CHECK([palette[@"dark"] boolValue] && !testContextChoice,"choose theme from menu");
             step=103;
             NSString *root=locations().firstObject;
-            extern Key fullbleed_location_rows(STR(plan));
-            NSData *plan=[NSJSONSerialization dataWithJSONObject:folderState[@"plan"] options:0 error:nil];
-            NSArray *rows=bloodJSON(fullbleed_location_rows(plan.bytes,plan.length));
+            NSArray *rows=fullbleed_location_rows(folderState[@"plan"]);
             CHECK([[rows valueForKey:@"path"] containsObject:[root stringByAppendingPathComponent:@"Notes/Reference.txt"]],"non-Markdown files visible");
             testContextChoice=@"Remove from Sidebar";
             enqueue(@{@"op":@"contextSidebar",@"line":@114});
@@ -514,10 +525,10 @@ static void smoke(int step){
         }
         case 104:
             CHECK(!locations().count && [NSFileManager.defaultManager fileExistsAtPath:pathForImages],"unpin preserves the file");
-            CHECK(NSWidth(slot)>=440 && rightInset>=184 && leftInset>=184,"protect editor width");
+            CHECK(NSWidth(geometry.slot)>=440 && geometry.right>=184 && geometry.left>=184,"protect editor width");
             ACT(@"sidebar");ACT(@"outline");break;
         case 105:
-            CHECK(NSWidth(slot)==840 && !leftInset && !rightInset,"hide both panels");
+            CHECK(NSWidth(geometry.slot)==840 && !geometry.left && !geometry.right,"hide both panels");
             fprintf(stderr,"TEST PASS\n");return;
         case 106:{
             NSString *shown=pageText.string;
@@ -538,10 +549,10 @@ static void smoke(int step){
             findType(@"Release-([0-9]+)");step=329;break;
         case 330:
             CHECK([findSnapshot[@"query"] isEqual:@"Release-([0-9]+)"] && ![findSnapshot[@"hits"] intValue],"literal match");
-            sidebarClick(NSMaxX(slot)-143,topInset+21);break;
+            sidebarClick(NSMaxX(geometry.slot)-143,geometry.top+21);break;
         case 331:
             CHECK([findSnapshot[@"hits"] intValue]==3,"case insensitive regex");
-            sidebarClick(NSMaxX(slot)-226,topInset+21);break;
+            sidebarClick(NSMaxX(geometry.slot)-226,geometry.top+21);break;
         case 332:
             CHECK([findSnapshot[@"hits"] intValue]==2,"case sensitive regex");
             SHOT("native-search");ACT(@"find");break;
@@ -552,10 +563,10 @@ static void smoke(int step){
             blood_ui_post_event(testHost,7,2,13,0);break;
         case 335:
             CHECK([findSnapshot[@"status"] isEqual:@"1 of 2"],"Shift-Return reverses");
-            sidebarClick(NSMinX(slot)+65,topInset+53);findType(@"Version $1");break;
+            sidebarClick(NSMinX(geometry.slot)+65,geometry.top+53);findType(@"Version $1");break;
         case 336:
             CHECK([findSnapshot[@"replacement"] isEqual:@"Version $1"],"replacement field");
-            sidebarClick(NSMaxX(slot)-90,topInset+53);break;
+            sidebarClick(NSMaxX(geometry.slot)-90,geometry.top+53);break;
         case 337:
             CHECK([s containsString:@"Version 12, release-18, Version 23"],"regex capture replacement");
             ACT(@"find");break;
@@ -620,7 +631,7 @@ static void smoke(int step){
         }
         case 125:ACT(@"sidebar");break;
         case 126:
-            CHECK(leftInset>0,"show settings sidebar");
+            CHECK(geometry.left>0,"show settings sidebar");
             SHOT("sidebar-settings");
             sidebarClick(26,(int)window.contentView.bounds.size.height-21);
             step=138;break;
@@ -776,7 +787,7 @@ static void smoke(int step){
             CHECK([appearance isEqual:@"Tokyo Night"] && [palette[@"editor"] isEqual:@"#1a1b26"],"apply theme");
             applyGalleryTheme(galleryTheme(@"fullbleed://theme/tokyo-night"));
             CHECK(fullbleed_local_themes().count==3,"repeat link");
-            offerTheme(@"fullbleed://theme/nord");break;
+            fullbleed_receive_link(@"fullbleed://theme/nord");break;
         }
         case 164:
             CHECK(window.attachedSheet,"second theme");
@@ -791,9 +802,9 @@ static void smoke(int step){
             SHOT("settings");step=199;break;
         case 200:
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
-            offerTheme(@"fullbleed://family/github?dark=nord");
+            fullbleed_receive_link(@"fullbleed://family/github?dark=nord");
             CHECK(!window.attachedSheet,"reject unknown family keys");
-            offerTheme(@"fullbleed://family/github");break;
+            fullbleed_receive_link(@"fullbleed://family/github");break;
         case 201:
             CHECK(window.attachedSheet && fullbleed_local_themes().count==3,"confirm family before installing");
             SHOT("family-confirm");break;
@@ -801,7 +812,7 @@ static void smoke(int step){
             [window endSheet:window.attachedSheet returnCode:NSAlertSecondButtonReturn];break;
         case 203:
             CHECK(fullbleed_local_themes().count==3 && [appearance isEqual:@"Tokyo Night"],"cancel family");
-            offerTheme(@"fullbleed://family/github");break;
+            fullbleed_receive_link(@"fullbleed://family/github");break;
         case 204:
             [window endSheet:window.attachedSheet returnCode:NSAlertFirstButtonReturn];break;
         case 205:
@@ -866,17 +877,17 @@ static void smoke(int step){
             SHOT("editor");break;
         case 173:testSettings(@"Panes");break;
         case 174:
-            CHECK(onSettingsPage(@"Panes") && !stacked && !reverse && !detached.length,"default split");
+            CHECK(onSettingsPage(@"Panes") && !geometry.stacked && !geometry.reverse && !detached.length,"default split");
             SHOT("panes");break;
         case 175:settingsInput(@"setting",@"position",2,0);break;
         case 176:
-            CHECK(stacked && reverse && [preferences[@"vertical"] boolValue] && [preferences[@"reverse"] boolValue],"preview above");
+            CHECK(geometry.stacked && geometry.reverse && [preferences[@"vertical"] boolValue] && [preferences[@"reverse"] boolValue],"preview above");
             settingsInput(@"setting",@"ratio",65,0);break;
         case 177:
-            CHECK(ratio==65 && [preferences[@"ratio"] integerValue]==65,"resize from settings");
+            CHECK(geometry.ratio==65 && [preferences[@"ratio"] integerValue]==65,"resize from settings");
             settingsInput(@"setting",@"ratio",50,0);break;
         case 178:
-            CHECK(ratio==50 && [preferences[@"ratio"] integerValue]==50,"balance from settings");
+            CHECK(geometry.ratio==50 && [preferences[@"ratio"] integerValue]==50,"balance from settings");
             testSettings(@"Shortcuts");break;
         case 179:
             CHECK(onSettingsPage(@"Shortcuts") && shortcutRows.count>0,"shortcut controls");
@@ -967,4 +978,9 @@ static void smoke(int step){
     #undef CHECK
     #undef ACT
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(step>=169?650:step>=84?1000:400)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(step+1);});
+}
+
+void fullbleed_test_shown(void){
+    fprintf(stderr,"WINDOW %ld\n",(long)window.windowNumber);
+    if(getenv("FULLBLEED_SMOKE"))dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{smoke(0);});
 }

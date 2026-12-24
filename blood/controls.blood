@@ -118,9 +118,9 @@ priv fn pattern_matches(mut f:FindBar,text:Cocoa) needs {SearchControls,Foundati
 
 @export("fullbleed_find_focus")
 pub fn find_input(open:bool) -> u64 {
-    provide {Controls,TextControls,SearchControls,PickerHost,Foundation} {
+    provide {Mac,Controls,TextControls,SearchControls,PickerHost,Foundation} {
         SearchControls.visibility(open)
-        let c=PickerHost.context()
+        let c=editor_controls()
         if !open {
             remove_highlights(c.source,c.page,c.background)
             let focus=if Controls.hidden(c.source_scroll) {c.page} else {c.source}
@@ -147,8 +147,8 @@ priv fn remove_highlights(source:Cocoa,page:Cocoa,key:Cocoa) needs {TextControls
     }
 }
 
-priv fn find_cursor(mut f:FindBar,body:str) -> u64 needs {TextControls,Foundation,PickerHost} {
-    let c=PickerHost.context()
+priv fn find_cursor(mut f:FindBar,body:str) -> u64 needs {Mac,TextControls,Foundation,PickerHost} {
+    let c=editor_controls()
     remove_highlights(c.source,c.page,c.background)
     f.revision=""
     if TextControls.composing(c.source) || !TextControls.equal(TextControls.string(c.source),ns(body)) {return std.u64.MAX}
@@ -156,7 +156,7 @@ priv fn find_cursor(mut f:FindBar,body:str) -> u64 needs {TextControls,Foundatio
     TextControls.selection(c.source).start
 }
 
-priv fn matches_current(f:FindBar) -> bool needs {TextControls,Foundation,PickerHost} {
-    let c=PickerHost.context()
+priv fn matches_current(f:FindBar) -> bool needs {Mac,TextControls,Foundation,PickerHost} {
+    let c=editor_controls()
     !f.revision.is_empty() && !TextControls.composing(c.source) && f.revision==cocoa_text(Cocoa {raw:c.revision})
 }

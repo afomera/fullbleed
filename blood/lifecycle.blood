@@ -31,7 +31,11 @@ priv fn prepare_application() -> Cocoa needs {Lifecycle,Mac,Foundation} {
     let testing=Foundation.get(env,ns("FULLBLEED_TEST")).is_some()
     let _=Foundation.application(if testing {Lifecycle.offscreen()} else {Foundation.application_class()})
     let bridge=temporary(Lifecycle.bridge())
-    let paths=Mac.prepare(bridge,testing)
+    let paths=Foundation.empty_array(Foundation.list_class())
+    let session=Mac.session()
+    Foundation.put(session,paths,ns("paths"))
+    Foundation.put(session,Foundation.empty_array(Foundation.list_class()),ns("events"))
+    Mac.prepare(bridge,testing)
     let manager=Lifecycle.manager(Lifecycle.events())
     // Apple event codes aevt/odoc and GURL/GURL.
     Lifecycle.listen(manager,bridge,Foundation.selector(c"openDocuments:reply:"),0x61657674,0x6f646f63)
@@ -53,14 +57,15 @@ priv fn route_file(path:Cocoa,launch:Cocoa,tab:bool) needs {Foundation,Mac} {
 }
 
 @export("fullbleed_open_file")
-pub fn receive_file(path:Cocoa,launch:Cocoa) {
-    provide {Foundation,Mac} {route_file(path,launch,false)}
+pub fn receive_file(path:Cocoa) {
+    provide {Foundation,Mac} {route_file(path,Foundation.get(Mac.session(),ns("paths")) ?? Cocoa {},false)}
 }
 
 @export("fullbleed_open_documents")
-pub fn receive_files(items:Cocoa,launch:Cocoa) {
+pub fn receive_files(items:Cocoa) {
     if items.raw==0 {return}
     provide {Foundation,Mac,Lifecycle} {
+        let launch=Foundation.get(Mac.session(),ns("paths")) ?? Cocoa {}
         let n=Lifecycle.count(items)
         if n<=0 {return}
         for i in 0..n.to_u64() {
@@ -71,7 +76,7 @@ pub fn receive_files(items:Cocoa,launch:Cocoa) {
     }
 }
 
-priv fn start_application(mut s:State,host:u64,files:Cocoa) -> bool needs {std.os.Libc,Lifecycle,Mac,Foundation} {
+priv fn start_application(mut s:State,host:u64,files:Cocoa) -> bool needs {std.os.Libc,Lifecycle,Mac,Foundation,ShortcutHost} {
     let bundle=Lifecycle.main_bundle(Lifecycle.bundles())
     let id=cocoa_text(Lifecycle.identifier(bundle) ?? Cocoa {})
     let store=Foundation.standard(Foundation.defaults_class())
@@ -80,7 +85,12 @@ priv fn start_application(mut s:State,host:u64,files:Cocoa) -> bool needs {std.o
     if access>0 && access<=2 {let _=set_agent_access(mut s,access)}
     let _=Lifecycle.mkdir(Lifecycle.shared(Lifecycle.managers()),folder,true,0,0)
     let paths=Foundation.pool(Lifecycle.copy(files))
-    let roots=Mac.start(host,setup,folder)
+    Foundation.put(Mac.session(),folder,ns("folder"))
+    Foundation.remove(Mac.session(),ns("paths"))
+    load_locations()
+    Mac.start(host,setup)
+    install_shortcuts()
+    let roots=location_roots()
     if Mac.testing() {Foundation.origin(Mac.desktop().window,CocoaPoint {x:-4000.0,y:-4000.0})}
     let dark=Mac.dark()
     Foundation.put(setup,ns("setup"),ns("op"))
@@ -101,10 +111,50 @@ priv fn next_event(mut dark:bool) -> Option<Event> needs {Lifecycle,Mac,Foundati
         put_flag(cmd,"dark",dark)
         Mac.enqueue(cmd)
     }
-    let queue=Mac.queue()
+    let queue=Foundation.get(Mac.session(),ns("events")) ?? return .None
     if Foundation.count(queue)==0 {return .None}
     let payload=json_string(Foundation.at(queue,0))
     Lifecycle.remove(queue,0)
     let event=std.json.decode<Event>(cocoa_text(payload)) ?? Event {op:"invalid"}
     .Some {value:move event}
+}
+
+// Deliver an early theme link only after pkg/ui has shown the first frame.
+// Keep the URL in the retained session until the window can host a sheet.
+@export("fullbleed_receive_link")
+pub fn receive_link(url:Cocoa) {
+    provide {Mac,Foundation,EditorKit} {
+        if url.raw==0 {return}
+        let n=EditorKit.length(url)
+        if n==0 || n>128 {return}
+        let session=Mac.session()
+        if Foundation.get(session,ns("shown")).is_none() {
+            Foundation.put(session,url,ns("pendingTheme"))
+            return
+        }
+        let _=Mac.offer(url,Mac.gallery(),Mac.desktop().window.raw)
+    }
+}
+
+priv fn show_application() needs {Mac,Foundation} {
+    if !Foundation.equal(Mac.desktop().mode,ns("start")) {Mac.focus_editor()}
+    let session=Mac.session()
+    put_flag(session,"shown",true)
+    if Foundation.get(session,ns("pendingTheme")) is .Some(url) {
+        let _=Mac.offer(url,Mac.gallery(),Mac.desktop().window.raw)
+        Foundation.remove(session,ns("pendingTheme"))
+    }
+    if Mac.testing() {Mac.test_shown()}
+}
+
+@export("fullbleed_load_theme")
+pub fn request_theme(bytes:[u8]) {
+    let name=std.text.from_utf8_slice(bytes) ?? return
+    provide {Mac,Foundation} {
+        let event=host_command("theme")
+        Foundation.put(event,if name.is_empty() {Mac.desktop().appearance} else {ns(name)},ns("text"))
+        Foundation.put(event,Mac.local_themes(),ns("themes"))
+        put_flag(event,"dark",Mac.dark())
+        Mac.enqueue(event)
+    }
 }

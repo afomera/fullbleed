@@ -48,7 +48,7 @@ static BOOL launchDemo(int step) {
         case 12:enqueue(@{@"op":@"visual"});break;
         case 13:{
             NSUInteger at=[s rangeOfString:@"- [ ] Review"].location;
-            hit([pageText.textStorage attribute:@"FBAction" atIndex:mapped(NSMakeRange(at,0),NO).location effectiveRange:nil]);
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:fullbleed_preview_range(NSMakeRange(at,0)).location effectiveRange:nil]);
             break;
         }
         case 14:{

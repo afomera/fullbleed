@@ -140,28 +140,48 @@ priv struct SlashSnapshot {
     count:u64
 }
 
-priv extern service SlashHost {
-    fn present(snapshot:[u8]) = "fullbleed_slash_present"
+// TextKit can deliver multiple keystrokes before the next Blood scene frame.
+// Publish the latest snapshot before enqueuing its matching popover event.
+@export("dismissQuick")
+pub fn dismiss_quick_host() {
+    provide {Mac,Foundation} {dismiss_quick()}
 }
 
-priv fn publish_slash(mut state:SlashSnapshot) needs {SlashHost} {
+priv fn dismiss_quick() needs {Mac,Foundation} {
+    let key=ns("quick")
+    if Foundation.get(Mac.session(),key).is_none() {return}
+    Foundation.remove(Mac.session(),key)
+    Mac.enqueue(cocoa_json("{\"op\":\"popover\"}"))
+}
+
+@export("quickKey")
+pub fn quick_key(event:Cocoa) -> bool {
+    provide {Mac,Foundation,ShortcutHost,PickerHost,TextControls,Controls,Anchors} {
+        Foundation.get(Mac.session(),ns("quick")).is_some() &&
+            route_slash(false,ShortcutHost.code(event).to_u64(),0.0,0.0)
+    }
+}
+
+priv fn publish_slash(mut state:SlashSnapshot) needs {Mac,Foundation} {
     let f=state.geometry.clone()
     overlay_frame(mut f.slice_mut(0,8),if state.popup.cols>0 {"grid"} else {"slash"},state.count)
     state.popup.x=f[0].to_f32()
     state.popup.y=(f[7]-f[1]-f[3]).to_f32()
-    SlashHost.present(std.json.encode(state))
+    let text=std.json.encode(state)
+    Foundation.put(Mac.session(),ns(text),ns("quick"))
+    Mac.enqueue(cocoa_json(text))
 }
 
 @export("updateQuick")
 pub fn update_quick() {
-    provide {Controls,TextControls,Anchors,Foundation,SlashHost,PickerHost,Mac} {
+    provide {Controls,TextControls,Anchors,Foundation,PickerHost,Mac} {
         let enabled=defaults_number(Mac.views().prefs,"slash")!=0
-        if (!enabled || !slash_open()) && PickerHost.context().quick!=0 {SlashHost.present("")}
+        if !enabled || !slash_open() {dismiss_quick()}
     }
 }
 
-priv fn slash_open() -> bool needs {Controls,TextControls,Anchors,Foundation,SlashHost,PickerHost} {
-    let c=PickerHost.context()
+priv fn slash_open() -> bool needs {Controls,TextControls,Anchors,Foundation,PickerHost,Mac} {
+    let c=editor_controls()
     let visual=cocoa_text(c.mode)=="visual"
     if !visual && Controls.hidden(c.source_scroll) {return false}
     let source=c.source
@@ -206,22 +226,22 @@ priv fn slash_open() -> bool needs {Controls,TextControls,Anchors,Foundation,Sla
 
 @export("fullbleed_slash_event")
 pub fn slash_event(point:bool,key:u64,x:f64,y:f64) -> bool {
-    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors,Mac} {route_slash(point,key,x,y)}
+    provide {Foundation,PickerHost,TextControls,Controls,Anchors,Mac} {route_slash(point,key,x,y)}
 }
 
 @export("fullbleed_quick_pointer")
 pub fn slash_pointer(x:f64,y:f64,grid:bool,commit:bool) {
-    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors,Mac} {
+    provide {Foundation,PickerHost,TextControls,Controls,Anchors,Mac} {
         if route_slash(true,if grid {2} else {1},x,y) && commit {let _=route_slash(false,36,0.0,0.0)}
     }
 }
 
-priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors,Mac} {
-    let c=PickerHost.context()
+priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,PickerHost,TextControls,Controls,Anchors,Mac} {
+    let c=editor_controls()
     if c.quick==0 {return false}
     let state=std.json.decode<SlashSnapshot>(cocoa_text(Cocoa {raw:c.quick})) ?? return false
     if c.revision==0 || state.version!=cocoa_text(Cocoa {raw:c.revision}) {
-        SlashHost.present("")
+        dismiss_quick()
         return false
     }
     if point && key!=0 && (key==2)!=(state.popup.cols>0) {return false}
@@ -235,7 +255,7 @@ priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,Sl
         publish_slash(mut state)
         return true
     }
-    SlashHost.present("")
+    dismiss_quick()
     if step.op=="leave" {return false}
     if step.op=="dismiss" {return true}
     if step.op=="fence" {select_language_at(state.start,units(line))}

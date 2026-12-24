@@ -17,24 +17,19 @@ static NSNumber *generation;
 static BOOL updating,syncing;
 static NSMutableDictionary *undoManagers;
 static NSUndoManager *history;
-static NSMutableData *ranges,*fences;
-static CGFloat zoom=1;
-// A freshly paired fence keeps its info string editable until Return.
-enum { HeaderOffset, DiagramOffset, CompletionPending, DraftCount };
-static Key visualDraft[DraftCount]={NSNotFound,NSNotFound,0};
-static void resetDraft(void){
-    visualDraft[HeaderOffset]=visualDraft[DiagramOffset]=NSNotFound;
-    visualDraft[CompletionPending]=0;
+static NSData *ranges,*fences;
+static Key visualDraft[3];
+void fullbleed_set_draft(Key header,Key diagram,bool pending){
+    visualDraft[0]=header;visualDraft[1]=diagram;visualDraft[2]=pending;
 }
 static NSColor *ink(NSString *key){return fullbleed_rgb(palette[key]?:@"#888888");}
 NSColor *fullbleed_ink(NSString *name){return ink(name);}
 static BOOL visual(void){return [mode isEqual:@"visual"];}
-void fullbleed_redraw(bool reveal){
-    needsLayout=YES;
-    revealAfterLayout|=reveal;
+void fullbleed_layout_state(bool ready,bool dirty,bool reveal){
+    pageReady=ready;needsLayout=dirty;revealAfterLayout=reveal;
 }
-bool fullbleed_needs_layout(void){return needsLayout && pageReady;}
-extern void updatePickerAnchor(void);
+void fullbleed_syncing(bool value){syncing=value;}
+extern void fullbleed_redraw(bool);
 static NSString *copied;
 extern void focusEditor(void);
 static NSPanel *imagePanel;
@@ -43,7 +38,10 @@ static NSCache *syntaxCache;
 extern Key fullbleed_line_at(const Key *,size_t,Key);
 Key fullbleed_find_line(NSData *lines,Key pos){return fullbleed_line_at(lines.bytes,lines.length/sizeof(Key),pos);}
 Key fullbleed_start_line(NSData *lines,Key i){return i<lines.length/sizeof(Key)?((const Key *)lines.bytes)[i]:0;}
+_Static_assert(sizeof(NSRange)==2*sizeof(Key),"TextKit requires 64-bit ranges");
+#define DISPLAY_SPANS ranges.bytes,ranges.length/sizeof(Key),fences.bytes,fences.length/sizeof(Key)
 #include "slash.m"
+#include "panes.m"
 extern void fullbleed_track_view(id,bool);
 extern bool fullbleed_pointer(id,id,bool,bool);
 @implementation NativeText
@@ -67,7 +65,7 @@ extern bool fullbleed_pointer(id,id,bool,bool);
 - (void)drawViewBackgroundInRect:(NSRect)rect {
     [super drawViewBackgroundInRect:rect];
     extern void fullbleed_background(NativeText *,const NSRect *,bool,NSData *,bool,NSDictionary *,NSString *,bool,double);
-    fullbleed_background(self,&rect,self.source,self.starts,visual(),preferences,copied,[palette[@"dark"] boolValue],zoom);
+    fullbleed_background(self,&rect,self.source,self.starts,visual(),preferences,copied,[palette[@"dark"] boolValue],geometry.zoom);
 }
 - (void)updateTrackingAreas{
     [super updateTrackingAreas];
@@ -93,82 +91,37 @@ void fullbleed_copied(NativeText *view,NSString *text){
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{copied=nil;[view setNeedsDisplay:YES];});
 }
 
-_Static_assert(sizeof(NSRange)==2*sizeof(Key),"TextKit requires 64-bit ranges");
-#define DISPLAY_SPANS ranges.bytes,ranges.length/sizeof(Key),fences.bytes,fences.length/sizeof(Key)
-static NSRange mapped(NSRange r,BOOL toSource){
-    extern void fullbleed_map_range(const Key *,size_t,const Key *,size_t,Key *,size_t,bool);
-    fullbleed_map_range(DISPLAY_SPANS,(Key *)&r,2,toSource);
-    return r;
-}
-#include "panes.m"
 #include "textkit.m"
 #include "editing.m"
 
 #include "scroller.m"
-extern NSScrollView *fullbleed_make_editor(id,bool);
-static void startEditor(void){
-    syntaxCache=[NSCache new];syntaxCache.totalCostLimit=8*1024*1024;syntaxCache.countLimit=256;
-    undoManagers=[NSMutableDictionary dictionary];editorDelegate=[EditorDelegate new];
-    sourceScroll=fullbleed_make_editor(editorDelegate,true);
-    pageScroll=fullbleed_make_editor(editorDelegate,false);
-    sourceText=sourceScroll.documentView;
-    pageText=pageScroll.documentView;
-    [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(scrolled:) name:NSViewBoundsDidChangeNotification object:sourceScroll.contentView];
-    [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(scrolled:) name:NSViewBoundsDidChangeNotification object:pageScroll.contentView];
-    [NSNotificationCenter.defaultCenter addObserver:editorDelegate selector:@selector(resized:) name:NSWindowDidResizeNotification object:nil];
+extern void startEditor(void);
+void fullbleed_attach_editor(id delegate,id cache,id managers,NSScrollView *source,NSScrollView *page){
+    editorDelegate=delegate;syntaxCache=cache;undoManagers=managers;
+    sourceScroll=source;pageScroll=page;
+    sourceText=source.documentView;pageText=page.documentView;
 }
 typedef struct {
-    __unsafe_unretained id source,preview,editor,reader,window,history,undoManagers,syntaxCache,imagePanel,preferences,revision;
+    __unsafe_unretained id source,preview,editor,reader,window,history,undoManagers,syntaxCache,imagePanel,preferences;
+    __unsafe_unretained id revision,path;
     Key tab;
     double zoom;
     bool visual,start,ready,reveal;
     Key header,diagram;
+    bool pending,dirty,updating,syncing;
 } EditorSurfaces;
 EditorSurfaces fullbleed_views(void){
-    return (EditorSurfaces){sourceText,pageText,sourceScroll,pageScroll,window,history,undoManagers,syntaxCache,imagePanel,preferences,revision,
-        generation.unsignedLongLongValue,zoom,visual(),[mode isEqual:@"start"],pageReady,revealAfterLayout,
-        visualDraft[HeaderOffset],visualDraft[DiagramOffset]};
+    return (EditorSurfaces){sourceText,pageText,sourceScroll,pageScroll,window,history,undoManagers,syntaxCache,imagePanel,preferences,
+        revision,pathForImages,generation.unsignedLongLongValue,geometry.zoom,
+        visual(),[mode isEqual:@"start"],pageReady,revealAfterLayout,
+        visualDraft[0],visualDraft[1],visualDraft[2],needsLayout,updating,syncing};
 }
-void fullbleed_editor_place(NSString *side){
-    setPane(side);
-    placePanes();
-    updating=NO;
-    fullbleed_redraw(false);
-}
-static void configureEditor(NSDictionary *cmd){
-    dismissQuick();
-    fullbleed_picker_close();
-    BOOL entering=![mode isEqual:@"split"] && [cmd[@"mode"] isEqual:@"split"];
-    updating=YES;
-    palette=cmd[@"theme"];mode=cmd[@"mode"];zoom=[preferences[@"zoom"] doubleValue]/100;
-    ratio=[preferences[@"ratio"] doubleValue];stacked=[preferences[@"vertical"] boolValue];reverse=[preferences[@"reverse"] boolValue];
-    if(!visual())resetDraft();
-    extern void fullbleed_configure_views(NSDictionary *,NSString *,bool,bool);
-    fullbleed_configure_views(preferences,cmd[@"detached"],entering,visual());
-    focusEditor();
+void fullbleed_keep_style(id name,id prefs,id theme,id view){
+    appearance=name;preferences=prefs;palette=theme;mode=view;
 }
 void fullbleed_begin_tab(NSNumber *tab,NSString *path,NSUndoManager *manager){
-    resetDraft();
-    dismissQuick();
-    generation=tab;
-    pathForImages=path;
-    history=manager;
-    pageReady=needsLayout=revealAfterLayout=false;
-    updating=YES;
-}
-void fullbleed_did_render(void){
-    pageReady=true;
-    needsLayout=revealAfterLayout=updating=false;
-    updatePickerAnchor();
-    if(visual() && visualDraft[CompletionPending]){visualDraft[CompletionPending]=0;updateQuick();}
+    generation=tab;pathForImages=path;history=manager;
 }
 void fullbleed_clear_generation(void){generation=nil;}
-void fullbleed_editor_saved(Key tab,STR(path)){
-    if([generation isEqual:@(tab)]){pathForImages=READ(path);fullbleed_redraw(false);}
-}
-void fullbleed_write_html(NSURL *url){
-    NSError *err=nil;
-    NSData *html=[pageText.attributedString dataFromRange:NSMakeRange(0,pageText.string.length)
-        documentAttributes:@{NSDocumentTypeDocumentAttribute:NSHTMLTextDocumentType} error:&err];
-    if(![html writeToURL:url options:NSDataWritingAtomic error:&err])fullbleed_report_error(err.localizedDescription?:@"Export failed");
-}
+void fullbleed_document_path(NSString *path){pathForImages=path;}
+NSDictionary *fullbleed_html_attributes(void){return @{NSDocumentTypeDocumentAttribute:NSHTMLTextDocumentType};}

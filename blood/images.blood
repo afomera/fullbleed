@@ -5,13 +5,11 @@ namespace fullbleed
 priv const image_bytes:u64=24*1024*1024
 priv const image_slots:u64=6
 
-@export("fullbleed_image_response")
-pub fn image_response(status:u64,declared:i64) -> bool {
+priv fn image_response(status:u64,declared:i64) -> bool {
     status>=200 && status<300 && declared>=-1 && declared<=image_bytes.to_i64()
 }
 
-@export("fullbleed_image_chunk")
-pub fn image_chunk(received:u64,incoming:u64) -> bool {
+priv fn image_chunk(received:u64,incoming:u64) -> bool {
     received<=image_bytes && incoming<=image_bytes-received
 }
 
@@ -67,7 +65,12 @@ priv fn remote_picture(host:str,alt:str,auto_load:bool,clicked:bool,pending:bool
 }
 
 priv extern service Pictures {
-    fn context() -> PictureContext = "fullbleed_picture_context"
+    fn assets_session() -> Cocoa = "fullbleed_session"
+    fn views() -> EditorSurfaces = "fullbleed_views"
+    @objc("statusCode") fn status(response:Cocoa) -> u64
+    @objc("expectedContentLength") fn content_length(response:Cocoa) -> i64
+    @objc("appendData:") fn append(buffer:Cocoa,chunk:Cocoa)
+    @objc("cancel") fn cancel(task:Cocoa)
     @objc_class("NSCache") fn caches() -> Cocoa
     @objc_class("NSMutableSet") fn sets() -> Cocoa
     fn options(size:u64) -> Cocoa = "fullbleed_thumbnail_options"
@@ -117,6 +120,22 @@ priv extern service Pictures {
     @objc("sessionWithConfiguration:delegate:delegateQueue:") fn session(cls:Cocoa,cfg:Cocoa,delegate:Cocoa,queue:Option<Cocoa>) -> Cocoa
     @objc("dataTaskWithURL:") fn request(session:Cocoa,url:Cocoa) -> Cocoa
     @objc("resume") fn resume(task:Cocoa)
+}
+
+@export("fullbleed_accept_image")
+pub fn accept_image(response:Cocoa) -> bool {
+    provide {Pictures} {image_response(Pictures.status(response),Pictures.content_length(response))}
+}
+
+@export("fullbleed_receive_image")
+pub fn receive_image(buffer:Cocoa,task:Cocoa,chunk:Cocoa) {
+    provide {Pictures} {
+        if !image_chunk(Pictures.length(buffer),Pictures.length(chunk)) {
+            Pictures.cancel(task)
+            return
+        }
+        Pictures.append(buffer,chunk)
+    }
 }
 
 priv fn decode_image(data:Cocoa) -> Cocoa needs {Pictures,Foundation} {
@@ -179,8 +198,9 @@ priv fn disk_picture(cache:Cocoa,path:str) -> Cocoa needs {Pictures,Foundation,s
 
 // Only the main thread accesses the retained artwork dictionary. Downloads
 // and ImageIO decoding finish on a URLSession queue before rejoining it.
-@repr(C) @derive(Copy)
-priv struct PictureContext {assets:Cocoa,path:Cocoa,automatic:bool}
+priv fn artwork() -> Cocoa needs {Pictures,Foundation} {
+    cached_object(Pictures.assets_session(),"artwork",Foundation.dict_class())
+}
 priv struct PictureCache {cache:Cocoa,pending:Cocoa,failed:Cocoa}
 
 priv fn cached_object(assets:Cocoa,key:str,cls:Cocoa) -> Cocoa needs {Foundation} {
@@ -212,7 +232,7 @@ priv fn cache_image(cache:Cocoa,key:Cocoa,image:Cocoa) needs {Pictures} {
 @export("fullbleed_image_finished")
 pub fn image_finished(key:Cocoa,image_id:u64) {
     provide {Pictures,Foundation,EditorKit} {
-        let ctx=picture_cache(Pictures.context().assets)
+        let ctx=picture_cache(artwork())
         Pictures.remove(ctx.pending,key)
         if image_id==0 {Pictures.add(ctx.failed,key)}
         else {cache_image(ctx.cache,key,Cocoa {raw:image_id})}
@@ -232,8 +252,8 @@ priv fn photo(target:Cocoa,key:Cocoa,alt:Cocoa,attrs:Cocoa) -> Cocoa needs {Type
 }
 
 priv fn document_picture(key:Cocoa,title:Cocoa,clicked:bool) -> DocumentPicture needs {Pictures,Foundation,std.sys.Fs} {
-    let host=Pictures.context()
-    let ctx=picture_cache(host.assets)
+    let host=Pictures.views()
+    let ctx=picture_cache(artwork())
     let name=cocoa_text(title)
     let alt=if name.is_empty() {"Image"} else {move name}
     let url=Pictures.parse(Pictures.url_class(),key) ?? Cocoa {}
@@ -241,7 +261,7 @@ priv fn document_picture(key:Cocoa,title:Cocoa,clicked:bool) -> DocumentPicture 
     if scheme==3 {
         if Pictures.lookup(ctx.cache,key) is .Some(hit) {return DocumentPicture {image:hit}}
         let domain=cocoa_text(Pictures.host(url) ?? Cocoa {})
-        let plan=remote_picture(domain,alt,host.automatic,clicked,Pictures.has(ctx.pending,key),
+        let plan=remote_picture(domain,alt,defaults_number(host.prefs,"remote_images")!=0,clicked,Pictures.has(ctx.pending,key),
             Pictures.has(ctx.failed,key),Pictures.count(ctx.pending))
         if plan.fetch {
             Pictures.add(ctx.pending,key)

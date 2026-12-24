@@ -217,24 +217,39 @@ pub fn picker_bounds(move anchor:CocoaRect,move screen:CocoaRect) -> CocoaRect {
     floating_frame(anchor,screen,"language",0)
 }
 
-@repr(C) @derive(Copy)
+@derive(Copy)
 priv struct EditorControls {
     source:Cocoa,page:Cocoa,source_scroll:Cocoa,page_scroll:Cocoa
     panel:u64,target:u64,window:Cocoa,revision:u64,quick:u64,mode:Cocoa,floating:u64,background:Cocoa,input:Cocoa
     testing:bool
 }
 priv extern service PickerHost {
-    fn context() -> EditorControls = "fullbleed_control_context"
-    fn target(choice:u64) = "fullbleed_picker_target"
-    fn watch(host:u64) = "fullbleed_watch_picker"
+    fn keys() -> AttributeKeys = "fullbleed_attribute_keys"
+    fn input_protocol() -> Cocoa = "fullbleed_input_protocol"
+    fn panel(host:u64) -> Cocoa = "blood_mac_nswindow"
+    fn watch(panel:Cocoa) -> Cocoa = "fullbleed_watch_picker"
     @objc("removeChildWindow:") fn detach(parent:Cocoa,panel:Cocoa)
     @objc("orderOut:") fn hide(panel:Cocoa,sender:u64)
     @objc("makeKeyAndOrderFront:") fn front(panel:Cocoa,sender:u64)
 }
 
+// Called from both main-loop commands and synchronous editor notifications.
+// The session owns the target and its revision until close or replacement.
+priv fn editor_controls() -> EditorControls needs {Mac,Foundation,PickerHost} {
+    let v=Mac.views()
+    let d=Mac.desktop()
+    let session=Mac.session()
+    EditorControls {source:v.source,page:v.preview,source_scroll:v.editor,page_scroll:v.reader,
+        window:v.window,revision:v.revision.raw,mode:d.mode,floating:d.pane.raw,
+        panel:(Foundation.get(session,ns("languagePanel")) ?? Cocoa {}).raw,
+        target:(Foundation.get(session,ns("picker")) ?? Cocoa {}).raw,
+        quick:(Foundation.get(session,ns("quick")) ?? Cocoa {}).raw,
+        background:PickerHost.keys().background,input:PickerHost.input_protocol(),testing:Mac.testing()}
+}
+
 priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors,Foundation,Mac} {
     if c.target==0 {return}
-    PickerHost.target(0)
+    Foundation.remove(Mac.session(),ns("picker"))
     Mac.enqueue(cocoa_json("{\"op\":\"pickerClose\"}"))
     if c.panel==0 {return}
     let panel=Cocoa {raw:c.panel}
@@ -244,7 +259,7 @@ priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors,Foundation,Mac
 
 @export("fullbleed_picker_close")
 pub fn close_language_menu() {
-    provide {PickerHost,Anchors,Foundation,Mac} {close_chooser(PickerHost.context())}
+    provide {PickerHost,Anchors,Foundation,Mac} {close_chooser(editor_controls())}
 }
 
 @export("fullbleed_picker_choose")
@@ -253,7 +268,7 @@ pub fn choose_language(pos:u64) {
 }
 
 priv fn select_language_at(pos:u64,length:u64) needs {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
-    let c=PickerHost.context()
+    let c=editor_controls()
     close_chooser(c)
     if c.revision==0 {return}
     let block=!Controls.hidden(c.page_scroll) && visible_badge(c.page,pos).is_some()
@@ -264,7 +279,7 @@ priv fn select_language_at(pos:u64,length:u64) needs {PickerHost,Anchors,Control
     put_number(choice,"start",pos)
     put_number(choice,"length",length)
     put_flag(choice,"block",block)
-    PickerHost.target(choice.raw)
+    Foundation.put(Mac.session(),choice,ns("picker"))
     Mac.enqueue(cocoa_json("{\"op\":\"pickerOpen\"}"))
 }
 
@@ -284,7 +299,7 @@ priv fn pin_chooser(c:EditorControls,opening:bool) needs {PickerHost,Anchors,Con
     Foundation.put(choice,key,key)
     if opening {attach_picker(anchor,panel)}
     let pinned=version.raw==c.revision && repin(anchor,panel,pos,block,c.testing)
-    if PickerHost.context().target!=c.target {return}
+    if editor_controls().target!=c.target {return}
     Foundation.remove(choice,key)
     if !pinned {close_chooser(c);return}
     if opening {PickerHost.front(panel,0)}
@@ -292,22 +307,33 @@ priv fn pin_chooser(c:EditorControls,opening:bool) needs {PickerHost,Anchors,Con
 
 @export("updatePickerAnchor")
 pub fn update_chooser() {
-    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {pin_chooser(PickerHost.context(),false)}
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
+        if Foundation.get(Mac.session(),ns("picker")).is_some() {pin_chooser(editor_controls(),false)}
+    }
 }
 
 @export("fullbleed_picker_host")
 pub fn host_chooser(host:u64) {
-    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
-        if host==0 {close_chooser(PickerHost.context())}
-        PickerHost.watch(host)
-        if host!=0 {pin_chooser(PickerHost.context(),true)}
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac,ShortcutHost} {
+        let session=Mac.session()
+        if host==0 {close_chooser(editor_controls())}
+        if Foundation.get(session,ns("pickerObserver")) is .Some(watch) {
+            ShortcutHost.remove_observer(ShortcutHost.center(ShortcutHost.center_class()),watch)
+            Foundation.remove(session,ns("pickerObserver"))
+            Foundation.remove(session,ns("languagePanel"))
+        }
+        if host==0 {return}
+        let panel=PickerHost.panel(host)
+        Foundation.put(session,panel,ns("languagePanel"))
+        Foundation.put(session,PickerHost.watch(panel),ns("pickerObserver"))
+        pin_chooser(editor_controls(),true)
     }
 }
 
 @export("fullbleed_picker_apply")
 pub fn apply_language(bytes:[u8]) {
     provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
-        let c=PickerHost.context()
+        let c=editor_controls()
         if c.target==0 {return}
         let choice=Cocoa {raw:c.target}
         let editor=Foundation.get(choice,ns("anchor")) ?? return
@@ -320,7 +346,7 @@ pub fn apply_language(bytes:[u8]) {
             TextControls.activate(window)
             let _=TextControls.focus(window,editor)
         }
-        if !current || bytes.len()==0 || c.revision!=PickerHost.context().revision {return}
+        if !current || bytes.len()==0 || c.revision!=editor_controls().revision {return}
         let language=std.text.from_utf8_slice(bytes) ?? return
         let r=TextControls.selection(c.source)
         let body=cocoa_text(TextControls.string(c.source))

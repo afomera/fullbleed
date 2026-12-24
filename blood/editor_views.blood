@@ -14,7 +14,7 @@ priv struct EditorSurfaces {
     cache:Cocoa
     panel:Cocoa
     prefs:Cocoa
-    revision:Cocoa
+    revision:Cocoa,path:Cocoa
     tab:u64
     zoom:f64
     visual:bool
@@ -23,10 +23,15 @@ priv struct EditorSurfaces {
     reveal:bool
     header:u64
     diagram:u64
+    pending:bool,dirty:bool,updating:bool,syncing:bool
 }
 
 priv extern service Editor {
-    fn place(side:Cocoa) = "fullbleed_editor_place"
+    @objc("retain") fn retain(window:Cocoa) -> Cocoa
+    @objc("orderOut:") fn hide_panel(panel:Cocoa,sender:u64)
+    @objc_class("NSObject") fn objects() -> Cocoa
+    @objc("cancelPreviousPerformRequestsWithTarget:selector:object:") fn cancel(cls:Cocoa,target:Cocoa,selector:u64,obj:u64)
+    @objc("performSelector:withObject:afterDelay:") fn schedule(target:Cocoa,selector:u64,obj:u64,delay:f64)
     @objc("setWantsLayer:") fn layered(view:Cocoa,yes:bool)
     @objc("setAutomaticallyAdjustsContentInsets:") fn auto_insets(view:Cocoa,yes:bool)
     @objc("setVerticalScroller:") fn scroller(view:Cocoa,bar:Cocoa)
@@ -159,7 +164,10 @@ pub fn configure_views(prefs:Cocoa,detached:Cocoa,entering:bool,visual:bool) {
         Editor.track(container,wrap)
         Editor.autoresize(e.source,if wrap {width_sizable} else {0})
         Editor.resize(e.source,CocoaSize {w:width,h:Editor.frame(e.source).h})
-        Editor.place(detached)
+        set_pane(detached)
+        place_panes()
+        Mac.updating(false)
+        Mac.redraw(false)
         // Restore the previously hidden pane's full margin after relayout.
         if align {
             let other=if hidden {e.editor} else {e.reader}

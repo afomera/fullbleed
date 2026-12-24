@@ -12,7 +12,4 @@ void fullbleed_make_default(UTType *type,NSURL *app){
         });
     }];
 }
-NSURL *fullbleed_resources(void){return resources;}
-void fullbleed_load_theme(STR(name)){
-    enqueue(@{@"op":@"theme",@"text":nameLen?READ(name):appearance,@"themes":fullbleed_local_themes(),@"dark":@(fullbleed_dark())});
-}
+NSURL *fullbleed_resources(void){return NSBundle.mainBundle.resourceURL;}

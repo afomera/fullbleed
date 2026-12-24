@@ -75,12 +75,12 @@ priv fn list_location(mut rows:Vec<FileEntry>,expanded:Vec<str>,path:str,depth:u
 }
 
 @export("fullbleed_location_rows")
-pub fn location_rows(bytes:[u8]) -> u64 {
-    let state=std.json.decode_bytes<Locations>(bytes) ?? return 0
-    let rows:Vec<FileEntry> = []
-    provide {std.sys.SystemFs,Finder,Foundation,Mac} {
+pub fn location_rows(snapshot:Cocoa) -> Cocoa {
+    provide {std.sys.SystemFs,Finder,Foundation} {
+        let state=std.json.decode<Locations>(cocoa_text(json_string(snapshot))) ?? return Cocoa {}
+        let rows:Vec<FileEntry> = []
         for root in state.roots {list_location(mut rows,state.expanded,root,0)}
-        Mac.copy_json(std.json.encode(rows))
+        cocoa_json(std.json.encode(rows))
     }
 }
 

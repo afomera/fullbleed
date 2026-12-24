@@ -115,13 +115,17 @@ priv extern service Gallery {
     fn present(alert:Cocoa,palettes:Cocoa) = "fullbleed_gallery_sheet"
 }
 
-@export("fullbleed_gallery_catalog")
-pub fn gallery_catalog(root:Cocoa) -> u64 {
-    provide {Gallery,Foundation} {
+@export("fullbleed_gallery")
+pub fn theme_catalog() -> u64 {
+    provide {Gallery,Foundation,Mac} {
+        let session=Mac.session()
+        if Foundation.get(session,ns("catalog")) is .Some(cached) {return cached.raw}
+        let root=Mac.resources()
         let packed=Gallery.load(Gallery.data_class(),Gallery.child(root,ns("Themes.xz"))) ?? return 0
         let lzma=2i64
         let decoded=Gallery.expand(packed,lzma,0) ?? return 0
         let catalog=Gallery.parse(Gallery.json_class(),decoded,0,0) ?? return 0
+        Foundation.put(session,catalog,ns("catalog"))
         catalog.raw
     }
 }

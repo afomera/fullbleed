@@ -3,7 +3,7 @@ extern void fullbleed_editor_event(NSString *,NSRange,id,NSRange,NSTextView *,NS
 void editorEvent(NSString *op,NSRange r,id value,NSRange after){
     if(updating || !generation)return;
     fullbleed_editor_event(op,r,value,after,sourceText,pageText,history,lastSource,generation,
-        !sourceScroll.hidden,visual(),pageReady,visualDraft,DraftCount,DISPLAY_SPANS);
+        !sourceScroll.hidden,visual(),pageReady,visualDraft,3,DISPLAY_SPANS);
 }
 static const NSRange caret={0,0};
 void fullbleed_register_edit(NSRange r,NSString *old,NSRange selection){
@@ -15,6 +15,7 @@ void fullbleed_commit_source(NSString *text){
     revision=NSUUID.UUID.UUIDString;
     pageReady=false;
 }
+extern void fullbleed_scrolled(id),fullbleed_resized(id,id);
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
 @end
 static EditorDelegate *editorDelegate;
@@ -26,16 +27,8 @@ static EditorDelegate *editorDelegate;
     return NO;
 }
 - (void)textDidChange:(NSNotification *)n {editorEvent(@"change",caret,n.object,caret);}
-- (void)scrolled:(NSNotification *)n {
-    if(!updating)updatePickerAnchor();
-    scrollSync(n.object==sourceScroll.contentView?sourceScroll:pageScroll);
-}
-- (void)resized:(NSNotification *)n {
-    if(n.object!=window && n.object!=floating)return;
-    placePanes();
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reflow) object:nil];
-    [self performSelector:@selector(reflow) withObject:nil afterDelay:.09];
-}
+- (void)scrolled:(NSNotification *)n {fullbleed_scrolled(n.object);}
+- (void)resized:(NSNotification *)n {fullbleed_resized(self,n.object);}
 - (void)reflow {fullbleed_redraw(false);}
 @end
 

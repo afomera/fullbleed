@@ -290,8 +290,8 @@ test "fences respect marker width, indentation and UTF-16 positions" {
 // Hidden markup has no width on one side. A trailing selection includes
 // the last visible run, while a caret stays with the following run.
 @export("fullbleed_map_range")
-pub fn map_range_request(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {
-    map_range(spans,fences,mut r,to_source)
+pub fn map_range_request(spans:[u64],fences:[u64],move r:CocoaRange) -> CocoaRange {
+    translated_range(r,spans,fences,false)
 }
 
 priv fn map_range(spans:[u64],fences:[u64],mut r:[u64],to_source:bool) {

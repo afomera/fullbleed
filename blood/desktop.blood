@@ -99,8 +99,10 @@ priv fn context_menu(labels:Vec<str>,checked:u64,anchor:str) -> u64 needs {Mac,F
             if i+1==checked {Foundation.state(item,1)}
         }
     }
-    Mac.begin_menu(menu)
-    if Mac.context_choice()==0 {
+    let session=Mac.session()
+    Foundation.remove(session,ns("choice"))
+    if Mac.testing() {Mac.begin_menu(menu)}
+    if defaults_number(session,"choice")==0 {
         let view=Mac.content(desktop.window)
         let bounds=Mac.bounds(view)
         let point=match anchor {
@@ -110,7 +112,7 @@ priv fn context_menu(labels:Vec<str>,checked:u64,anchor:str) -> u64 needs {Mac,F
         }
         let _=Foundation.popup(menu,0,point,view)
     }
-    Mac.context_choice()
+    defaults_number(session,"choice")
 }
 
 priv fn file_panel(save:bool,name:str) -> str needs {Mac,Foundation} {
@@ -168,15 +170,21 @@ priv fn chrome_click(button:u64,ctrl:bool,x:f64,y:f64,height:f64,left:f64,top:f6
 }
 
 @export("fullbleed_mouse")
-pub fn chrome_mouse(event:Cocoa,x:f64,y:f64,height:f64,left:f64,top:f64) -> u64 {
-    provide {Foundation} {
+pub fn chrome_mouse(event:Cocoa) -> bool {
+    provide {Foundation,Mac,EditorKit,PointerControls} {
+        let desktop=Mac.desktop()
+        if (EditorKit.window(event) ?? Cocoa {}).raw!=desktop.window.raw {return false}
+        let view=Mac.content(desktop.window)
+        let pt=Foundation.convert(view,PointerControls.location(event),0)
         let control=(Foundation.flags(event)&0x40000)!=0
-        let (op,n)=chrome_click(Foundation.mouse_button(event),control,x,y,height,left,top)
-        if op.is_empty() {return 0}
-        let command=Foundation.dict(Foundation.dict_class())
-        Foundation.put(command,ns(op),ns("op"))
+        let frame=Mac.geometry()
+        let (op,n)=chrome_click(Foundation.mouse_button(event),control,pt.x,pt.y,Mac.bounds(view).h,frame.left,frame.top)
+        if op.is_empty() {return false}
+        let command=host_command(op)
         put_number(command,"line",n)
-        command.raw
+        Mac.clicked(pt)
+        Mac.enqueue(command)
+        true
     }
 }
 
@@ -210,8 +218,13 @@ priv fn menu_route(command:str,settings:bool,pane:bool) -> str {
 }
 
 @export("fullbleed_menu_route")
-pub fn route_native_menu(command:Cocoa,settings:bool,pane:bool) -> Cocoa {
-    provide {Foundation} {ns(menu_route(cocoa_text(command),settings,pane))}
+pub fn route_native_menu(command:Cocoa) {
+    provide {Foundation,Mac,EditorKit} {
+        let d=Mac.desktop()
+        let settings=d.settings.raw!=0 && EditorKit.active(d.settings)
+        let pane=d.pane.raw!=0 && EditorKit.active(d.pane)
+        Mac.enqueue(host_command(menu_route(cocoa_text(command),settings,pane)))
+    }
 }
 
 test "menu actions follow the key window" {
@@ -225,18 +238,31 @@ test "menu actions follow the key window" {
 // AppKit owns the windows. Fetch a fresh snapshot for each synchronous action.
 @repr(C) @derive(Copy)
 priv struct Desktop {
-    target:Cocoa,window:Cocoa,pane:Cocoa,mode:Cocoa,side:Cocoa,click:CocoaPoint
+    target:Cocoa,window:Cocoa,pane:Cocoa,mode:Cocoa,side:Cocoa,click:CocoaPoint,settings:Cocoa,appearance:Cocoa
 }
 
 priv fn save_preference(key:str,value:Cocoa) needs {Mac,Foundation} {
     if !Mac.testing() {Foundation.put(Foundation.standard(Foundation.defaults_class()),value,ns(key))}
 }
 
-priv fn configure_desktop(config:EditorConfiguration) needs {Mac,Foundation} {
-    let cmd=cocoa_json(std.json.encode(config))
-    save_preference("Appearance",ns(config.text))
-    save_preference("Editor",Foundation.get(cmd,ns("prefs")) ?? return)
-    Mac.configure(cmd)
+priv fn configure_desktop(name:str,mode:str,prefs:Preferences,detached:str,theme:Theme) needs {Mac,Foundation} {
+    let stored=cocoa_json(std.json.encode(prefs))
+    save_preference("Appearance",ns(name))
+    save_preference("Editor",stored)
+    dismiss_quick()
+    Mac.picker_close()
+    let entering=mode=="split" && !Foundation.equal(Mac.desktop().mode,ns("split"))
+    Mac.updating(true)
+    Mac.set_style(ns(name),stored,cocoa_json(std.json.encode(theme)),ns(mode))
+    let g=Mac.geometry()
+    g.ratio=prefs.ratio.to_f64()
+    g.stacked=prefs.vertical
+    g.reverse=prefs.reverse
+    g.zoom=prefs.zoom.to_f64()/100.0
+    Mac.set_geometry(g)
+    if mode!="visual" {Mac.draft(no_fence,no_fence,false)}
+    Mac.configure_views(stored,ns(detached),entering,mode=="visual")
+    Mac.focus_editor()
 }
 
 priv fn store_preferences(prefs:Preferences) needs {Mac,Foundation} {

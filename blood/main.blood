@@ -3,9 +3,20 @@ namespace fullbleed
 priv extern service Mac {
     fn quick_pointer(x:f64,y:f64,grid:bool,commit:bool) = "fullbleed_quick_pointer"
     fn folder_command(op:[u8],path:[u8]) = "fullbleed_folder_command"
-    fn needs_layout() -> bool = "fullbleed_needs_layout"
-    fn did_render() = "fullbleed_did_render"
-    fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
+    fn configure_views(prefs:Cocoa,detached:Cocoa,entering:bool,visual:bool) = "fullbleed_configure_views"
+    fn chooser_anchor() = "updatePickerAnchor"
+    fn quick() = "updateQuick"
+    fn place_panes() = "placePanes"
+    fn geometry() -> PaneGeometry = "fullbleed_geometry"
+    fn set_geometry(move value:PaneGeometry) = "fullbleed_set_geometry"
+    fn set_slot(move rect:CocoaRect) = "fullbleed_set_slot"
+    fn set_pane(side:Cocoa,panel:u64) = "fullbleed_set_pane"
+    fn finding() -> bool = "fullbleed_finding"
+    fn syncing(value:bool) = "fullbleed_syncing"
+    fn set_style(name:Cocoa,prefs:Cocoa,theme:Cocoa,mode:Cocoa) = "fullbleed_keep_style"
+    fn document_path(path:Cocoa) = "fullbleed_document_path"
+    fn layout_state(ready:bool,dirty:bool,reveal:bool) = "fullbleed_layout_state"
+    fn draft(header:u64,diagram:u64,pending:bool) = "fullbleed_set_draft"
     fn editor_event(op:Cocoa,move range:CocoaRange,payload:u64,move after:CocoaRange) = "editorEvent"
     fn load_editor(tab:u64,body:[u8],path:[u8],move selection:CocoaRange) = "fullbleed_load_editor"
     fn editor_forget(tab:u64) = "fullbleed_editor_forget"
@@ -32,27 +43,28 @@ priv extern service Mac {
     @objc("scrollToPoint:") fn scroll(clip:Cocoa,move pt:CocoaPoint)
     fn find_focus(open:bool) -> u64 = "fullbleed_find_focus"
     fn find_show(spans:[u64],stride:u64,index:u64,marks:bool,preview:bool) = "fullbleed_find_show"
-    fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
+    fn scan_folder(snapshot:Cocoa,revision:u64,reveal:bool) = "fullbleed_scan_folder"
+    @objc("dictionaryWithDictionary:") fn mutable_dict(cls:Cocoa,dict:Cocoa) -> Cocoa
     fn local_themes() -> Cocoa = "fullbleed_local_themes"
+    fn offer(url:Cocoa,catalog:u64,window:u64) -> u64 = "fullbleed_gallery_offer"
     fn gallery() -> u64 = "fullbleed_gallery"
     fn dark() -> bool = "fullbleed_dark"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
     @objc("allValues") fn all_values(dict:Cocoa) -> Cocoa
     fn theme_folder() -> Cocoa = "fullbleed_theme_folder"
-    fn prepare(bridge:Cocoa,testing:bool) -> Cocoa = "fullbleed_prepare"
-    fn start(host:u64,setup:Cocoa,folder:Cocoa) -> Cocoa = "fullbleed_start"
+    fn prepare(bridge:Cocoa,testing:bool) = "fullbleed_prepare"
+    fn start(host:u64,setup:Cocoa) = "fullbleed_start"
     fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
     fn picker_host(host:u64) = "fullbleed_picker_host"
     fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) -> u64 = "fullbleed_settings_host"
-    fn shown() = "fullbleed_shown"
-    fn queue() -> Cocoa = "fullbleed_queue"
+    fn session() -> Cocoa = "fullbleed_session"
+    fn test_shown() = "fullbleed_test_shown"
+    fn clicked(move point:CocoaPoint) = "fullbleed_click"
     fn desktop() -> Desktop = "fullbleed_desktop"
     fn begin_menu(menu:Cocoa) = "fullbleed_begin_menu"
-    fn context_choice() -> u64 = "fullbleed_context_choice"
     fn preferences(prefs:Cocoa) = "fullbleed_preferences"
     fn redraw(reveal:bool) = "fullbleed_redraw"
-    fn configure(payload:Cocoa) = "fullbleed_configure"
     fn focus_editor() = "fullbleed_focus_editor"
     fn testing() -> bool = "fullbleed_testing"
     fn shortcut(op:[u8],index:u64) = "fullbleed_shortcut"
@@ -63,23 +75,14 @@ priv extern service Mac {
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
     fn confirm_replace() -> bool = "fullbleed_confirm_replace"
     fn scan_locations(snapshot:[u8],reveal:bool,persist:bool) = "fullbleed_scan_locations"
-    fn place(x:f64,y:f64,bottom:f64,right:f64,ratio:f64) = "fullbleed_place"
     fn finish() = "fullbleed_finish"
-}
-
-@derive(std.Json)
-priv struct EditorConfiguration {
-    text:str
-    mode:str
-    prefs:Preferences
-    detached:str
-    theme:Theme
 }
 
 priv fn configure(mut s:State) needs {Mac,Foundation} {
     dismiss_find(mut s.find)
-    configure_desktop(EditorConfiguration {theme:s.themes[s.theme].clone(),
-        text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:if s.starting {"start"} else {s.mode.clone()},prefs:s.prefs.clone(),detached:s.detached.clone()})
+    let theme=s.themes[s.theme]
+    configure_desktop(if s.system {"System"} else {theme.name},if s.starting {"start"} else {s.mode},
+        s.prefs,s.detached,theme)
 }
 
 priv fn enter_editor(mut s:State) needs {Mac,Foundation} {
@@ -129,13 +132,16 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac,Foundation,std.sys.Fs} {
     let previous=if s.doc.crlf {s.doc.saved.replace("\n","\r\n")} else {s.doc.saved.clone()}
     if path==s.doc.path && disk_changed(path,previous) && !Mac.confirm_replace() {return false}
     if !save_document(path,bytes) {return false}
-    if !s.locations.roots.is_empty() {Mac.folder_command("refreshFolder","")}
+    refresh_after_write()
     s.doc.saved=s.doc.source.clone()
     s.doc.dirty=false
     s.doc.path=path.clone()
     s.doc.name=file_name(path)
     remember(mut s,path)
-    Mac.editor_saved(s.doc.generation,path)
+    if s.doc.generation==Mac.views().tab {
+        Mac.document_path(ns(path))
+        Mac.redraw(false)
+    }
     true
 }
 
@@ -425,7 +431,7 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
 priv fn run() -> u8 needs {
         Mac, Foundation, Lifecycle, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
-        TextControls, ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random
+        TextControls, ShortcutHost, ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random
 } {
     let pool=Lifecycle.pool()
     defer {Lifecycle.drain(pool)}
@@ -478,7 +484,7 @@ priv fn run() -> u8 needs {
             redraw=true
             if s.quit {return 0}
         }
-        if s.ready && Mac.needs_layout() {layout_document(s,false)}
+        if s.ready && needs_layout() {layout_document(s,false)}
         poll_agent(mut s)
         if s.themes.len()<2 {return 2}
         if redraw {
@@ -500,11 +506,11 @@ priv fn run() -> u8 needs {
         let _=win.present(mut scene,kind,scene.wants_frame())
         for slot in scene.surfaces() {
             let b=slot.rect
-            Mac.place(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64(),s.prefs.ratio.to_f64())
+            update_panes(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64(),s.prefs.ratio.to_f64())
         }
         pane_cursor(s,scene,mut win)
         find_frame(mut s,mut scene)
-        if !shown {win.set_visible(true);Mac.shown();shown=true}
+        if !shown {win.set_visible(true);show_application();shown=true}
         if !s.detached.is_empty() || pane.is_open() {
             pane_frame(mut s,mut pane,mut detached_scene,mut events.slice_mut(0,48),redraw)
         }
@@ -526,7 +532,7 @@ pub fn main() -> u8 {
     provide {
         Mac, Foundation, Lifecycle, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
-        TextControls, ui.WindowHost, std.sys.SystemFs, std.sys.Random.Live, std.os.Libc,
+        TextControls, ShortcutHost, ui.WindowHost, std.sys.SystemFs, std.sys.Random.Live, std.os.Libc,
         std.sys.Clock.Live
     } {run()}
 }

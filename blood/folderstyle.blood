@@ -113,31 +113,63 @@ priv fn save_style(styles:Cocoa,popup:Popover) needs {LocationControls,Foundatio
 }
 
 priv extern service FolderHost {
-    fn state() -> Cocoa = "fullbleed_folder_state"
-    fn inset() -> f64 = "fullbleed_folder_inset"
-    fn refresh(reveal:bool) = "refreshFolder"
-    @objc("dictionaryWithDictionary:") fn mutable_dict(cls:Cocoa,dict:Cocoa) -> Cocoa
+    @objc("copy") fn copy(obj:Cocoa) -> Cocoa
 }
 
-@export("fullbleed_load_locations")
-pub fn load_locations() -> Cocoa {
-    provide {FolderHost,Foundation,Mac} {
-        let state=Foundation.dict(Foundation.dict_class())
-        let plan=Foundation.dict(Foundation.dict_class())
-        let roots=Foundation.empty_array(Foundation.array_class())
-        let styles=Foundation.dict(Foundation.dict_class())
-        if !Mac.testing() {
-            let store=Foundation.standard(Foundation.defaults_class())
-            roots=Foundation.strings(store,ns("Locations")) ?? roots
-            if Foundation.prefs(store,ns("FolderStyles")) is .Some(saved) {
-                styles=FolderHost.mutable_dict(Foundation.dict_class(),saved)
-            }
+priv fn load_locations() needs {Mac,Foundation} {
+    let state=Foundation.dict(Foundation.dict_class())
+    let plan=Foundation.dict(Foundation.dict_class())
+    let roots=Foundation.empty_array(Foundation.array_class())
+    let styles=Foundation.dict(Foundation.dict_class())
+    if !Mac.testing() {
+        let store=Foundation.standard(Foundation.defaults_class())
+        roots=Foundation.strings(store,ns("Locations")) ?? roots
+        if Foundation.prefs(store,ns("FolderStyles")) is .Some(saved) {
+            styles=Mac.mutable_dict(Foundation.dict_class(),saved)
         }
-        Foundation.put(plan,roots,ns("roots"))
-        Foundation.put(plan,roots,ns("expanded"))
-        Foundation.put(state,plan,ns("plan"))
-        Foundation.put(state,styles,ns("styles"))
-        state
+    }
+    Foundation.put(plan,roots,ns("roots"))
+    Foundation.put(plan,roots,ns("expanded"))
+    Foundation.put(state,plan,ns("plan"))
+    Foundation.put(state,styles,ns("styles"))
+    Foundation.put(Mac.session(),state,ns("folders"))
+}
+
+priv fn folder_state() -> Cocoa needs {Mac,Foundation} {
+    Foundation.get(Mac.session(),ns("folders")) ?? Cocoa {}
+}
+
+priv fn location_roots() -> Cocoa needs {Mac,Foundation} {
+    let plan=Foundation.get(folder_state(),ns("plan")) ?? return Cocoa {}
+    Foundation.get(plan,ns("roots")) ?? Cocoa {}
+}
+
+priv fn refresh_after_write() needs {Mac,Foundation} {
+    if Foundation.count(location_roots())>0 {refresh_folders(false)}
+}
+
+// The worker receives only the immutable plan. A later refresh supersedes
+// older results, even if a scan of a large directory finishes last.
+priv fn refresh_folders(reveal:bool) needs {Mac,Foundation} {
+    let state=folder_state()
+    let plan=Foundation.get(state,ns("plan")) ?? return
+    let revision=defaults_number(state,"revision")+1
+    put_number(state,"revision",revision)
+    Mac.scan_folder(plan,revision,reveal)
+}
+
+@export("fullbleed_publish_rows")
+pub fn publish_rows(revision:u64,rows:Cocoa,reveal:bool) {
+    if rows.raw==0 {return}
+    provide {Mac,Foundation,FolderHost} {
+        let state=folder_state()
+        if revision!=defaults_number(state,"revision") {return}
+        let styles=Foundation.get(state,ns("styles")) ?? return
+        let event=Foundation.dict(Foundation.dict_class())
+        Foundation.put(event,ns(if reveal {"folderOpened"} else {"folderUpdated"}),ns("op"))
+        Foundation.put(event,rows,ns("entries"))
+        Foundation.put(event,Foundation.pool(FolderHost.copy(styles)),ns("styles"))
+        Mac.enqueue(event)
     }
 }
 
@@ -147,20 +179,20 @@ priv fn persist_locations(key:str,value:Cocoa) needs {Mac,Foundation} {
 
 @export("fullbleed_scan_locations")
 pub fn update_locations(snapshot:[u8],reveal:bool,persist:bool) {
-    provide {FolderHost,Foundation,Mac} {
+    provide {Foundation,Mac} {
         let plan=cocoa_json(snapshot)
         let roots=Foundation.get(plan,ns("roots")) ?? return
-        Foundation.put(FolderHost.state(),plan,ns("plan"))
+        Foundation.put(folder_state(),plan,ns("plan"))
         if persist {persist_locations("Locations",roots)}
-        FolderHost.refresh(reveal)
+        refresh_folders(reveal)
     }
 }
 
 @export("fullbleed_folder_command")
 pub fn folder_action(command:[u8],file:[u8]) {
-    provide {LocationControls,Foundation,Controls,Anchors,Mac,FolderHost,SlashHost,PickerHost} {
+    provide {LocationControls,Foundation,Controls,Anchors,Mac} {
         let op=std.text.from_utf8_slice(command) ?? return
-        if op=="refreshFolder" {FolderHost.refresh(false);return}
+        if op=="refreshFolder" {refresh_folders(false);return}
         let path=ns_bytes(file)
         if op=="openFolder" {
             let panel=LocationControls.open_panel(LocationControls.chooser())
@@ -182,21 +214,21 @@ pub fn folder_action(command:[u8],file:[u8]) {
             LocationControls.reveal(LocationControls.shared(LocationControls.workspace()),urls)
             return
         }
-        let state=FolderHost.state()
+        let state=folder_state()
         let styles=Foundation.get(state,ns("styles")) ?? return
         if op=="folderAppearance" {
             let choice=std.json.decode_bytes<Popover>(file) ?? return
             if choice.path.is_empty() {return}
             save_style(styles,choice)
             persist_locations("FolderStyles",styles)
-            FolderHost.refresh(false)
+            refresh_folders(false)
             return
         }
         if op!="styleFolder" {return}
         let plan=Foundation.get(state,ns("plan")) ?? return
         let roots=Foundation.get(plan,ns("roots")) ?? return
         let window=Mac.views().window
-        let left=FolderHost.inset()
+        let left=Mac.geometry().left
         let style=FolderStyle {}
         if Anchors.get(styles,path) is .Some(value) {
             style.symbol=style_value(value,"symbol")
@@ -207,7 +239,7 @@ pub fn folder_action(command:[u8],file:[u8]) {
         let top=if Mac.testing() {256.0f64} else {Controls.bounds(content).h-point.y}
         let popup=Popover {kind:"folder",path:cocoa_text(path),root:LocationControls.contains(roots,path),
             style:move style,x:(left+5.0).to_f32(),y:(top-156.0).to_f32()}
-        if PickerHost.context().quick!=0 {SlashHost.present("")}
+        dismiss_quick()
         Mac.enqueue(cocoa_json(std.json.encode(Event {op:"popover",popup:move popup})))
     }
 }

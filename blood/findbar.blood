@@ -51,7 +51,7 @@ priv fn refresh_find(mut f:FindBar,body:str,readonly:bool) needs {Mac,Foundation
         count=literal_hits(body,f.query,f.exact,mut f.spans.slice_mut(0,capacity))
     }
     if count==std.u64.MAX {
-        pattern_matches(mut f,TextControls.string(PickerHost.context().source))
+        pattern_matches(mut f,TextControls.string(editor_controls().source))
         if !f.state.status.is_empty() {return}
     } else {
         if count>find_limit {f.state.status="Refine query";return}
@@ -78,7 +78,7 @@ priv fn find_action(mut f:FindBar,op:str,body:str,readonly:bool) needs {Mac,Foun
             let .Some(plan)=replace_hits(body,f.replacement,f.spans[0..f.length],f.stride,
                 f.state.index,op=="find:all",f.regex) else {return}
             f.replaced=true
-            if cocoa_text(PickerHost.context().mode)!="read" {editor_apply(plan)}
+            if cocoa_text(editor_controls().mode)!="read" {editor_apply(plan)}
             return
         }
     } else if op=="find:prev" || op=="find:next" {

@@ -62,16 +62,16 @@ priv extern service LanguageAssets {
 // The editor and the language menu share one lazily loaded catalog. SVGs
 // stay compressed on disk and become NSImages only as their rows appear.
 priv fn language_assets() -> Cocoa needs {Typesetter,LanguageAssets,Gallery,Foundation,Mac,EditorHost,Pictures} {
-    let artwork=Pictures.context().assets
+    let assets_store=artwork()
     let key=ns("languages")
-    if Foundation.get(artwork,key) is .Some(hit) {return hit}
+    if Foundation.get(assets_store,key) is .Some(hit) {return hit}
     let text=syntax_runs(ns(":languages"),ns(""))
     let source=std.json.decode<std.json.Value>(cocoa_text(text)) ?? std.json.Value.Null
     let rows=language_rows(source)
     let titles=language_titles(rows)
     let index=LanguageIndex {rows:move rows,titles:move titles}
     let assets=Foundation.pool(Typesetter.mutable_copy(cocoa_json(std.json.encode(index))))
-    Foundation.put(artwork,assets,key)
+    Foundation.put(assets_store,assets,key)
     let file=Gallery.child(Mac.resources(),ns("Languages.xz"))
     let packed=Gallery.load(Gallery.data_class(),file) ?? return assets
     let lzma=2i64

@@ -255,29 +255,51 @@ priv fn shortcut_route(state:Cocoa,win:u64,op:str,index:u64,raw:u64) -> bool nee
     consume
 }
 
-@export("fullbleed_shortcut_command")
-pub fn native_shortcut_command(state:Cocoa,win:u64,op:Cocoa,index:u64,raw:u64) -> bool {
-    provide {Foundation,ShortcutHost} {shortcut_route(state,win,cocoa_text(op),index,raw)}
+// The key monitor runs before NSMenu dispatches key equivalents. Hold the
+// recording state in the main session across settings window lifetimes.
+@export("fullbleed_capture_shortcut")
+pub fn capture_shortcut(win:Cocoa,index:u64,key:Cocoa) -> bool {
+    provide {Mac,Foundation,ShortcutHost} {
+        let state=Foundation.get(Mac.session(),ns("shortcuts")) ?? return false
+        shortcut_route(state,win.raw,"capture",index,key.raw)
+    }
 }
 
-@export("fullbleed_install_shortcuts")
-pub fn install_shortcuts(delegate:Cocoa,defaults:Cocoa,testing:bool) -> Cocoa {
-    provide {Foundation,ShortcutHost} {
-        let commands=temporary(ShortcutHost.array_class())
-        let items=install_menus(delegate,commands)
-        let state=temporary(ShortcutHost.dict_class())
-        let store=if testing {
-            Foundation.put(state,ns("yes"),ns("test"))
-            let suite=ShortcutHost.suite(Foundation.alloc(Foundation.defaults_class()),ns("app.fullbleed.tests.shortcuts"))
-            Foundation.remove(suite,ns("CommandShortcuts"))
-            Foundation.pool(suite)
-        } else {defaults}
-        Foundation.put(state,items,ns("items"))
-        Foundation.put(state,commands,ns("commands"))
-        Foundation.put(state,store,ns("store"))
-        let _=shortcut_route(state,0,"load",0,0)
-        state
+@export("shortcutStop")
+pub fn stop_shortcut() {
+    provide {Mac,Foundation,ShortcutHost} {
+        let state=Foundation.get(Mac.session(),ns("shortcuts")) ?? return
+        if Foundation.get(state,ns("hooks")).is_some() {
+            let _=shortcut_route(state,0,"shortcutCancel",0,0)
+        }
     }
+}
+
+@export("fullbleed_shortcut")
+pub fn perform_shortcut(op:[u8],index:u64) {
+    provide {Mac,Foundation,ShortcutHost} {
+        let state=Foundation.get(Mac.session(),ns("shortcuts")) ?? return
+        let command=std.text.from_utf8_slice(op) ?? return
+        let _=shortcut_route(state,Mac.desktop().settings.raw,command,index,0)
+    }
+}
+
+priv fn install_shortcuts() needs {Mac,Foundation,ShortcutHost} {
+    let delegate=Mac.desktop().target
+    let commands=temporary(ShortcutHost.array_class())
+    let items=install_menus(delegate,commands)
+    let state=temporary(ShortcutHost.dict_class())
+    let store=if Mac.testing() {
+        Foundation.put(state,ns("yes"),ns("test"))
+        let suite=ShortcutHost.suite(Foundation.alloc(Foundation.defaults_class()),ns("app.fullbleed.tests.shortcuts"))
+        Foundation.remove(suite,ns("CommandShortcuts"))
+        Foundation.pool(suite)
+    } else {Foundation.standard(Foundation.defaults_class())}
+    Foundation.put(state,items,ns("items"))
+    Foundation.put(state,commands,ns("commands"))
+    Foundation.put(state,store,ns("store"))
+    Foundation.put(Mac.session(),state,ns("shortcuts"))
+    let _=shortcut_route(state,0,"load",0,0)
 }
 
 test "shortcut labels preserve modifiers, Unicode, and special keys" {

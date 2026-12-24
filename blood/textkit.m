@@ -13,8 +13,6 @@ NSImage *fullbleed_keycap(NSString *label,NSDictionary *attrs,double width,doubl
         return YES;
     }];
 }
-void fullbleed_mapping(const Key *runs,size_t n,const Key *blocks,size_t count){
-    ranges=[NSMutableData dataWithBytes:runs length:n*sizeof(Key)];
-    fences=[NSMutableData dataWithBytes:blocks length:count*sizeof(Key)];
-}
-NSRange fullbleed_preview_range(NSRange source){return mapped(source,NO);}
+void fullbleed_mapping(NSData *runs,NSData *blocks){ranges=runs;fences=blocks;}
+extern NSRange fullbleed_map_range(const Key *,size_t,const Key *,size_t,NSRange);
+NSRange fullbleed_preview_range(NSRange source){return fullbleed_map_range(DISPLAY_SPANS,source);}

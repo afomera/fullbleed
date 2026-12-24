@@ -26,7 +26,20 @@ priv extern service EditorHost {
     @objc("setObject:forKey:cost:") fn cache(cache:Cocoa,value:Cocoa,key:Cocoa,cost:u64)
     fn length(bytes:u64) -> u64 = "strlen"
     fn keep_panel(panel:Cocoa) = "fullbleed_keep_panel"
-    fn write_html(url:Cocoa) = "fullbleed_write_html"
+    fn html_attributes() -> Cocoa = "fullbleed_html_attributes"
+    @objc("attributedString") fn attributed(view:Cocoa) -> Cocoa
+    @objc("dataFromRange:documentAttributes:error:")
+    fn html(text:Cocoa,move range:CocoaRange,attrs:Cocoa,@ptr mut error:[u64]) -> Option<Cocoa>
+    @objc("writeToURL:options:error:") fn write(data:Cocoa,url:Cocoa,options:u64,@ptr mut error:[u64]) -> bool
+    @objc("localizedDescription") fn reason(error:Cocoa) -> Cocoa
+    @objc_class("EditorDelegate") fn delegates() -> Cocoa
+    @objc_class("NSCache") fn caches() -> Cocoa
+    @objc("setTotalCostLimit:") fn cost(cache:Cocoa,limit:u64)
+    @objc("setCountLimit:") fn count(cache:Cocoa,limit:u64)
+    @objc_class("NSNotificationCenter") fn centers() -> Cocoa
+    @objc("defaultCenter") fn notifications(cls:Cocoa) -> Cocoa
+    @objc("addObserver:selector:name:object:") fn observe(center:Cocoa,observer:Cocoa,action:u64,name:Cocoa,obj:u64)
+    fn attach(delegate:Cocoa,cache:Cocoa,managers:Cocoa,source:Cocoa,page:Cocoa) = "fullbleed_attach_editor"
     fn begin(tab:Cocoa,path:Cocoa,manager:Cocoa) = "fullbleed_begin_tab"
 }
 
@@ -95,6 +108,10 @@ pub fn load_editor(tab:u64,body:[u8],path:[u8],move selection:CocoaRange) {
             fresh
         }
         Mac.picker_close()
+        Mac.draft(no_fence,no_fence,false)
+        dismiss_quick()
+        Mac.layout_state(false,false,false)
+        Mac.updating(true)
         EditorHost.begin(key,ns_bytes(path),manager)
         EditorHost.replace(e.source,ns_bytes(body))
         let current=index_source(e.source,manager,0)
@@ -148,7 +165,15 @@ pub fn export_page(name:[u8]) {
         let panel=Foundation.save(Foundation.save_class())
         Foundation.name(panel,ns_bytes(name))
         if Foundation.modal(panel)==1 && Foundation.location(panel) is .Some(url) {
-            EditorHost.write_html(url)
+            let text=EditorHost.attributed(EditorHost.views().preview)
+            let entire=CocoaRange {length:EditorHost.units(text)}
+            let error:Vec<u64> =[0]
+            if EditorHost.html(text,entire,EditorHost.html_attributes(),mut error.slice_mut(0,1)) is .Some(data) {
+                let atomic=1u64
+                if EditorHost.write(data,url,atomic,mut error.slice_mut(0,1)) {return}
+            }
+            let reason=if error[0]==0 {"Export failed"} else {cocoa_text(EditorHost.reason(Cocoa {raw:error[0]}))}
+            report_error(reason)
         }
     }
 }
@@ -194,4 +219,49 @@ priv fn syntax_runs(lang:Cocoa,text:Cocoa) -> Cocoa needs {EditorHost,Foundation
     let value=Foundation.pool(EditorHost.string(obj,raw,EditorHost.length(raw),4,true) ?? return Cocoa {})
     EditorHost.cache(cache,value,key,(EditorHost.units(text)+EditorHost.units(value))*2)
     value
+}
+
+// Register only after both document views are retained. AppKit may immediately
+// deliver a clip notification when it tiles the scroll bars.
+@export("startEditor")
+pub fn start_editor() {
+    provide {Foundation,EditorHost,Editor} {
+        let delegate=temporary(EditorHost.delegates())
+        let cache=temporary(EditorHost.caches())
+        EditorHost.cost(cache,8*1024*1024)
+        EditorHost.count(cache,256)
+        let source=make_editor(delegate,true)
+        let preview=make_editor(delegate,false)
+        EditorHost.attach(delegate,cache,Foundation.dict(Foundation.dict_class()),source,preview)
+        let center=EditorHost.notifications(EditorHost.centers())
+        for scroll in [source,preview] {
+            EditorHost.observe(center,delegate,Foundation.selector(c"scrolled:"),
+                ns("NSViewBoundsDidChangeNotification"),Editor.content(scroll).raw)
+        }
+        EditorHost.observe(center,delegate,Foundation.selector(c"resized:"),ns("NSWindowDidResizeNotification"),0)
+    }
+}
+
+@export("fullbleed_redraw")
+pub fn request_reflow(reveal:bool) {
+    provide {Mac} {
+        let e=Mac.views()
+        Mac.layout_state(e.ready,true,e.reveal || reveal)
+    }
+}
+
+priv fn needs_layout() -> bool needs {Mac} {
+    let e=Mac.views()
+    e.ready && e.dirty
+}
+
+priv fn did_render() needs {Mac} {
+    Mac.layout_state(true,false,false)
+    Mac.updating(false)
+    Mac.chooser_anchor()
+    let e=Mac.views()
+    if e.visual && e.pending {
+        Mac.draft(e.header,e.diagram,false)
+        Mac.quick()
+    }
 }

@@ -189,5 +189,83 @@ pub fn open_pane(panel:Cocoa,window:Cocoa,testing:bool) {
             Controls.origin(panel,CocoaPoint {x:frame.x+70.0,y:frame.y+35.0})
             let _=Controls.autosave(panel,ns("FullBleedPane"))
         }
+        place_panes()
+    }
+}
+
+// Snapshot the pane metrics across synchronous AppKit callbacks. A resize can
+// recursively trigger clip notifications; commit inputs before touching a view
+// and only store the resulting slot after its layout has completed.
+@repr(C) @derive(Copy)
+priv struct PaneGeometry {
+    slot:CocoaRect
+    left:f64,right:f64,top:f64,bottom:f64
+    ratio:f64,zoom:f64
+    stacked:bool,reverse:bool
+}
+
+priv fn update_panes(left:f64,top:f64,bottom:f64,right:f64,ratio:f64) needs {Mac} {
+    let g=Mac.geometry()
+    if g.left==left && g.top==top && g.bottom==bottom && g.right==right && g.ratio==ratio &&
+        (g.slot.w!=0.0 || g.slot.h!=0.0) {return}
+    g.left=left
+    g.top=top
+    g.bottom=bottom
+    g.right=right
+    g.ratio=ratio
+    Mac.set_geometry(g)
+    Mac.place_panes()
+}
+
+@export("placePanes")
+pub fn place_panes() {
+    provide {Mac} {
+        let e=Mac.views()
+        if e.editor.raw==0 || e.reader.raw==0 {return}
+        let d=Mac.desktop()
+        let g=Mac.geometry()
+        Mac.set_slot(layout_windows(e.window,d.pane.raw,e.editor,e.reader,d.mode,d.side,
+            g.left,g.right,g.top,g.bottom,Mac.finding(),g.ratio,g.stacked,g.reverse))
+    }
+}
+
+@export("setPane")
+pub fn set_pane(side:Cocoa) {
+    provide {Mac,Foundation,Editor} {
+        let d=Mac.desktop()
+        if Foundation.equal(d.side,side) {return}
+        if Foundation.length(side)>0 {Mac.set_pane(side,d.pane.raw);return}
+        // The detached window must stay alive until both views are reparented.
+        let old=if d.pane.raw!=0 {Foundation.pool(Editor.retain(d.pane))} else {Cocoa {}}
+        Mac.set_pane(side,0)
+        place_panes()
+        if old.raw!=0 {Editor.hide_panel(old,0)}
+    }
+}
+
+@export("fullbleed_scrolled")
+pub fn editor_scrolled(clip:Cocoa) {
+    provide {Mac,Foundation,Editor} {
+        let e=Mac.views()
+        if e.updating {return}
+        update_chooser()
+        if e.syncing || e.editor.raw==0 || e.reader.raw==0 || defaults_number(e.prefs,"sync")==0 {return}
+        if !Foundation.equal(Mac.desktop().mode,ns("split")) {return}
+        Mac.syncing(true)
+        if clip.raw==Editor.content(e.editor).raw {synchronize(e.editor,e.reader)}
+        else {synchronize(e.reader,e.editor)}
+        Mac.syncing(false)
+    }
+}
+
+@export("fullbleed_resized")
+pub fn editor_resized(observer:Cocoa,window:Cocoa) {
+    provide {Mac,Foundation,Editor} {
+        let d=Mac.desktop()
+        if d.window.raw!=window.raw && d.pane.raw!=window.raw {return}
+        place_panes()
+        let reflow=Foundation.selector(c"reflow")
+        Editor.cancel(Editor.objects(),observer,reflow,0)
+        Editor.schedule(observer,reflow,0,0.09)
     }
 }
