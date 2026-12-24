@@ -22,10 +22,11 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 	cd blood && $(BLOOD) build $(RELEASE_FLAGS) -o ../$@
 
 # Build the automation callbacks only for the disposable UI test copies.
-.build/fullbleed-test: blood/*.blood blood/package.lock blood/*.m tests/*.m Makefile $(GRAMMAR)
+.build/fullbleed-test: blood/*.blood blood/package.lock blood/*.m tests/*.m tests/settingsprobe.blood Makefile $(GRAMMAR)
 	mkdir -p .build/ui-test/.blood
 	cp -R blood/.blood/syntax .build/ui-test/.blood/
 	cp blood/*.blood blood/package.lock .build/ui-test/
+	cp tests/settingsprobe.blood .build/ui-test/
 	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > .build/ui-test/host.m
 	cd .build/ui-test && $(BLOOD) build $(RELEASE_FLAGS) -o ../fullbleed-test
 
@@ -37,10 +38,10 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 	cargo fetch --locked --manifest-path extras/Cargo.toml
 	touch $@
 
-$(GRAMMAR): syntax/*.blood syntax/*.c syntax/*.py blood/grammar.blood blood/highlight.blood extras/examples/grammars.rs .build/deps
+$(GRAMMAR): syntax/*.blood syntax/convert/*.blood syntax/package.lock syntax/*.c syntax/*.py blood/grammar.blood blood/highlight.blood extras/examples/grammars.rs .build/deps
 	python3 syntax/compile.py
 	mkdir -p blood/.blood/syntax
-	cp .build/syntax/*.h .build/syntax/regex.c .build/syntax/libfb_onig.a blood/.blood/syntax/
+	cp .build/syntax/rules.h .build/syntax/tables.c blood/.blood/syntax/
 
 # Only the Python comparison suite needs a loadable version of fb_syntax.
 $(SYNTAX_TEST): $(GRAMMAR)

@@ -1,0 +1,150 @@
+namespace fullbleed
+
+// Page declarations and their preference transitions for the Blood settings window.
+priv struct SettingsContext {
+    prefs:Preferences=Preferences {}
+    mode:str=""
+    detached:str=""
+    appearance:str=""
+    agent:u64=0
+    markdown:bool=false
+    own:bool=false
+}
+
+priv struct SettingRow {
+    kind:str
+    title:str=""
+    key:str=""
+    help:str=""
+    label:str=""
+    options:Vec<str> =[]
+    icons:Vec<str> =[]
+    width:u64=0
+    value:u64=0
+    enabled:bool=true
+    minimum:u64=0
+    maximum:u64=0
+    reset:u64=0
+}
+
+priv fn setting_switch(key:str,title:str,on:bool) -> SettingRow {
+    SettingRow {kind:"switch",key:key.clone(),title:title.clone(),value:if on {1} else {0}}
+}
+
+priv fn settings_rows(page:str,c:SettingsContext) -> Vec<SettingRow> {
+    let p=c.prefs
+    if page=="General" {
+        return [
+            SettingRow {kind:"section",title:"Documents"},
+            setting_switch("start_screen","Show start screen on launch",p.start_screen),
+            setting_switch("remote_images","Load remote images automatically",p.remote_images),
+            SettingRow {kind:"default",key:"default",width:140,title:"Default Markdown editor",help:"Open Markdown files from Finder in FullBleed.",
+                label:if c.own {"Default Editor"} else {"Make Default…"},enabled:c.markdown && !c.own},
+            SettingRow {kind:"section",title:"Local agents"},
+            SettingRow {kind:"access",key:"access",title:"CLI and MCP access",options:["Off","Read Only","Read & Edit"],width:154,value:c.agent,
+                help:"Couldn’t start local access. Check whether another copy of FullBleed is running."},
+            SettingRow {kind:"copy",key:"copyConfig",title:"MCP server",label:"Copy Config",width:132,value:1},
+            SettingRow {kind:"copy",key:"copyPath",title:"Command-line tool",label:"Copy Path",width:132},
+            SettingRow {kind:"note",title:"Local tools with access can list tabs and read the active draft, including unsaved text. Read & Edit also lets them switch tabs, change drafts, and save or apply themes. You control when documents are saved."}
+        ]
+    }
+    if page=="Editor" {
+        let sizes:Vec<str> =[]
+        for i in 0..12u64 {sizes.push("${70+i*10}%")}
+        return [
+            SettingRow {kind:"section",title:"Documents"},
+            SettingRow {kind:"picker",key:"initial",title:"Open documents in",options:["Edit","Split","Preview"],width:154,
+                value:if p.initial=="split" {1} else if p.initial=="read" {2} else {0}},
+            SettingRow {kind:"picker",key:"editor",title:"Default editor",options:["Source","Visual"],width:154,value:if p.editor=="visual" {1} else {0}},
+            setting_switch("tabs","Open documents in tabs",p.tabs),
+            SettingRow {kind:"section",title:"Writing"},
+            SettingRow {kind:"picker",key:"zoom",title:"Text size",options:move sizes,width:154,value:(std.num.clamp(p.zoom,70,180)-70)/10},
+            setting_switch("numbers","Show line numbers in Source",p.numbers),
+            setting_switch("code_numbers","Show line numbers in code blocks",p.code_numbers),
+            setting_switch("wrap","Wrap long lines",p.wrap),
+            setting_switch("current","Highlight the current line",p.current),
+            setting_switch("slash","Enable slash commands in Source and Visual",p.slash)
+        ]
+    }
+    if page=="Panes" {
+        let start=c.mode=="start"
+        return [
+            SettingRow {kind:"section",title:"Split view"},
+            SettingRow {kind:"segments",key:"position",title:"Preview position",width:340,
+                options:["Left","Right","Top","Bottom"],icons:["rectangle.lefthalf.filled","rectangle.righthalf.filled","rectangle.tophalf.filled","rectangle.bottomhalf.filled"],
+                value:(if p.vertical {2u64} else {0})+if p.reverse {0} else {1}},
+            SettingRow {kind:"ratio",key:"ratio",title:if p.vertical {"Editor height"} else {"Editor width"},label:"Balance",minimum:20,maximum:80,reset:50,value:p.ratio},
+            setting_switch("sync","Synchronize scrolling",p.sync),
+            SettingRow {kind:"note",title:"Drag the grip to move Preview. Double-click the divider to balance the panes."},
+            SettingRow {kind:"section",title:"Windows"},
+            SettingRow {kind:"segments",key:"separate",title:"Open in a separate window",width:243,options:["None","Editor","Preview"],
+                value:if c.detached=="write" {1} else if c.detached=="read" {2} else {0},enabled:!start},
+            SettingRow {kind:"note",title:if start {"Open a document to move a pane to a separate window."}
+                else {"Close the separate window to bring the panes back together."}}
+        ]
+    }
+    if page=="Appearance" {
+        let rows:Vec<SettingRow> =[
+            SettingRow {kind:"samples"},
+            SettingRow {kind:"section",title:"Theme library"},
+            SettingRow {kind:"library",title:"Current theme",label:"Browse Themes",key:"https://fullbleed.app/themes/",
+                options:["Open Themes Folder","Reload Themes","Show themes in Finder","Reload themes from disk"]}
+        ]
+        if c.appearance=="System" {
+            rows.push(SettingRow {kind:"variant",title:"Light mode",width:228})
+            rows.push(SettingRow {kind:"variant",title:"Dark mode",width:228,value:1})
+            rows.push(SettingRow {kind:"note",title:"FullBleed switches themes when macOS changes appearance."})
+        }
+        rows.push(SettingRow {kind:"section",title:"Theme builder"})
+        rows.push(SettingRow {kind:"builder",title:"New theme name",label:"Save Theme",help:"Save a new copy. The original theme stays unchanged."})
+        return move rows
+    }
+    if page=="Shortcuts" {return [SettingRow {kind:"shortcuts"}]}
+    []
+}
+
+priv struct SettingsChange { op:str, prefs:Preferences=Preferences {}, line:u64=0 }
+
+priv fn change_setting(c:SettingsContext,key:str,n:u64) -> Option<SettingsChange> {
+    let p=c.prefs.clone()
+    if key=="ratio" {return .Some(SettingsChange {op:"ratio",line:std.num.clamp(n,20,80)})}
+    if key=="position" && n<4 {
+        let actions=["left","right","top","bottom"]
+        if c.mode!="start" {return .Some(SettingsChange {op:actions[n].clone()})}
+        p.vertical=n>=2
+        p.reverse=n==0 || n==2
+    } else if key=="separate" && n<3 && c.mode!="start" {
+        let actions=["dock","detachWrite","detachRead"]
+        return .Some(SettingsChange {op:actions[n].clone()})
+    } else if key=="initial" && n<3 {
+        let options=["edit","split","read"]
+        p.initial=options[n].clone()
+    } else if key=="editor" && n<2 {p.editor=if n==1 {"visual"} else {"write"}}
+    else if key=="zoom" && n<12 {p.zoom=70+n*10}
+    else if n>1 {return .None}
+    else if key=="sync" {p.sync=n==1}
+    else if key=="tabs" {p.tabs=n==1}
+    else if key=="numbers" {p.numbers=n==1}
+    else if key=="code_numbers" {p.code_numbers=n==1}
+    else if key=="current" {p.current=n==1}
+    else if key=="wrap" {p.wrap=n==1}
+    else if key=="slash" {p.slash=n==1}
+    else if key=="start_screen" {p.start_screen=n==1}
+    else if key=="remote_images" {p.remote_images=n==1}
+    else {return .None}
+    .Some(SettingsChange {op:"prefs",prefs:move p})
+}
+
+@derive(std.Json)
+priv struct McpLaunch { command:str,args:Vec<str> }
+@derive(std.Json)
+priv struct McpServers { fullbleed:McpLaunch }
+@derive(std.Json)
+priv struct McpConfig { mcpServers:McpServers }
+
+@export("fullbleed_settings_mcp")
+pub fn settings_mcp(path:[u8],access:u64) -> u64 {
+    let launch=McpLaunch {command:std.text.from_utf8_slice(path) ?? return 0,args:if access==2 {["mcp","--edit"]} else {["mcp"]}}
+    let config=McpConfig {mcpServers:McpServers {fullbleed:move launch}}
+    provide {Mac} {Mac.copy_json(std.json.encode(config))}
+}

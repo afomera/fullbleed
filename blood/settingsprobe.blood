@@ -1,0 +1,4 @@
+namespace fullbleed
+
+// Replaced by tests/settingsprobe.blood only in the disposable test build.
+priv fn settings_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {}

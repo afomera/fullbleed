@@ -51,23 +51,18 @@ static void edit(NSRange range,NSString *replacement,NSRange selected){
 static void insertAt(NSRange r,NSString *text){
     edit(r,text,NSMakeRange(r.location+text.length,0));
 }
+extern Key fullbleed_exit_fence(STR(source),Key,Key);
 static void exitBlock(NSDictionary *card){
-    NSString *source=sourceText.string;
-    NSUInteger end=NSMaxRange([card[@"source"] rangeValue]);
-    if(end>source.length)return;
-    if(end<source.length && [source characterAtIndex:end]=='\n')end++;
-    NSRange closing=[source lineRangeForRange:NSMakeRange(end,0)];
-    NSString *line=[[source substringWithRange:closing] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if(![line hasPrefix:@"```"] && ![line hasPrefix:@"~~~"]){
-        insertAt(NSMakeRange(end,0),@"\n```\n\n");return;
-    }
-    end=NSMaxRange(closing);
+    NSDictionary *plan=bloodJSON(fullbleed_exit_fence(FB_TEXT(sourceText.string),
+        NSMaxRange([card[@"source"] rangeValue]),[card[@"fence"] unsignedIntegerValue]));
+    if(!plan)return;
     diagramDraft=NSNotFound;
-    if((end<source.length && [source characterAtIndex:end]=='\n') || (end==source.length && [source hasSuffix:@"\n"])){
-        selectSource(NSMakeRange(end,0),YES);
+    if([plan[@"text"] length])applyChange(plan);
+    else {
+        selectSource(NSMakeRange([plan[@"caret"] unsignedIntegerValue],0),YES);
         drawPage();
         [pageText scrollRangeToVisible:pageText.selectedRange];
-    }else insertAt(NSMakeRange(end,0),[source hasSuffix:@"\n"]||end<source.length?@"\n":@"\n\n");
+    }
 }
 extern Key fullbleed_visual_input(STR(row),STR(input),Key,bool);
 static BOOL visualInput(NSRange raw,NSString *input){

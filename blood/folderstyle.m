@@ -1,3 +1,7 @@
+@interface FolderGrid : NSView @end
+@implementation FolderGrid
+- (BOOL)isFlipped {return YES;}
+@end
 // Folder appearance belongs to FullBleed. Nothing is written into the folder.
 static NSPopover *folderPopover;
 static NSArray *folderColors(void){
@@ -85,7 +89,7 @@ static void showFolderStyle(NSString *path){
     [folderPopover close];
     FolderStyleController *controller=[FolderStyleController new];
     controller.path=path;
-    controller.view=[[Form alloc] initWithFrame:NSMakeRect(0,0,291,312)];
+    controller.view=[[FolderGrid alloc] initWithFrame:NSMakeRect(0,0,291,312)];
     [controller renderChoices];
     folderPopover=[NSPopover new];folderPopover.behavior=NSPopoverBehaviorTransient;
     folderPopover.contentViewController=controller;

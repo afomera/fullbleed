@@ -1,0 +1,56 @@
+namespace fullbleed
+
+priv struct SettingsCategory { title:str, symbol:str, tint:str }
+
+priv fn settings_categories() -> Vec<SettingsCategory> {
+    [
+        SettingsCategory {title:"General",symbol:"gearshape.fill",tint:"#777982"},
+        SettingsCategory {title:"Appearance",symbol:"paintpalette.fill",tint:"#9450cc"},
+        SettingsCategory {title:"Editor",symbol:"square.and.pencil",tint:"#1873dc"},
+        SettingsCategory {title:"Panes",symbol:"rectangle.split.2x1",tint:"#d96426"},
+        SettingsCategory {title:"Shortcuts",symbol:"keyboard",tint:"#187e88"}
+    ]
+}
+
+priv struct SettingsNavigationState {
+    history:Vec<str> =[]
+    index:u64=0
+    page:str=""
+    back:bool=false
+    forward:bool=false
+}
+
+priv fn navigate_settings(mut nav:SettingsNavigationState,action:str,page:str) {
+    if !nav.history.is_empty() {nav.index=std.num.min(nav.index,nav.history.len()-1)}
+    if action=="back" && nav.index>0 {nav.index-=1}
+    if action=="forward" && nav.index+1<nav.history.len() {nav.index+=1}
+    let target=if action=="select" {
+        for c in settings_categories() {if c.title==page {break page.clone()}} else {""}
+    } else {""}
+    if !target.is_empty() && (nav.history.is_empty() || nav.history[nav.index]!=target) {
+        while nav.history.len()>nav.index+1 {let _=nav.history.pop() ?? ""}
+        nav.history.push(move target)
+        nav.index=nav.history.len()-1
+    }
+    if !nav.history.is_empty() {nav.page=nav.history[nav.index].clone()}
+    nav.back=nav.index>0
+    nav.forward=nav.index+1<nav.history.len()
+}
+
+test "settings navigation restores and branches history" {
+    let nav=SettingsNavigationState {}
+    navigate_settings(mut nav,"select","General")
+    navigate_settings(mut nav,"select","Appearance")
+    navigate_settings(mut nav,"select","Editor")
+    assert nav.page=="Editor" && nav.history.len()==3
+    navigate_settings(mut nav,"back","")
+    assert nav.page=="Appearance" && nav.forward
+    navigate_settings(mut nav,"forward","")
+    assert nav.page=="Editor" && nav.back && !nav.forward
+    navigate_settings(mut nav,"back","")
+    navigate_settings(mut nav,"select","Panes")
+    navigate_settings(mut nav,"select","Panes")
+    assert nav.page=="Panes" && !nav.forward && nav.history.len()==3
+    navigate_settings(mut nav,"select","Unknown")
+    assert nav.page=="Panes"
+}

@@ -5,10 +5,7 @@ priv extern service Rx {
     fn copy(s:[u8]) -> u64 = "fb_rx_copy"
     fn start(tag:[u8]) -> u64 = "fb_rx_start"
     fn word(offset:u64) -> u64 = "fb_rx_word"
-    fn next() = "fb_rx_next"
-    fn search(id:u64,source:[u8],origin:u64,end:u64,pos:u64,custom:bool,pattern:[u8]) -> u64 = "fb_rx_search"
-    fn select() = "fb_rx_select"
-    fn group(index:u64) -> u64 = "fb_rx_group"
+    fn count() -> u64 = "fb_rx_count"
     fn pattern(id:u64,mut target:[u8]) -> u64 = "fb_rx_pattern"
 }
 
@@ -26,6 +23,7 @@ priv struct Frame {
     role:u64=0
 }
 priv struct MatchResult {
+    groups:Vec<u64> = []
     rule:u64=0
     start:u64=0
     end:u64=0
@@ -87,30 +85,131 @@ test "heredoc labels escape metacharacters without expanding escaped references"
     assert (std.text.from_utf8_slice(out) ?? "")=="^a\\+b\\.c:\\\\1"
 }
 
+// A cache lives for one fenced block. Each rule is compiled on first use.
+// Searching again is unnecessary until we pass its previous match, except
+// for expressions anchored to the current search position with \G.
+priv struct Compiled {
+    engine:regex.PcreMatcher
+    scratch:regex.PcreScratch
+    suffix:Option<regex.PcreMatcher> = .None
+    relative:bool
+    origin:u64=1000000
+    groups:Vec<u64> = []
+    label:str=""
+}
+priv struct Cache {
+    slots:Vec<u64>
+    entries:Vec<Compiled> = []
+    pairs:Vec<u64> = []
+    paired_at:u64=1000000
+}
+
+priv fn compile_pattern(p:str,custom:bool) -> Option<Compiled> {
+    let cut=p.find("\u{1f}") ?? p.len()
+    let engine=regex.compile_pcre(p[0..cut].clone()) ?? return .None
+    let scratch=engine.scratch()
+    let entry=Compiled {engine:move engine,scratch:move scratch,relative:p.contains(r#"\G"#)}
+    if cut<p.len() {
+        let suffix=regex.compile_pcre(p[cut+1..p.len()].clone()) ?? return .None
+        entry.suffix=.Some(move suffix)
+    }
+    if custom {entry.label=p.clone()}
+    .Some(move entry)
+}
+
+priv fn parens(line:[u8]) -> Vec<u64> {
+    let pairs:Vec<u64> =Vec.filled(line.len(),0)
+    let stack:Vec<u64> = []
+    for i in 0..line.len() {
+        if line[i]==40 {stack.push(i)}
+        if line[i]==41 && !stack.is_empty() {
+            let start=stack.pop() ?? continue
+            pairs[start]=i+1
+        }
+    }
+    move pairs
+}
+
+priv fn search(mut entry:Compiled,line:[u8],pairs:[u64],origin:u64,pos:u64) {
+    if entry.origin==origin && !entry.relative && (entry.groups.is_empty() || entry.groups[0]/1000000>pos) {return}
+    entry.origin=origin
+    entry.groups.clear()
+    let at=pos
+    while at<=line.len() {
+        let .Some(found)=entry.engine.captures_at_scratch(line,at,mut entry.scratch) else {return}
+        let .Some(first)=found[0] else {return}
+        if entry.suffix is .Some(tail) {
+            // Babel needs a recursive lookahead. The prefix stops just
+            // before the parentheses, whose matching ends are indexed once.
+            let start=first.hi
+            while start<line.len() && line[start]!=40 {start+=1}
+            if start>=pairs.len() {return}
+            if pairs[start]==0 || tail.captures_at(line,pairs[start]).is_none() {
+                at=first.lo+1
+                while at<line.len() && line[at]>=128 && line[at]<192 {at+=1}
+                continue
+            }
+        }
+        for item in found {
+            if item is .Some(g) {entry.groups.push((g.lo+1)*1000000+g.hi)}
+            else {entry.groups.push(0)}
+        }
+        return
+    }
+}
+
+priv fn candidate(mut cache:Cache,id:u64,custom:bool,s:str,origin:u64,end:u64,pos:u64,captures:[u64]) -> Option<u64> needs {Rx} {
+    let n=cache.slots[id]
+    if n==0 || custom {
+        let bytes:Vec<u8> = []
+        let size=Rx.pattern(id,mut bytes)
+        bytes=Vec.filled(size,0)
+        if Rx.pattern(id,mut bytes)!=size {return .None}
+        if custom {
+            let .Some(expanded)=substitute(bytes,s,captures) else {return .None}
+            bytes=move expanded
+        }
+        let p=std.text.from_utf8_slice(bytes) ?? return .None
+        if n==0 || cache.entries[n-1].label!=p {
+            let .Some(entry)=compile_pattern(p,custom) else {return .None}
+            if n==0 {
+                cache.entries.push(move entry)
+                n=cache.entries.len()
+                cache.slots[id]=n
+            } else {cache.entries[n-1]=move entry}
+        }
+    }
+    let line=s[origin..end]
+    if cache.entries[n-1].suffix.is_some() && cache.paired_at!=origin {
+        cache.pairs=parens(line)
+        cache.paired_at=origin
+    }
+    search(mut cache.entries[n-1],line,cache.pairs,origin,pos)
+    if cache.entries[n-1].groups.is_empty() {return .None}
+    .Some(n-1)
+}
+
+priv fn group(best:MatchResult,i:u64) -> u64 {
+    if i<best.groups.len() {best.groups[i]} else {0}
+}
+
+
 // Earlier matches win, then rule order. A zero-width pop that would undo
 // the push at this position loses ties so a consuming rule can make progress.
-priv fn consider(mut best:MatchResult,s:str,origin:u64,end:u64,pos:u64,rules:u64,
+priv fn consider(mut best:MatchResult,mut cache:Cache,s:str,origin:u64,end:u64,pos:u64,rules:u64,
                  captures:[u64],injected:bool,guard:bool) needs {Rx} {
     if best.start==pos && !best.repeats {return}
     for i in 0..Rx.word(rules) {
         let rule=Rx.word(rules+1+i)
         let id=Rx.word(rule)
-        let match_id=if Rx.word(rule+1)!=0 && !captures.is_empty() {
-            let pattern:Vec<u8> = []
-            let n=Rx.pattern(id,mut pattern)
-            pattern=Vec.filled(n,0)
-            if Rx.pattern(id,mut pattern)!=n {continue}
-            let .Some(expanded)=substitute(pattern,s,captures) else {continue}
-            Rx.search(id,s,origin,end,pos,true,expanded)
-        } else {Rx.search(id,s,origin,end,pos,false,"")}
-        if match_id==0 {continue}
+        let .Some(slot)=candidate(mut cache,id,Rx.word(rule+1)!=0,s,origin,end,pos,captures) else {continue}
+        let match_id=cache.entries[slot].groups[0]
         let a=match_id/1000000-1
         let b=match_id%1000000
         if a>best.start || (a==best.start && !best.repeats) {continue}
         let op=Rx.word(rule+3)
         if a==b && op==0 {continue}
-        Rx.select()
-        best=MatchResult {rule,start:a,end:b,injected,repeats:guard && b==pos && op==1}
+        best=MatchResult {groups:cache.entries[slot].groups.clone(),rule,start:a,end:b,injected,repeats:guard && b==pos && op==1}
         if a==pos && !best.repeats {return}
     }
 }
@@ -148,6 +247,7 @@ priv fn spans(s:str,colors:Vec<u64>) -> str {
 }
 
 priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
+    let cache=Cache {slots:Vec.filled(Rx.count(),0)}
     let scopes:Vec<u64> = []
     let stack:Vec<Frame> = []
     stack.push(enter(mut scopes,Rx.word(id)))
@@ -156,7 +256,6 @@ priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
     let barriers:Vec<u64> = []
     while origin<s.len() {
         let end=std.num.min(s.len(),(s.find_from("\n",origin) ?? s.len())+1)
-        Rx.next()
         let pos:u64=0
         let pushed:u64=0
         let stalled:u64=0
@@ -168,12 +267,12 @@ priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
             let best=MatchResult {start:end-origin+1}
             for i in first..depth {
                 for proto in stack[i].prototypes {
-                    consider(mut best,s,origin,end,pos,rules_of(proto),stack[i].captures,true,pushed==depth)
+                    consider(mut best,mut cache,s,origin,end,pos,rules_of(proto),stack[i].captures,true,pushed==depth)
                 }
             }
             let proto=Rx.word(stack[top].ctx)
-            if proto!=0 {consider(mut best,s,origin,end,pos,rules_of(proto),[],false,pushed==depth)}
-            consider(mut best,s,origin,end,pos,stack[top].rules,stack[top].captures,false,pushed==depth)
+            if proto!=0 {consider(mut best,mut cache,s,origin,end,pos,rules_of(proto),[],false,pushed==depth)}
+            consider(mut best,mut cache,s,origin,end,pos,stack[top].rules,stack[top].captures,false,pushed==depth)
             if best.rule==0 {
                 tint(mut colors,origin+pos,end,stack[top].role)
                 break
@@ -218,7 +317,7 @@ priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
                     // Store absolute byte spans on the owning frame. The two
                     // packed offsets stay below 1,000,000 (250 KB input cap).
                     for j in 0..10 {
-                        let span=Rx.group(j)
+                        let span=group(best,j)
                         frame.captures.push(if span==0 {0} else {span+origin*1000001})
                     }
                 }
@@ -232,7 +331,7 @@ priv fn parse_grammar(id:u64,s:str) -> str needs {Rx} {
             if Rx.word(rule+2)!=0 {role=Rx.word(rule+2)}
             tint(mut colors,a,b,role)
             for i in 0..count {
-                let group=Rx.group(Rx.word(rule+6+2*i))
+                let group=group(best,Rx.word(rule+6+2*i))
                 if group!=0 {
                     let left=origin+group/1000000-1
                     let right=origin+group%1000000

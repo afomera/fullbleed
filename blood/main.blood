@@ -7,6 +7,7 @@ priv extern service Mac {
     fn prepare() = "fullbleed_prepare"
     fn start(host:u64,nodes:[u8]) = "fullbleed_start"
     fn logo(host:u64) -> u64 = "fullbleed_logo"
+    fn settings_host(host:u64) = "fullbleed_settings_host"
     fn shown() = "fullbleed_shown"
     fn next() -> u64 = "fullbleed_next"
     fn read(mut data:[u8]) = "fullbleed_read"
@@ -16,6 +17,7 @@ priv extern service Mac {
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
     fn load(path:[u8]) -> u64 = "fullbleed_load"
     fn write(path:[u8],source:[u8],previous:[u8],compare:bool) -> bool = "fullbleed_write"
+    fn store_recents(paths:[u8]) = "fullbleed_store_recents"
     fn title(name:[u8],path:[u8],dirty:bool,dark:bool) = "fullbleed_title"
     fn place(x:f64,y:f64,bottom:f64,right:f64) = "fullbleed_place"
     fn finish() = "fullbleed_finish"
@@ -51,7 +53,7 @@ priv fn configure(s:State) needs {Mac} {
 priv fn enter_editor(mut s:State) needs {Mac} {
     if !s.starting {return}
     s.starting=false
-    if s.doc.path.is_empty() && s.mode=="read" {layout(mut s,"edit")}
+    document_layout(mut s)
     configure(s)
 }
 
@@ -62,6 +64,11 @@ priv fn paint_document(mut d:Document) needs {Mac} {
 }
 
 priv fn display(mut s:State) needs {Mac} {
+    if !s.starting {
+        let before=s.mode.clone()
+        document_layout(mut s)
+        if s.mode!=before {configure(s)}
+    }
     Mac.send(std.json.encode(Command {op:"load",text:s.doc.source.clone(),mode:s.doc.path.clone(),generation:s.doc.generation}))
     paint_document(mut s.doc)
 }
@@ -81,7 +88,7 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac} {
     s.doc.path=path.clone()
     s.doc.name=file_name(path)
     remember(mut s,path)
-    send("saved","",0)
+    send("saved",path,0)
     true
 }
 
@@ -162,7 +169,6 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac} {
     if fresh && another {s.doc.name="Untitled ${s.serial}.md"}
     remember(mut s,target)
     enter_editor(mut s)
-    if s.mode=="read" && fresh {layout(mut s,"edit");configure(s)}
     display(mut s)
 }
 
@@ -233,7 +239,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     }
     if op=="edit" || op=="flipEditor" || op=="top" || op=="bottom" || op=="left" || op=="right" || op=="write" || op=="read" || op=="split" || op=="visual" || op=="vertical" || op=="horizontal" ||
         op=="swap" || op=="balance" || op=="dock" || op=="detachRead" || op=="detachWrite" {
-        layout(mut s,op)
+        choose_layout(mut s,op)
     }
     else if op=="sync" {s.prefs.sync=!s.prefs.sync}
     else if op=="larger" {s.prefs.zoom=std.num.min(s.prefs.zoom+10,180u64)}
@@ -251,6 +257,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
 }
 
 priv fn handle(mut s:State,move e:Event) needs {Mac} {
+    if e.op.starts_with("settings") || e.op=="shortcutUpdate" {settings_event(mut s,move e);return}
     if e.op=="setup" {
         for t in e.themes {
             if valid(t.clone()) {s.themes.push(t.clone())}
@@ -342,12 +349,16 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
     let scene=ui.Scene.new<Action>(1260.0,830.0)
     Mac.start(win.host_handle(),std.json.encode(menu_specs()))
     let s=State {}
-    defer {Mac.finish();win.close()}
+    let panel=ui.Window.headless(.Dark)
+    let form=ui.Scene.new<Action>(784.0,560.0)
+    defer {if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();win.close()}
     let shown=false
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
         s.width=scene.vp().w
-        let redraw=!s.clicks.is_empty()
+        let redraw=!s.clicks.is_empty() || !s.settings_actions.is_empty()
+        let edits=std.mem.take(mut s.settings_actions)
+        for edit in edits {settings_action(mut s,edit,mut form)}
         let actions=std.mem.take(mut s.clicks)
         for a in actions {action(mut s,a.op,a.index,"")}
         loop {
@@ -378,6 +389,14 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
             if s.starting && s.logo.is_none() {s.logo=ui.ImageId {raw:Mac.logo(win.host_handle()).to_u32()}}
             let dark=s.themes[s.theme].dark
             let _=win.set_theme(if dark {.Dark} else {.Light})
+            if s.doc.path!=s.last_path {
+                s.last_path=s.doc.path.clone()
+                if !s.last_path.is_empty() {
+                    let path=s.last_path.clone()
+                    remember(mut s,path)
+                    Mac.store_recents(std.json.encode(s.recent))
+                }
+            }
             Mac.title(s.doc.name,s.doc.path,s.doc.dirty,dark)
             scene.invalidate()
         }
@@ -388,7 +407,10 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost} {
             Mac.place(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64())
         }
         if !shown {win.set_visible(true);Mac.shown();shown=true}
-        let wait:u64=if scene.wants_frame_now() {0} else {75}
+        if s.settings_open || panel.is_open() {
+            settings_frame(mut s,mut panel,mut form,mut events.slice_mut(0,48),redraw)
+        }
+        let wait:u64=if scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.settings_open {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {return 0}
     }
 }

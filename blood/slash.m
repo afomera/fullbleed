@@ -65,7 +65,7 @@ static void acceptQuick(void){
     NSBezierPath *box=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:10 yRadius:10];
     [ink(@"panel") setFill];[box fill];[ink(@"line") setStroke];[box stroke];
     if(self.cols){
-        NSString *title=[NSString stringWithFormat:@"%ld columns × %ld rows",(long)self.cols,(long)self.rows];
+        NSString *title=[NSString stringWithFormat:@"%ld %@ × %ld %@",(long)self.cols,self.cols==1?@"column":@"columns",(long)self.rows,self.rows==1?@"row":@"rows"];
         [title drawAtPoint:NSMakePoint(15,10) withAttributes:@{NSForegroundColorAttributeName:ink(@"ink"),NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]}];
         for(int y=0;y<8;y++)for(int x=0;x<10;x++){
             BOOL active=x<self.cols && y<self.rows;

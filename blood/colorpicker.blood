@@ -1,0 +1,64 @@
+namespace fullbleed
+
+// Adapted from Designer's HSV picker. Keep hue through black and gray,
+// where the color no longer encodes it. Coordinates are in logical points.
+@derive(std.Json)
+priv struct Picker {
+    value:str="#000000"
+    hue:f32=0.0
+    saturation:f32=0.0
+    brightness:f32=0.0
+    valid:bool=true
+}
+
+priv fn css(color: u32) -> str {
+    let bytes: [u8;3] = [(color/65536).to_u8(), ((color/256)%256).to_u8(), (color%256).to_u8()]
+    "#${std.enc.hex_str_in(bytes,.Upper)}"
+}
+
+priv fn channel(h: f32, s: f32, v: f32, offset: f32) -> u32 {
+    let p = h*6.0 + offset
+    if p>=6.0 { p-=6.0 }
+    let k = std.num.clamp(std.num.min(p,4.0-p),0.0,1.0)
+    (255.0*v*(1.0-s*k)).round().to_u32()
+}
+
+priv fn hsv(h: f32,s: f32,v: f32) -> u32 {
+    channel(h,s,v,5.0)*65536 + channel(h,s,v,3.0)*256 + channel(h,s,v,1.0)
+}
+
+priv fn pick_rgb(mut p:Picker, color:u32) {
+    let red = (color/65536).to_f32()/255.0
+    let green = ((color/256)%256).to_f32()/255.0
+    let blue = (color%256).to_f32()/255.0
+    let hi = std.num.max(red,std.num.max(green,blue))
+    let lo = std.num.min(red,std.num.min(green,blue))
+    let delta = hi-lo
+    p.brightness = hi
+    p.saturation = if hi==0.0 {0.0} else {delta/hi}
+    if delta>0.0 {
+        let h = if hi==red { (green-blue)/delta } else if hi==green { 2.0+(blue-red)/delta } else { 4.0+(red-green)/delta }
+        p.hue = (if h<0.0 {h+6.0} else {h})/6.0
+    }
+    p.value = css(color)
+}
+
+priv fn picker_edit(mut p:Picker,raw:str) {
+    let code=raw.trim()
+    let color=hex(if code.len()==6 {"#$code"} else {code.clone()})
+    p.valid=color<=0xffffff
+    if p.valid {pick_rgb(mut p,color)}
+}
+
+test "picker preserves hue, and accepts hex with or without hash" {
+    let p=Picker {}
+    picker_edit(mut p,"3fbe94")
+    assert p.value=="#3FBE94" && hsv(p.hue,p.saturation,p.brightness)==0x3fbe94
+    picker_edit(mut p,"#00ff00")
+    picker_edit(mut p,"#000000")
+    assert hsv(p.hue,1.0,1.0)==0x00ff00
+    picker_edit(mut p,"#zzz")
+    assert !p.valid && p.value=="#000000"
+    picker_edit(mut p,"#FFFFFF")
+    assert p.valid && p.value=="#FFFFFF"
+}

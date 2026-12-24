@@ -1,0 +1,146 @@
+namespace fullbleed
+
+priv fn theme_fixture(name:str,dark:bool) -> Theme {
+    Theme {name:name.clone(),dark,bar:"#ffffff",panel:"#ffffff",editor:"#ffffff",paper:"#ffffff",ink:"#000000",
+        muted:"#777777",line:"#eeeeee",hover:"#ffffff",selected:"#ffaaaa",accent:"#cc0000",button:"#990000",
+        buttonText:"#ffffff",violet:"#993399",blue:"#0000bb",green:"#007700",gold:"#995500",code:"#eeeeee"}
+}
+
+test "theme builder preserves local files and reuses renamed gallery installs" {
+    let item=theme_fixture("First",false)
+    let edited=item.clone()
+    edited.ink="#111111"
+    let local:Vec<Theme> =[item.clone()]
+    let offer:Vec<Theme> =[edited.clone(),edited.clone(),item.clone()]
+    let plan=theme_install(local,offer) ?? {assert false;return}
+    assert plan.writes.len()==1 && plan.writes[0].name=="First 2"
+    assert plan.names.len()==3 && plan.names[1]=="First 2" && plan.names[2]=="First"
+    assert theme_save(local,item,"first").contains("already")
+    assert theme_save(local,item,"SYSTEM").contains("already")
+    assert theme_save(local,item,"A\nB").contains("Enter a name")
+    assert theme_save(local,item,"  New  ").contains("\"name\":\"New\"")
+    let all=theme_library(local,offer)
+    assert all.len()==1 && all[0].ink=="#000000"
+    let saved=std.json.decode<ThemeRequest>("{\"draft\":${std.json.encode(item)}}") ?? {assert false;return}
+    assert saved.draft.is_some()
+}
+
+test "theme builder validates all color groups and computes contrast without committing partial edits" {
+    let base=theme_fixture("Light",false)
+    let fields=appearance_values(base)
+    let keys=palette_keys()
+    let count:u64=0
+    for group in color_groups() {
+        assert group.keys.len()==group.names.len()
+        for k in group.keys {assert keys.contains(k);count+=1}
+    }
+    assert count==17 && fields.len()==17
+    let rules:Vec<ContrastRule> =[ContrastRule {kind:"text",on:["paper"],colors:["ink","muted"]},
+        ContrastRule {kind:"icon",on:["paper"],colors:["muted"]}]
+    let preview=appearance_preview(base,fields,rules) ?? {assert false;return}
+    assert preview.valid && preview.feedback.contains("2 of 3")
+    assert !preview.checks[0].aa && preview.checks[1].aa && preview.checks[1].aaa is .None
+    assert preview.checks[2].ratio==21.0
+    fields[0]="bad"
+    fields[1]="#aa66ff"
+    let partial=appearance_preview(base,fields,rules) ?? {assert false;return}
+    assert !partial.valid && partial.draft.bar==base.bar && partial.draft.panel=="#aa66ff"
+}
+
+test "theme gallery follows matching pairs and accepts only known deep links" {
+    let day=theme_fixture("Paper",false)
+    let night=theme_fixture("Ink",true)
+    let raw="{\"day\":${std.json.encode(day)},\"night\":${std.json.encode(night)}}"
+    let palettes=std.json.decode<std.json.Value>(raw) ?? {assert false;return}
+    let families=std.json.decode<std.json.Value>("{\"duo\":{\"name\":\"Duo\",\"light\":\"day\",\"dark\":\"night\"}}") ?? {assert false;return}
+    let offer=gallery_offer(palettes,families,"fullbleed://family/duo") ?? {assert false;return}
+    assert offer.palettes.len()==2 && offer.image.starts_with("<svg")
+    assert gallery_offer(palettes,families,"fullbleed://theme/night") is .Some(_)
+    assert gallery_offer(palettes,families,"fullbleed://theme/../night") is .None
+    assert gallery_offer(palettes,families,"fullbleed://family/duo?dark=day") is .None
+    let local:Vec<Theme> =[theme_fixture("Light",false),theme_fixture("Dark",true),day.clone()]
+    let selection=theme_selection(local,"Paper","missing","System",true) ?? {assert false;return}
+    assert selection.active.name=="Dark" && selection.pair[0].name=="Paper"
+    let partner=matching_theme(palettes,families,day)
+    let choices=theme_choices(local,offer.palettes,selection.pair,true,partner)
+    assert choices.items.len()==2 && choices.matching && choices.items[0].partner && choices.items[1].selected
+}
+
+priv fn theme_test_draw(s:State,mut v:ui.View<Action>) {
+    v.stack("settingsRoot",ui.Box {w:fixed(s.width),h:fixed(appearance_height(s,s.width))}) {mut v =>
+        appearance_page(mut v,s,s.themes[0],s.width)
+    }
+}
+
+test "theme builder fields and color picker route input at compact window width" {
+    let s=State {width:462.0,themes:[theme_fixture("Light",false),theme_fixture("Dark",true)]}
+    s.builder.picking=.Some(0)
+    let scene=ui.Scene.open<Action>(1024,462.0,1000.0)
+    scene.prefer(.Instant)
+    let host=ui.Window.headless(.Dark)
+    let _=scene.step_with(s,mut host,ui.OutlineText {},theme_test_draw)
+    assert scene.node_count()>100
+    let root=ui.key("settingsRoot")
+    let name=scene.rect_of(root.child("title").child("input")) ?? {assert false;return}
+    assert name.w>100.0 && name.x+name.w<s.width
+    let sv=scene.rect_of(root.child("picker").child("sv").child("shade")) ?? {assert false;return}
+    scene.input_with(mut s,.Down {x:sv.x+8.0,y:sv.y+8.0},theme_test_draw,respond)
+    assert scene.is_dragging() && s.clicks.len()==1 && s.clicks[0].op=="appearance:sv"
+    scene.input_with(mut s,.Up {x:sv.x+sv.w,y:sv.y+sv.h},theme_test_draw,respond)
+    assert !scene.is_dragging()
+    scene.input_with(mut s,.Focus(root.child("title").child("input")),theme_test_draw,respond)
+    scene.input_with(mut s,.Key {key:.Char {ch:'x'}},theme_test_draw,respond)
+    let changed=s.clicks[s.clicks.len()-1]
+    assert changed.op=="appearance:name" && changed.text=="x"
+    scene.input_with(mut s,.Key {key:.Char {ch:'y'}},theme_test_draw,settings_respond)
+    scene.input_with(mut s,.Key {key:.Char {ch:'z'}},theme_test_draw,settings_respond)
+    assert s.builder.name.ends_with("yz")
+    scene.close()
+}
+
+test "settings popup activates, reveals a keyboard selection and dismisses outside" {
+    let s=State {themes:[theme_fixture("Light",false)],nav:SettingsNavigationState {page:"Editor"}}
+    let scene=ui.Scene.open<Action>(1024,720.0,500.0)
+    let shell=ui.Window.headless(.Light)
+    let text=ui.OutlineText {}
+    let _=scene.step_with(s,mut shell,text,render_settings)
+    let form=ui.key("settings").child("detail").child("Editor").child("content").child("form")
+    let trigger=form.child("zoom").child("zoom").child("trigger")
+    assert scene.a11y.speak(trigger).contains("100%")
+    let .Some(anchor)=scene.rect_of(trigger) else {assert false;return}
+    s.menu_x=anchor.x
+    s.menu_y=anchor.y
+    s.menu_w=anchor.w
+    scene.input_with(mut s,.Activate {id:trigger},render_settings,settings_respond)
+    let .Some(open)=s.settings_actions.try_remove(0) else {assert false;return}
+    assert open.index==3 && open.options.len()==12 && open.anchor==trigger
+    s.menu=open.clone()
+    settings_reveal_choice(mut scene,s)
+    scene.invalidate()
+    let _=scene.step_with(s,mut shell,text,render_settings)
+    scene.input_with(mut s,.Key {key:.End},render_settings,settings_respond)
+    let .Some(last)=s.settings_actions.try_remove(0) else {assert false;return}
+    assert last.index==11
+    s.menu=move last
+    settings_reveal_choice(mut scene,s)
+    scene.invalidate()
+    let _=scene.step_with(s,mut shell,text,render_settings)
+    let list=ui.key("settings").child("choices").child("position").child("panel").child("list")
+    assert scene.scroll_of(list)>0.0
+    assert scene.rect_of(trigger) is .Some(_)
+    let popup=settings_popup(s,720.0,500.0)
+    scene.input_with(mut s,.Down {x:popup.x+36.0,y:popup.y+popup.h-20.0},render_settings,settings_respond)
+    scene.input_with(mut s,.Up {x:popup.x+36.0,y:popup.y+popup.h-20.0},render_settings,settings_respond)
+    let .Some(clicked)=s.settings_actions.try_remove(0) else {assert false;return}
+    assert clicked.op=="setting" && clicked.index==11
+    scene.input_with(mut s,.Key {key:.Enter},render_settings,settings_respond)
+    let .Some(pick)=s.settings_actions.try_remove(0) else {assert false;return}
+    assert pick.index==11 && pick.options.is_empty() && pick.op=="setting" && pick.text=="zoom"
+    scene.input_with(mut s,.Key {key:.Escape},render_settings,settings_respond)
+    let .Some(close)=s.settings_actions.try_remove(0) else {assert false;return}
+    assert close.op=="dismiss"
+    scene.input_with(mut s,.Down {x:90.0,y:140.0},render_settings,settings_respond)
+    scene.input_with(mut s,.Up {x:90.0,y:140.0},render_settings,settings_respond)
+    let .Some(outside)=s.settings_actions.try_remove(0) else {assert false;return}
+    assert outside.op=="dismiss"
+}

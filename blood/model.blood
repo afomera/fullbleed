@@ -90,6 +90,7 @@ priv struct Event {
 }
 
 priv struct Document {
+    draft_editor:bool=true
     name:str="Untitled.md"
     path:str=""
     source:str=""
@@ -152,6 +153,26 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    nav:SettingsNavigationState=SettingsNavigationState {}
+    settings_open:bool=false
+    settings_raise:bool=false
+    settings_search:bool=false
+    settings_down:bool=false
+    settings_status:str=""
+    handler:u64=0
+    access:u64=0
+    settings_actions:Vec<Action> = []
+    menu:Action=Action {op:""}
+    menu_x:f32=0.0
+    menu_y:f32=0.0
+    menu_w:f32=0.0
+    stock:Vec<Theme> = []
+    rules:Vec<ContrastRule> = []
+    families:std.json.Value=std.json.Value.Null
+    palettes:std.json.Value=std.json.Value.Null
+    builder:AppearanceState=AppearanceState {}
+    shortcuts:ShortcutState=ShortcutState {}
+    last_path:str=""
     starting:bool=false
     start_keys:Vec<str> = []
     logo:ui.ImageId=ui.ImageId.none()
@@ -187,7 +208,14 @@ priv struct State {
     quit:bool=false
 }
 
-priv struct Action { op:str, index:u64=0, target:u64=0 }
+priv struct Action {
+    op:str
+    index:u64=0
+    target:u64=0
+    text:str=""
+    options:Vec<str> = []
+    anchor:ui.Id=ui.Id.none()
+}
 
 priv fn remember(mut s:State,path:str) {
     if path.is_empty() {return}
@@ -245,7 +273,61 @@ priv fn start_layout(mut s:State) {
 // Decide once, after processing files delivered by macOS during launch.
 priv fn start_document(mut s:State) {
     s.starting=s.prefs.start_screen && s.doc.path.is_empty() && !s.doc.dirty
-    if !s.starting && s.doc.path.is_empty() && s.mode=="read" {layout(mut s,"edit")}
+    if !s.starting {document_layout(mut s)}
+}
+
+// A new draft starts in the last writing tool. Never persist that temporary
+// override, or opening an untitled tab would forget a saved Split or Preview.
+priv fn document_layout(mut s:State) {
+    if !s.detached.is_empty() {return}
+    if s.doc.path.is_empty() && s.doc.draft_editor {layout(mut s,"edit")}
+    else {start_layout(mut s)}
+}
+
+priv fn choose_layout(mut s:State,op:str) {
+    layout(mut s,op)
+    if op=="write" || op=="visual" || op=="flipEditor" || op=="edit" {
+        s.prefs.initial="edit"
+        s.prefs.editor=s.editor.clone()
+    } else if op=="split" || op=="read" {
+        s.doc.draft_editor=false
+        s.prefs.initial=op.clone()
+    }
+}
+
+test "explicit views survive relaunch and blank drafts preserve the file view" {
+    let s=State {}
+    choose_layout(mut s,"flipEditor")
+    for view in ["visual","split","read","write","split","edit"] {
+        choose_layout(mut s,view)
+        let restored=State {prefs:std.json.decode<Preferences>(std.json.encode(s.prefs)) ?? Preferences {}}
+        start_layout(mut restored)
+        let saved=restored.prefs.initial.clone()
+        document_layout(mut restored)
+        assert restored.mode==s.editor && restored.prefs.initial==saved
+        load_document(mut restored.doc,"/tmp/Note.md","Example")
+        document_layout(mut restored)
+        assert restored.mode==s.mode && restored.editor==s.editor
+    }
+}
+
+test "returning from a new tab restores Split and preserves the draft editor" {
+    let s=State {}
+    load_document(mut s.doc,"/tmp/File.md","Notes")
+    choose_layout(mut s,"split")
+    append_tab(mut s,Document {})
+    document_layout(mut s)
+    assert s.mode=="write"
+    s.doc.source="New draft"
+    activate(mut s,0)
+    document_layout(mut s)
+    assert s.mode=="split"
+    activate(mut s,1)
+    document_layout(mut s)
+    assert s.mode=="write"
+    choose_layout(mut s,"split")
+    document_layout(mut s)
+    assert s.mode=="split"
 }
 
 test "startup respects old preferences, explicit files and blank drafts" {

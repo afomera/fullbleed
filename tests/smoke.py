@@ -1,5 +1,6 @@
 """Exercise an isolated copy with an offscreen window and a disposable document."""
 import os
+import json
 import plistlib
 from pathlib import Path
 import shutil
@@ -16,6 +17,7 @@ def test_app(root, callbacks=True):
     shutil.copytree(source,app,symlinks=True,ignore=shutil.ignore_patterns('Info.plist'))
     info=plistlib.loads((source/'Contents/Info.plist').read_bytes())
     info['CFBundleIdentifier']='app.fullbleed.tests'
+    info['LSBackgroundOnly']=True
     for key in ('CFBundleURLTypes','CFBundleDocumentTypes','UTExportedTypeDeclarations','UTImportedTypeDeclarations'):
         info.pop(key,None)
     (app/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
@@ -23,6 +25,28 @@ def test_app(root, callbacks=True):
         shutil.copy('.build/fullbleed-test',app/'Contents/MacOS/FullBleed')
     subprocess.run(['codesign','--force','--sign','-',app], check=True)
     return app
+
+
+def agent_frame(app,env,name,fixture,src):
+    # Record the bundled client and MCP server against a disposable socket.
+    program=app/'Contents/Resources/fullbleed'
+    draft=json.loads(subprocess.check_output([program,'read'],env=env,timeout=8))
+    additions=['- [ ] Publish the release notes\n','- [ ] Announce FullBleed\n']
+    n=int(name[-1])
+    assert draft['text'].replace('\r\n','\n')==src+''.join(additions[:n]),draft
+    assert fixture.read_text()==src
+    if n==len(additions): return
+    if n==0:
+        subprocess.run([program,'append','--revision',draft['revision'],'--text',additions[n]],
+                       check=True,env=env,capture_output=True,timeout=8)
+        return
+    requests=[
+        dict(jsonrpc='2.0',id=1,method='initialize',params=dict(protocolVersion='2025-06-18',capabilities={},clientInfo=dict(name='film',version='1'))),
+        dict(jsonrpc='2.0',method='notifications/initialized'),
+        dict(jsonrpc='2.0',id=2,method='tools/call',params=dict(name='fullbleed_append',arguments=dict(revision=draft['revision'],text=additions[n])))]
+    data=''.join(json.dumps(req)+'\n' for req in requests)
+    response=subprocess.check_output([program,'mcp','--edit'],env=env,input=data,text=True,timeout=8)
+    assert not json.loads(response.splitlines()[-1])['result'].get('isError'),response
 
 
 def run():
@@ -38,6 +62,12 @@ def run():
             if os.getenv("FULLBLEED_THEME_FILE"):
                 (root/'TestThemes').mkdir()
                 shutil.copyfile(os.environ['FULLBLEED_THEME_FILE'],root/'TestThemes'/'Capture.json')
+        if os.getenv("FULLBLEED_FILM"):
+            shutil.copyfile('tests/Field Notes.md',root/'Field notes.md')
+            fixture=root/'Launch notes.md'
+            src='# Launch notes\n\nThe **first release** of FullBleed is almost here.\n\n- [x] Design the icon\n- [ ] Review the draft\n- [ ] Publish the release\n\n## Rollout\n\n'
+        if os.getenv("FULLBLEED_FILM_AGENTS"):
+            src='# Launch notes\n\n## Release checklist\n\n- [x] Review the draft\n- [x] Test the build\n'
         if os.getenv("FULLBLEED_READING_TEST"):
             fixture=root/'Reading.md'
             src=Path('examples/Reading.md').read_text()+'\n![local](local.png)\n'
@@ -63,6 +93,8 @@ def run():
         log=root/'result'
         args=[app/'Contents/MacOS/FullBleed']
         env={**os.environ,'FULLBLEED_ACK':str(root),'FULLBLEED_TEST':'1','FULLBLEED_SMOKE':'1'}
+        if os.getenv("FULLBLEED_FILM_AGENTS"):
+            env.update(FULLBLEED_TEST_ACCESS='2',FULLBLEED_SOCKET=str(root/'test.sock'))
         if os.getenv('FULLBLEED_START_TEST'):
             paths=[]
             for name in ('Writing/Field Notes.md','Projects/FullBleed Playground.md','Journal/December.md','Projects/Release checklist.md','Writing/Outline.md'):
@@ -93,10 +125,16 @@ def run():
                                     (root/name).touch()
                                     done.add(line)
                                     continue
-                            capture=picker if name=="native-picker" else settings if name.startswith('settings') or name in ['editor','panes','shortcuts','general'] else pane if name.endswith('Window') else window
+                            capture=picker if name in ("native-picker","color-picker","25-picker","26-filter") else settings if name.startswith('settings') or name in ['editor','panes','shortcuts','general','27-themes','28-palette'] else pane if name.endswith('Window') else window
                             time.sleep(.15)
                             shot=Path(os.getenv('FULLBLEED_CAPTURE_DIR','.build'))/(name+'.png')
                             subprocess.run(['screencapture','-x','-o','-l'+capture,shot],check=True)
+                            if os.getenv('FULLBLEED_FILM_AGENTS'):
+                                agent_frame(app,env,name,fixture,src)
+                            if os.getenv('FULLBLEED_FILM'):
+                                (root/name).touch()
+                                done.add(line)
+                                continue
                             subprocess.run(['magick',shot,'-resize','1260x>',shot.with_stem(name+'-small')],check=True)
                             if name.startswith('site-'):(root/name).touch()
                             if name=="native-search":
@@ -113,6 +151,10 @@ def run():
                                 assert float(contrast)>.3, f"missing toolbar actions in {name}"
                             done.add(line)
                     if 'TEST PASS' in text:
+                        if os.getenv('FULLBLEED_FILM'):
+                            assert len(done)==(3 if os.getenv("FULLBLEED_FILM_AGENTS") else 6 if os.getenv("FULLBLEED_FILM_ACTIONS") else 30)
+                            print('PASS — native launch film frames')
+                            return
                         if os.getenv('FULLBLEED_SETTINGS_TEST'):
                             print('PASS — Settings, split controls, shortcuts, theme editing and appearance')
                             return

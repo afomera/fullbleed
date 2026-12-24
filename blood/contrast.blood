@@ -31,24 +31,36 @@ pub fn theme_hex(raw:[u8]) -> bool {
     hex(std.text.from_utf8_slice(raw) ?? "")<=0xffffff
 }
 
-@export("fullbleed_contrast")
-pub fn contrast(input:[u8],groups:[u8]) -> u64 {
-    let palette=std.json.Cursor.new(input)
-    let rules=std.json.decode_bytes<Vec<ContrastRule>>(groups) ?? return 0
+priv fn theme_checks(theme:Theme,rules:Vec<ContrastRule>) -> Vec<ContrastCheck> {
+    let palette=std.json.decode<std.json.Value>(std.json.encode(theme)) ?? return []
     let checks:Vec<ContrastCheck> =[]
     for rule in rules {
         let icon=rule.kind=="icon"
         for bg in rule.on {
-            let b=hex(palette.str_or(bg,"") ?? "")
+            let b=hex(field_text(palette,bg))
             for fg in rule.colors {
-                let a=hex(palette.str_or(fg,"") ?? "")
-                if a>0xffffff || b>0xffffff {return 0}
+                let a=hex(field_text(palette,fg))
+                if a>0xffffff || b>0xffffff {return []}
                 let ratio=contrast_ratio(a,b)
                 checks.push(ContrastCheck {foreground:fg.clone(),background:bg.clone(),kind:rule.kind.clone(),ratio,
                     aa:if icon {ratio>=3.0} else {ratio>=4.5},aaa:if icon {.None} else {.Some(ratio>=7.0)}})
             }
         }
     }
+    checks.sort_by(|a:ContrastCheck,b:ContrastCheck| -> std.Ordering {
+        if a.aa!=b.aa {if a.aa {.Greater} else {.Less}}
+        else if a.ratio<b.ratio {.Less}
+        else if a.ratio>b.ratio {.Greater}
+        else {.Equal}
+    })
+    move checks
+}
+
+@export("fullbleed_contrast")
+pub fn contrast(input:[u8],groups:[u8]) -> u64 {
+    let palette=std.json.decode_bytes<Theme>(input) ?? return 0
+    let rules=std.json.decode_bytes<Vec<ContrastRule>>(groups) ?? return 0
+    let checks=theme_checks(palette,rules)
     provide {Mac} {Mac.copy_json(std.json.encode(checks))}
 }
 

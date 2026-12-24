@@ -1,0 +1,117 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct ThemeChoice {theme:Theme,title:str,selected:bool,partner:bool}
+@derive(std.Json)
+priv struct ThemeChoices {items:Vec<ThemeChoice>,matching:bool}
+@derive(std.Json)
+priv struct ThemeOffer {palettes:Vec<Theme>,image:str,message:str,info:str,button:str}
+
+priv fn gallery_palette(palettes:std.json.Value,key:str) -> Option<Theme> {
+    let entry=palettes.get(key) ?? return .None
+    .Some(std.json.decode<Theme>(std.json.encode(entry)) ?? return .None)
+}
+
+priv fn gallery_pair(palettes:std.json.Value,family:std.json.Value) -> Option<Vec<Theme>> {
+    let day=gallery_palette(palettes,field_text(family,"light")) ?? return .None
+    let night=gallery_palette(palettes,field_text(family,"dark")) ?? return .None
+    if day.dark || !night.dark {return .None}
+    .Some([day,night])
+}
+
+// Only exact gallery keys are accepted. All names and colors come from the
+// bundled catalog, never from the incoming URL.
+priv fn gallery_offer(palettes:std.json.Value,families:std.json.Value,url:str) -> Option<ThemeOffer> {
+    let single="fullbleed://theme/"
+    let family="fullbleed://family/"
+    if url.starts_with(single) {
+        let t=gallery_palette(palettes,url[single.len()..url.len()]) ?? return .None
+        return .Some(ThemeOffer {message:"Use ${t.name}?",button:"Use Theme",image:gallery_sample(t,t),
+            info:"This selects a fixed theme. Your System pair stays saved in Settings → Appearance.",palettes:[t]})
+    }
+    if !url.starts_with(family) {return .None}
+    let f=families.get(url[family.len()..url.len()]) ?? return .None
+    let pair=gallery_pair(palettes,f) ?? return .None
+    let title=field_text(f,"name")
+    let info="FullBleed will follow macOS, using ${pair[0].name} in light mode and ${pair[1].name} in dark mode. You can change either in Settings → Appearance."
+    .Some(ThemeOffer {message:"Install the $title family?",button:"Use Family",image:gallery_sample(pair[0],pair[1]),info,palettes:pair})
+}
+
+priv fn matching_theme(palettes:std.json.Value,families:std.json.Value,opposite:Theme) -> Option<Theme> {
+    let .Object {keys,..}=families else {return .None}
+    for i in 0..keys.len() {
+        let f=families.get(keys.get(i)) ?? continue
+        let .Some(pair)=gallery_pair(palettes,f) else {continue}
+        if same_theme(pair[if opposite.dark {1u64} else {0u64}],opposite) {
+            return .Some(pair[if opposite.dark {0u64} else {1u64}].clone())
+        }
+    }
+    .None
+}
+
+priv fn theme_choices(local:Vec<Theme>,stock:Vec<Theme>,pair:Vec<Theme>,night:bool,partner:Option<Theme>) -> ThemeChoices {
+    let chosen:u64=if night {1} else {0}
+    let result=ThemeChoices {items:[],matching:false}
+    if pair.len()!=2 {return move result}
+    for group in [local.clone(),theme_library([],stock)] {
+        for t in group {
+            if t.dark!=night {continue}
+            let duplicate=false
+            for item in result.items {if same_theme(item.theme,t) {duplicate=true;break}}
+            if duplicate {continue}
+            let title=t.name.clone()
+            if named_theme(local,title) is .Some(installed) {
+                if !same_theme(installed,t) {title="$title (Gallery)"}
+            }
+            let matches=if partner is .Some(other) {same_theme(other,t)} else {false}
+            let choice=ThemeChoice {theme:t.clone(),title,selected:same_theme(t,pair[chosen]),partner:matches}
+            if matches {
+                result.matching=true
+                result.items.insert(0,choice) ?? ()
+            } else {result.items.push(choice)}
+        }
+    }
+    move result
+}
+
+priv fn gallery_sample(left:Theme,right:Theme) -> str {
+    if !valid(left.clone()) || !valid(right.clone()) {return ""}
+    let svg=svg_start(170,78)
+    for i in 0..2 {
+        let t=if i==0 {left.clone()} else {right.clone()}
+        let page=if i==0 {t.editor} else {t.paper}
+        let x=85*i
+        svg.push("<rect x='$x' y='0' width='85' height='78' fill='$page'/><rect x='$x' y='0' width='85' height='16' fill='${t.bar}'/>")
+        let colors=[t.accent,t.violet,t.blue,t.green]
+        let widths=[49u64,42u64,63u64,56u64]
+        for k in 0..4 {
+            let color=if i==0 || k==0 {colors[k]} else {t.ink}
+            svg.push("<rect x='${x+9}' y='${25+k*12}' width='${widths[k]}' height='4' rx='2' fill='$color'/>")
+        }
+    }
+    svg.push("</svg>")
+    move svg
+}
+
+@derive(std.Json)
+priv struct ThemeRequest {
+    local:Vec<Theme> = []
+    stock:Vec<Theme> = []
+    name:str=""
+    draft:Option<Theme> = .None
+    palettes:std.json.Value=std.json.Value.Null
+    families:std.json.Value=std.json.Value.Null
+}
+
+@export("fullbleed_theme_model")
+pub fn build_theme_model(action:[u8],input:[u8]) -> u64 {
+    let op=std.text.from_utf8_slice(action) ?? return 0
+    let q=std.json.decode_bytes<ThemeRequest>(input) ?? return 0
+    let result=match op {
+        "offer"=>std.json.encode(gallery_offer(q.palettes,q.families,q.name) ?? return 0)
+        "install"=>std.json.encode(theme_install(q.local,q.stock) ?? return 0)
+        "save"=>theme_save(theme_library(q.local,q.stock),q.draft ?? return 0,q.name)
+        _=>return 0
+    }
+    provide {Mac} {Mac.copy_json(result)}
+}

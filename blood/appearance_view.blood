@@ -1,0 +1,208 @@
+namespace fullbleed
+
+priv fn appearance_card(mut v:ui.View<Action>,t:Theme,key:str,title:str,day:Theme,night:Theme,x:f32,w:f32,selected:bool,index:u64) {
+    v.stack(key,at(x,0.0,w,98.0)) {mut v =>
+        let st=v.style(ui.Style {radius:10.0,bg:.Some(color(t.panel)),hover_bg:.Some(color(t.hover)),
+            border_w:if selected {2.0} else {1.0},border:.Some(color(if selected {t.accent} else {t.line})),
+            hover_border:.Some(color(t.accent)),color:.Some(color(t.ink)),pad:ui.Insets {top:74.0,bottom:8.0},
+            font:ui.Font.aligned(12.0,if selected {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR},.Center)})
+        v.button_box("action",title,.Fill,.Fill,st,Action {op:"appearance:choose",index})
+        v.describe(if selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"Appearance")
+        v.stack("sample",ui.Box {h:.Fill}) {mut v =>
+            v.decorative()
+            let half=(w-12.0)*0.5
+            for j in 0..2 {
+                let a=if j==0 {day.clone()} else {night.clone()}
+                let dx=6.0+j.to_f32()*half
+                fill(mut v,"bg-$j",dx,6.0,half,60.0,if j==0 {a.editor} else {a.paper},4.0)
+                fill(mut v,"top-$j",dx,6.0,half,13.0,a.bar,3.0)
+                fill(mut v,"line-$j",dx,18.0,half,1.0,a.line,0.0)
+                let ink=[a.accent,a.violet,a.blue,a.green]
+                let fractions=[0.74f32,0.55f32,0.92f32,0.63f32]
+                for k in 0..4 {
+                    let c=if j==0 || k==0 {ink[k]} else {a.muted}
+                    fill(mut v,"text-$j-$k",dx+6.0,25.0+9.0*k.to_f32(),(half-12.0)*fractions[k],if k==0 {4.0} else {3.0},c,1.5)
+                }
+            }
+            let lights=["#ff6058","#ffbd44","#28c840"]
+            for i in 0..3 {fill(mut v,"light-$i",11.0+6.0*i.to_f32(),10.0,4.0,4.0,lights[i],2.0)}
+            fill(mut v,"rule",w/2.0,19.0,1.0,47.0,day.line,0.0)
+        }
+    }
+}
+
+priv fn appearance_library(mut v:ui.View<Action>,s:State,t:Theme,w:f32,selection:ThemeSelection) {
+    let width=(w+10.0)/selection.names.len().to_f32()-10.0
+    let selected:u64=0
+    for i in 0..selection.names.len() {
+        let name=selection.names[i]
+        let index:u64=0
+        for j in 0..selection.themeList.len() {if selection.themeList[j]==name {index=j;break}}
+        if selection.name==name {selected=index}
+        let x=i.to_f32()*(width+10.0)
+        if i==0 {
+            appearance_card(mut v,t,"card-$i",name,selection.pair[0],selection.pair[1],x,width,selection.name==name,index)
+        } else {
+            let theme=for candidate in s.themes {if candidate.name==name {break candidate}} else {t}
+            appearance_card(mut v,t,"card-$i",name,theme,theme,x,width,selection.name==name,index)
+        }
+    }
+    label(mut v,"libraryHeading","Theme library",2.0,108.0,w,26.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+    fill(mut v,"libraryPanel",0.0,138.0,w,48.0,t.panel,9.0)
+    settings_menu(mut v,t,"theme",selection.themeList,selected,12.0,148.0,w-270.0,Action {op:"appearance:choose"})
+    settings_button(mut v,t,"browse","Browse ↗",w-250.0,148.0,86.0,true,Action {op:"appearance:browse"})
+    settings_button(mut v,t,"folder","Folder",w-158.0,148.0,70.0,true,Action {op:"appearance:folder"})
+    settings_button(mut v,t,"reload","Reload",w-82.0,148.0,70.0,true,Action {op:"appearance:reload"})
+    label(mut v,"pairHeading","Follow macOS",2.0,197.0,119.0,24.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+    label(mut v,"pairInfo","Choose a pair to turn on System appearance.",124.0,197.0,w-126.0,24.0,12.0,t.muted,ui.FACE_REGULAR)
+    fill(mut v,"pairPanel",0.0,225.0,w,76.0,t.panel,9.0)
+    let half=w/2.0
+    for j in 0..2 {
+        let opts=appearance_choices(s,selection.pair,j==1)
+        let names:Vec<str> = []
+        let current:u64=0
+        for i in 0..opts.items.len() {
+            let item=opts.items[i]
+            if item.selected {current=i}
+            names.push(if item.partner {"${item.title}  ·  Match"} else {item.title.clone()})
+        }
+        let x=12.0+j.to_f32()*half
+        label(mut v,"mode-$j",if j==0 {"Light mode"} else {"Dark mode"},x+1.0,230.0,half-24.0,24.0,12.0,t.muted,ui.FACE_MEDIUM)
+        settings_menu(mut v,t,"variant-$j",names,current,x,261.0,half-24.0,Action {op:"appearance:variant",target:j})
+    }
+}
+
+priv fn appearance_sample(mut v:ui.View<Action>,a:Theme,w:f32) {
+    let mid=w*0.5
+    fill(mut v,"editor",0.0,0.0,mid,104.0,a.editor,6.0)
+    fill(mut v,"page",mid,0.0,mid,104.0,a.paper,6.0)
+    fill(mut v,"header",0.0,0.0,w,28.0,a.bar,5.0)
+    fill(mut v,"rule",0.0,27.0,w,1.0,a.line,0.0)
+    fill(mut v,"divider",mid,28.0,1.0,76.0,a.line,0.0)
+    label(mut v,"file","Field Notes.md",12.0,0.0,mid-20.0,28.0,12.0,a.muted,ui.FACE_MEDIUM)
+    fill(mut v,"editButton",w-62.0,4.0,49.0,20.0,a.button,5.0)
+    label(mut v,"edit","Edit",w-48.0,4.0,34.0,20.0,12.0,a.buttonText,ui.FACE_MEDIUM)
+    fill(mut v,"row",0.0,34.0,mid,22.0,a.selected,0.0)
+    label(mut v,"title","# Morning light",12.0,34.0,mid-24.0,22.0,13.0,a.accent,ui.FACE_MEDIUM)
+    let words=["const ","sky = ","'rose'","paint","(sky, ","42",")"]
+    let inks=[a.violet.clone(),a.ink.clone(),a.green.clone(),a.blue.clone(),a.ink.clone(),a.gold.clone(),a.ink.clone()]
+    let x:f32=12.0
+    for j in 0..words.len() {
+        if j==3 {x=12.0}
+        let width=v.measure_text(words[j],ui.Font.sized(12.0,ui.FACE_MEDIUM))
+        label(mut v,"token-$j",words[j],x,if j<3 {59.0} else {78.0},width+5.0,20.0,12.0,inks[j],ui.FACE_MEDIUM)
+        x+=width
+    }
+    label(mut v,"heading","Morning light",mid+14.0,33.0,mid-26.0,30.0,18.0,a.ink,ui.FACE_BOLD)
+    fill(mut v,"snippet",mid+14.0,66.0,mid-28.0,28.0,a.code,5.0)
+    label(mut v,"example","paint(sky, 42)",mid+23.0,66.0,mid-44.0,28.0,12.0,a.ink,ui.FACE_MEDIUM)
+}
+
+priv fn appearance_contrast(mut v:ui.View<Action>,t:Theme,m:ThemePreviewModel,w:f32) {
+    let palette=std.json.decode<std.json.Value>(std.json.encode(m.draft)) ?? return
+    label(mut v,"heading","WCAG 2.2 contrast",2.0,0.0,w-4.0,24.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+    label(mut v,"info","Text needs 4.5∶1 for AA or 7∶1 for AAA. Icons need 3∶1 for AA.",2.0,23.0,w-4.0,20.0,12.0,t.muted,ui.FACE_REGULAR)
+    let y:f32=51.0
+    for i in 0..m.checks.len() {
+        let check=m.checks[i]
+        let fg=field_text(palette,check.foreground)
+        let bg=field_text(palette,check.background)
+        let sample=if check.kind=="icon" {"◆"} else {"Aa"}
+        let grade=if !check.aa {"Fail"} else if check.aaa ?? false {"AAA"} else {"AA"}
+        let score=(check.ratio*100.0).to_u64()
+        let fraction=if score%100<10 {"0${score%100}"} else {"${score%100}"}
+        fill(mut v,"chip-$i",2.0,y+3.0,34.0,22.0,bg,4.0)
+        label(mut v,"ink-$i",sample,11.0,y,22.0,28.0,12.0,fg,ui.FACE_SEMIBOLD)
+        label(mut v,"combo-$i","${check.foreground} on ${check.background}",48.0,y,w-205.0,28.0,12.0,t.ink,ui.FACE_REGULAR)
+        label(mut v,"score-$i","${score/100}.$fraction∶1",w-147.0,y,78.0,28.0,12.0,t.muted,ui.FACE_MEDIUM)
+        label(mut v,"grade-$i",grade,w-56.0,y,54.0,28.0,12.0,if check.aa {t.ink} else {t.accent},ui.FACE_SEMIBOLD)
+        y+=28.0
+    }
+}
+
+priv fn appearance_colors(mut v:ui.View<Action>,t:Theme,b:AppearanceState,values:Vec<str>,base:Theme,w:f32) {
+    let groups=color_groups()
+    let segment=(w-24.0)/3.0
+    for i in 0..groups.len() {
+        let active=b.group==i
+        v.stack("group-$i",at(12.0+i.to_f32()*segment,0.0,segment,28.0)) {mut v =>
+            let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),pad:ui.Insets {top:6.0,bottom:6.0},
+                color:.Some(color(if active {t.ink} else {t.muted})),radius:6.0,
+                bg:.Some(color(if active {t.selected} else {t.panel})),hover_bg:.Some(color(t.hover))})
+            v.button_box("choice",groups[i].label,.Fill,.Fill,st,Action {op:"appearance:group",index:i})
+            v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"Palette")
+        }
+    }
+    let group=groups[b.group]
+    let keys=palette_keys()
+    let defaults=appearance_values(base)
+    for i in 0..group.keys.len() {
+        let index:u64=0
+        for j in 0..keys.len() {if keys[j]==group.keys[i] {index=j;break}}
+        let x=12.0+(i%3).to_f32()*segment
+        let y=33.0+(i/3).to_f32()*55.0
+        let title=group.names[i]
+        label(mut v,"name-$i",title,x,y,segment-8.0,20.0,11.5,t.muted,ui.FACE_MEDIUM)
+        let raw=values[index]
+        let swatch=if hex(raw)<=0xffffff {raw.clone()} else {defaults[index].clone()}
+        v.stack("chip-$index",at(x,y+20.0,28.0,28.0)) {mut v =>
+            let st=v.style(ui.Style {radius:6.0,border_w:1.0,border:.Some(color(t.muted).with_alpha(0.7)),
+                hover_border:.Some(color(t.accent)),bg:.Some(color(swatch)),color:.Some(ui.Color.clear())})
+            v.button_box("color",title,.Fill,.Fill,st,Action {op:"appearance:pick",index})
+            v.describe(0,swatch)
+        }
+        appearance_field(mut v,t,"code-$index","$title hex",raw,x+34.0,y+20.0,segment-42.0,index,false)
+    }
+}
+
+priv fn appearance_page(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
+    let selection=appearance_selection(s) ?? return
+    appearance_library(mut v,s,t,w,selection)
+    let b=s.builder
+    let library=theme_library(s.themes,s.stock)
+    let base=named_theme(library,b.base) ?? selection.active.clone()
+    let values=if b.values.is_empty() {appearance_values(base)} else {b.values.clone()}
+    let model=appearance_preview(base,values,s.rules) ?? return
+    let names:Vec<str> = []
+    let selected:u64=0
+    for i in 0..library.len() {
+        names.push(library[i].name.clone())
+        if library[i].name==base.name {selected=i}
+    }
+    let extra:f32=if b.picking.is_some() {184.0} else {0.0}
+    label(mut v,"builderHeading","Create a theme",2.0,312.0,w-4.0,24.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+    fill(mut v,"builderPanel",0.0,340.0,w,400.0+extra,t.panel,9.0)
+    label(mut v,"baseLabel","Start with",12.0,350.0,78.0,28.0,12.0,t.ink,ui.FACE_MEDIUM)
+    settings_menu(mut v,t,"base",names,selected,91.0,350.0,w-188.0,Action {op:"appearance:base"})
+    settings_button(mut v,t,"reset","Reset",w-87.0,350.0,75.0,true,Action {op:"appearance:reset"})
+    v.stack("preview",at(12.0,389.0,w-24.0,104.0)) {mut v => appearance_sample(mut v,model.draft,w-24.0)}
+    v.stack("controls",at(0.0,503.0,w,142.0)) {mut v => appearance_colors(mut v,t,b,values,base,w)}
+    if b.picking.is_some() {
+        v.stack("picker",at(0.0,646.0,w,174.0)) {mut v => appearance_picker(mut v,t,b.picker,w)}
+    }
+    let y=650.0+extra
+    label(mut v,"feedback",model.feedback,12.0,y,w-176.0,28.0,12.0,if model.valid {t.muted} else {t.accent},ui.FACE_MEDIUM)
+    settings_button(mut v,t,"contrast",if b.review {"Hide contrast"} else {"Check contrast"},w-154.0,y,142.0,model.valid || b.review,Action {op:"appearance:review"})
+    fill(mut v,"seam",12.0,y+37.0,w-24.0,1.0,t.line,0.0)
+    label(mut v,"nameLabel","Name",12.0,y+49.0,43.0,28.0,12.0,t.ink,ui.FACE_MEDIUM)
+    appearance_field(mut v,t,"title","Theme name",b.name,56.0,y+49.0,w-316.0,0,true)
+    let on=appearance_assign(b,s.system)
+    v.stack("pair",at(w-254.0,y+49.0,158.0,28.0)) {mut v =>
+        let st=v.style(ui.Style {font:ui.Font.sized(12.0,ui.FACE_MEDIUM),pad:ui.Insets {left:24.0,top:6.0,bottom:6.0},
+            bg:.Some(ui.Color.clear()),hover_bg:.Some(color(t.hover)),color:.Some(color(t.ink)),radius:6.0})
+        v.button_box("toggle",model.pairTitle,.Fill,.Fill,st,Action {op:"appearance:pair"})
+        v.describe_switch(on)
+        v.stack("glyph",ui.Box {h:.Fill}) {mut v =>
+            v.decorative()
+            icon(mut v,"checkbox",if on {"checkmark.square.fill"} else {"square"},3.0,5.0,18.0,if on {t.accent} else {t.muted})
+        }
+    }
+    settings_button(mut v,t,"saveTheme","Save",w-90.0,y+49.0,78.0,model.valid,Action {op:"appearance:save"})
+    let note=if b.error.is_empty() {"Saving creates a new theme and keeps the original."} else {b.error.clone()}
+    label(mut v,"note",note,3.0,y+93.0,w-6.0,26.0,12.0,if b.error.is_empty() {t.muted} else {t.accent},ui.FACE_REGULAR)
+    if b.review {
+        v.stack("checks",at(0.0,y+124.0,w,55.0+28.0*model.checks.len().to_f32())) {mut v =>
+            appearance_contrast(mut v,t,model,w)
+        }
+    }
+}

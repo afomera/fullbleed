@@ -33,11 +33,39 @@ static BOOL siteCapture(NSString *expected,NSString *name){
     fprintf(stderr,"TEST CAPTURE %s\n",name.UTF8String);
     return YES;
 }
+// Actions cross the same Blood settings state machine as the real controls.
+// Verify rendered state on a later turn, after the window has presented.
+static void settingsInput(NSString *action,NSString *value,NSUInteger index,NSUInteger target){
+    enqueue(@{@"op":@"settingsAction",@"text":action,@"path":value,@"line":@(index),@"column":@(target)});
+}
+static BOOL onSettingsPage(NSString *name){
+    return settingsWindow.visible && settingsTestHost && [settingsSnapshot[@"page"] isEqual:name];
+}
+static void testSettings(NSString *op){
+    if([op isEqual:@"open"])showSettings();
+    else if([op isEqual:@"close"])enqueue(@{@"op":@"settingsClose"});
+    else if([op isEqual:@"checkBindings"] || [op isEqual:@"resetBindings"])testBindings(op);
+    else if([op isEqual:@"custom"]){
+        settingsInput(@"appearance:name",@"Test theme",0,0);
+        settingsInput(@"appearance:save",@"",0,0);
+    } else if([@[@"numbers",@"code_numbers",@"slash",@"tabs",@"start_screen"] containsObject:op]){
+        settingsInput(@"setting",op,![preferences[op] boolValue],0);
+    } else settingsInput(@"select",op,0,0);
+}
+#include "launch.m"
+
 // Runs in an isolated offscreen process with a disposable file and preferences.
 static void smoke(int step){
     if(!testing)return;
     if(queue.count || !page || (captureAck && ![NSFileManager.defaultManager fileExistsAtPath:captureAck])){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,75*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(step);});
+        return;
+    }
+    if(getenv("FULLBLEED_FILM")){
+        BOOL finished=getenv("FULLBLEED_FILM_AGENTS")?filmAgents(step):
+            getenv("FULLBLEED_FILM_ACTIONS")?filmActions(step):
+            getenv("FULLBLEED_FILM_CODE")?filmLanguages(step):launchDemo(step);
+        if(!finished)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,260*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(step+1);});
         return;
     }
     if(getenv("FULLBLEED_SCROLL")){scrollBenchmark();return;}
@@ -135,11 +163,11 @@ static void smoke(int step){
         case 17: ACT(@"horizontal");break;
         case 18:[sourceScroll.contentView scrollToPoint:NSMakePoint(0,110)];ACT(@"newTab");break;
         case 19:{
-            CHECK(!s.length,"new tab");ACT(@"bold");break;
+            CHECK(!s.length && [mode isEqual:@"write"],"new tab starts in editor");ACT(@"bold");break;
         }
         case 20: CHECK([s isEqual:@"**bold**"],"new tab format");ACT(@"prevTab");break;
         case 21:{
-            CHECK([s isEqual:original],"restore tab");
+            CHECK([s isEqual:original] && [mode isEqual:@"split"],"restore split tab");
             CHECK(fabs(sourceScroll.contentView.bounds.origin.y-110)<3,"restore tab offset");
             chooseLanguage([s rangeOfString:@"```blood"].location);
             CHECK(picker.anchor==pageText && picker.search.currentEditor,"language panel focus");
@@ -222,7 +250,11 @@ static void smoke(int step){
             [grip mouseDragged:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:end modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:2 clickCount:1 pressure:1]];
             SHOT("drag");break;
         }
-        case 52:[grip mouseUp:nil];break;
+        case 52:{
+            NSPoint end=[window.contentView convertPoint:NSMakePoint(NSMidX(slot),NSMinY(slot)+8) toView:nil];
+            [grip mouseUp:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:end modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:3 clickCount:1 pressure:0]];
+            break;
+        }
         case 53:CHECK(stacked && !reverse && NSMaxY(pageScroll.frame)==NSMinY(sourceScroll.frame),"drag preview below");testSettings(@"open");testSettings(@"Panes");break;
         case 54:SHOT("panes");break;
         case 55:testSettings(@"close");ACT(@"visual");break;
@@ -483,7 +515,7 @@ static void smoke(int step){
             SHOT("sidebar-settings");
             sidebarClick(26,(int)window.contentView.bounds.size.height-21);
             step=138;break;
-        case 139:CHECK(settings.window.visible,"sidebar settings");fprintf(stderr,"TEST PASS\n");return;
+        case 139:CHECK(settingsWindow.visible && settingsTestHost,"sidebar settings");fprintf(stderr,"TEST PASS\n");return;
         case 131:{
             original=s.copy;
             NSString *shown=pageText.string;
@@ -565,8 +597,7 @@ static void smoke(int step){
             if([test isEqual:@"skip"]){
                 CHECK([mode isEqual:@"write"] && !s.length,"opted out into source");
                 CHECK(window.firstResponder==sourceText,"focus blank source on launch");
-                showSettings();[settings select:@"General"];
-                fprintf(stderr,"SETTINGS %ld\n",(long)settings.window.windowNumber);
+                testSettings(@"open");
                 step=156;break;
             }
             CHECK([mode isEqual:@"start"] && sourceScroll.hidden && pageScroll.hidden && !s.length,"launch screen");
@@ -579,7 +610,7 @@ static void smoke(int step){
             CHECK(![preferences[@"start_screen"] boolValue] && [mode isEqual:@"start"],"opt out");
             sidebarClick(window.contentView.bounds.size.width/2,window.contentView.bounds.size.height/2+16);break;
         case 153:
-            CHECK([mode isEqual:@"split"] && window.firstResponder==sourceText && !s.length && !document.length,"new blank draft");
+            CHECK([mode isEqual:@"write"] && window.firstResponder==sourceText && !s.length && !document.length,"new blank draft");
             fprintf(stderr,"TEST PASS\n");return;
         case 155:
             sidebarClick(window.contentView.bounds.size.width/2+115,window.contentView.bounds.size.height/2-96);break;
@@ -587,12 +618,10 @@ static void smoke(int step){
             CHECK([mode isEqual:@"split"] && [s hasPrefix:@"# Editor test"] && [document.lastPathComponent isEqual:@"Field Notes.md"],"open recent");
             fprintf(stderr,"TEST PASS\n");return;
         case 157:
-            CHECK(settings.controls[@"start_screen"] && ![settings.controls[@"start_screen"] state],"startup switch");
+            CHECK(onSettingsPage(@"General") && ![preferences[@"start_screen"] boolValue],"startup switch");
             SHOT("general");break;
         case 158:{
-            NSSwitch *toggle=settings.controls[@"start_screen"];
-            toggle.state=NSControlStateValueOn;
-            [toggle sendAction:toggle.action to:toggle.target];break;
+            testSettings(@"start_screen");break;
         }
         case 159:
             CHECK([preferences[@"start_screen"] boolValue] && [mode isEqual:@"write"],"restore start screen for next launch");
@@ -628,7 +657,7 @@ static void smoke(int step){
         case 166:
             testSettings(@"open");testSettings(@"Appearance");break;
         case 167:
-            CHECK([settings.themeList.titleOfSelectedItem isEqual:@"Tokyo Night"],"theme library");
+            CHECK(onSettingsPage(@"Appearance") && [appearance isEqual:@"Tokyo Night"],"theme library");
             SHOT("settings");step=199;break;
         case 200:
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -647,15 +676,16 @@ static void smoke(int step){
             [window endSheet:window.attachedSheet returnCode:NSAlertFirstButtonReturn];break;
         case 205:
             CHECK(themes().count==5 && [appearance isEqual:@"System"] && [palette[@"name"] isEqual:@"GitHub Light"],"family applies light theme");
-            CHECK([settings.pairPickers[0].title isEqual:@"GitHub Light"] && [settings.pairPickers[1].title isEqual:@"GitHub Dark"],"pair menus");
+            CHECK([preferences[@"light_theme"] isEqual:@"GitHub Light"] && [preferences[@"dark_theme"] isEqual:@"GitHub Dark"],"pair menus");
             SHOT("settings-family");break;
         case 206:
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];break;
         case 207:{
             CHECK([palette[@"name"] isEqual:@"GitHub Dark"],"family follows macOS dark");
-            NSPopUpButton *picker=settings.pairPickers[1];
-            [picker selectItemWithTitle:@"Dracula"];
-            [picker sendAction:picker.action to:picker.target];break;
+            NSDictionary *variant=galleryTheme(@"fullbleed://theme/dracula");
+            CHECK(variant,"find dark variant");
+            NSData *bytes=[NSJSONSerialization dataWithJSONObject:variant options:0 error:nil];
+            themeAction(@"useVariant",[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding],1);break;
         }
         case 208:
             CHECK([palette[@"name"] isEqual:@"Dracula"] && [preferences[@"light_theme"] isEqual:@"GitHub Light"],"mix families");
@@ -664,12 +694,12 @@ static void smoke(int step){
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];break;
         case 210:
             CHECK([palette[@"name"] isEqual:@"GitHub Light"],"mixed pair follows macOS light");
-            [settings.themeList selectItemWithTitle:@"Tokyo Night"];[settings choose:settings.themeList];break;
+            themeAction(@"useTheme",@"Tokyo Night",0);break;
         case 211:
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];break;
         case 212:
             CHECK([appearance isEqual:@"Tokyo Night"] && [palette[@"name"] isEqual:@"Tokyo Night"],"fixed theme ignores macOS");
-            [settings.themeList selectItemWithTitle:@"System"];[settings choose:settings.themeList];break;
+            themeAction(@"useTheme",@"System",0);break;
         case 213:{
             CHECK([palette[@"name"] isEqual:@"Dracula"] && [s isEqual:original],"restore mixed pair and preserve document");
             NSArray *pair=@[galleryTheme(@"fullbleed://theme/github-light"),galleryTheme(@"fullbleed://theme/github-dark")];
@@ -682,102 +712,114 @@ static void smoke(int step){
             NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];break;
         }
         case 214:
-            CHECK([palette[@"name"] isEqual:@"Light"] && [settings.pairPickers[1].title isEqual:@"Dracula"],"missing theme falls back independently");
+            CHECK([palette[@"name"] isEqual:@"Light"] && [preferences[@"dark_theme"] isEqual:@"Dracula"],"missing theme falls back independently");
             fprintf(stderr,"TEST PASS\n");return;
         case 170:
-            CHECK(settings.window.visible && [settings.page isEqual:@"General"],"open General");
+            CHECK(onSettingsPage(@"General"),"open General");
             SHOT("general");break;
-        case 171:testSettings(@"Editor");break;
+        case 171:
+            blood_ui_post_event(settingsTestHost,4,0,80*16,149*16);
+            blood_ui_post_event(settingsTestHost,5,0,80*16,149*16);
+            break;
         case 172:
-            CHECK(settings.controls[@"numbers"] && settings.controls[@"zoom"],"editor controls");
+            CHECK(onSettingsPage(@"Editor") && preferences[@"numbers"] && preferences[@"zoom"],"editor controls");
             SHOT("editor");break;
         case 173:testSettings(@"Panes");break;
         case 174:
-            CHECK(settings.position.selectedSegment==1 && settings.separate.selectedSegment==0,"default split");
+            CHECK(onSettingsPage(@"Panes") && !stacked && !reverse && !detached.length,"default split");
             SHOT("panes");break;
-        case 175:
-            settings.position.selectedSegment=2;[settings positionChanged:settings.position];break;
+        case 175:settingsInput(@"setting",@"position",2,0);break;
         case 176:
-            CHECK(stacked && reverse && settings.position.selectedSegment==2,"preview above");
-            settings.ratioSlider.integerValue=65;[settings resizePanes:settings.ratioSlider];break;
+            CHECK(stacked && reverse && [preferences[@"vertical"] boolValue] && [preferences[@"reverse"] boolValue],"preview above");
+            settingsInput(@"setting",@"ratio",65,0);break;
         case 177:
-            CHECK(ratio==65 && settings.balance.enabled,"resize from settings");
-            [settings.balance performClick:nil];break;
+            CHECK(ratio==65 && [preferences[@"ratio"] integerValue]==65,"resize from settings");
+            settingsInput(@"setting",@"ratio",50,0);break;
         case 178:
-            CHECK(ratio==50 && !settings.balance.enabled,"balance from settings");
+            CHECK(ratio==50 && [preferences[@"ratio"] integerValue]==50,"balance from settings");
             testSettings(@"Shortcuts");break;
-        case 179:SHOT("shortcuts");break;
+        case 179:
+            CHECK(onSettingsPage(@"Shortcuts") && shortcutRows.count>0,"shortcut controls");
+            SHOT("shortcuts");break;
         case 180:
             testSettings(@"checkBindings");testSettings(@"resetBindings");
             testSettings(@"Appearance");break;
-        case 181:SHOT("settings");step=219;break;
-        case 220:{
-            ThemeBuilder *builder=settings.builder;
-            CHECK(builder.fields.count==17 && builder.wells.count==17 && builder.checks.count==34,"builder palette controls and checks");
-            NSTextField *field=builder.fields[@"accent"];
-            field.stringValue=@"#xyz";
-            [builder controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
-            CHECK(!builder.save.enabled,"reject invalid hex");
-            field.stringValue=@"#5080ff";
-            [builder controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
-            CHECK(builder.save.enabled && [hexColor([builder.wells[@"accent"] color]) isEqual:@"#5080ff"],"hex updates color well");
-            [settings.nav.detail.documentView scrollPoint:NSMakePoint(0,1200)];
-            break;
-        }
-        case 221:SHOT("settings-builder");break;
+        case 181:
+            CHECK(onSettingsPage(@"Appearance"),"appearance controls");
+            SHOT("settings");step=219;break;
+
+        // Palette order comes from palette_keys(). Accent is the tenth entry.
+        case 220:
+            CHECK([settingsSnapshot[@"checks"] integerValue]==34 && [settingsSnapshot[@"valid"] boolValue],"builder palette and checks");
+            settingsInput(@"appearance:hex",@"#xyz",9,0);break;
+        case 221:
+            CHECK(![settingsSnapshot[@"valid"] boolValue],"reject invalid hex");
+            settingsInput(@"appearance:hex",@"#5080ff",9,0);
+            settingsInput(@"scrollDown",@"",0,0);break;
         case 222:
-            [settings.builder.review performClick:nil];break;
-        case 223:
-            [settings.builder.popover close];step=181;break;
+            CHECK([settingsSnapshot[@"valid"] boolValue] && [[settingsSnapshot[@"accent"] uppercaseString] isEqual:@"#5080FF"],"hex updates color well");
+            SHOT("settings-builder");break;
+        case 223:settingsInput(@"appearance:pick",@"",9,0);break;
+        case 224:
+            CHECK([settingsSnapshot[@"picking"] boolValue],"Blood HSV picker");
+            settingsInput(@"scrollDown",@"",0,0);break;
+        case 225:
+            fprintf(stderr,"PICKER %ld\n",(long)settingsWindow.windowNumber);
+            SHOT("color-picker");break;
+        case 226:
+            settingsInput(@"appearance:hue",@"",3333,0);
+            settingsInput(@"appearance:sv",@"",10000,0);break;
+        case 227:
+            CHECK([[settingsSnapshot[@"accent"] uppercaseString] isEqual:@"#00FF00"],"picker updates preview live");
+            settingsInput(@"appearance:hex",@"123",9,0);break;
+        case 228:
+            CHECK(![settingsSnapshot[@"valid"] boolValue],"incomplete picker input");
+            settingsInput(@"appearance:hex",@"#3fbe94",9,0);break;
+        case 229:
+            CHECK([settingsSnapshot[@"valid"] boolValue] && [[settingsSnapshot[@"accent"] uppercaseString] isEqual:@"#3FBE94"],"picker hex updates preview");
+            settingsInput(@"appearance:cancel",@"",0,0);break;
+        case 230:
+            CHECK(![settingsSnapshot[@"picking"] boolValue] && [[settingsSnapshot[@"accent"] uppercaseString] isEqual:@"#5080FF"],"cancel restores original");
+            settingsInput(@"appearance:review",@"",0,0);break;
+        case 231:
+            CHECK([settingsSnapshot[@"review"] boolValue] && [settingsSnapshot[@"checks"] integerValue]==34,"contrast report");
+            settingsInput(@"appearance:review",@"",0,0);step=181;break;
         case 182:
+            CHECK(![settingsSnapshot[@"review"] boolValue],"hide contrast");
             testSettings(@"custom");break;
         case 183:
-            CHECK([appearance isEqual:@"Test theme"] && [settings.themeList.titleOfSelectedItem isEqual:appearance],"save custom theme");
-            SHOT("settings-custom");
-            break;
+            CHECK([appearance isEqual:@"Test theme"] && [[palette[@"accent"] uppercaseString] isEqual:@"#5080FF"],"save custom theme");
+            SHOT("settings-custom");break;
         case 184:
-            [settings.themeList selectItemWithTitle:[appearance isEqual:@"Test theme"] && [palette[@"dark"] boolValue]?@"Light":@"Dark"];
-            [settings choose:settings.themeList];break;
+            themeAction(@"useTheme",[palette[@"dark"] boolValue]?@"Light":@"Dark",0);break;
         case 185:
-            CHECK([settings.window.appearance.name isEqual:window.appearance.name],"settings tracks appearance");
-            settings.nameField.stringValue=@"Theme draft";
-            [settings.window makeFirstResponder:settings.nameField];
-            [settings.window setContentSize:NSMakeSize(705,320)];
-            break;
-        case 186:{
-            NSTableView *table=settings.nav.table;
-            CHECK(table.numberOfRows==pages().count,"sidebar categories");
-            for(NSInteger i=0;i<table.numberOfRows;i++){
-                NSTableCellView *cell=[table viewAtColumn:0 row:i makeIfNecessary:YES];
-                NSTextField *label=cell.textField;
-                CHECK(label.superview==cell && [label.stringValue isEqual:pages()[i]],"category label missing");
-                CHECK(NSMinX(label.frame)>NSMaxX(cell.imageView.frame) && NSMaxX(label.frame)<=NSWidth(cell.bounds)
-                    && NSWidth(label.frame)>=label.fittingSize.width && NSHeight(label.frame)>0,"category label clipped");
-            }
-            CHECK([settings.nameField.stringValue isEqual:@"Theme draft"] && settings.nameField.currentEditor,"resize keeps theme draft and focus");
-            NSScrollView *scroll=settings.nav.detail;
-            CHECK(NSHeight(scroll.documentView.frame)>scroll.contentSize.height,"settings can scroll");
-            [scroll.documentView scrollPoint:NSMakePoint(0,1000)];
-            break;
-        }
+            CHECK([settingsWindow.effectiveAppearance.name isEqual:window.effectiveAppearance.name],"settings tracks appearance");
+            settingsInput(@"appearance:name",@"Theme draft",0,0);
+            [settingsWindow setContentSize:NSMakeSize(705,320)];break;
+        case 186:
+            CHECK(onSettingsPage(@"Appearance"),"sidebar categories");
+            CHECK([settingsSnapshot[@"name"] isEqual:@"Theme draft"],"resize keeps theme draft");
+            settingsInput(@"scrollDown",@"",0,0);break;
         case 187:
-            CHECK(NSMinY(settings.nav.detail.contentView.bounds)>0,"scroll to bottom");
-            CHECK(NSWidth(settings.nameField.frame)>100,"theme name fits compact layout");
+            CHECK([settingsSnapshot[@"scroll"] doubleValue]>0,"scroll to bottom");
+            CHECK([settingsSnapshot[@"width"] doubleValue]>350,"theme name fits compact layout");
             SHOT("settings-compact");break;
         case 188:
-            settings.nav.search.stringValue=@"line numbers";
-            [settings.nav filter];[settings.nav searchReturn:settings.nav.search];
-            CHECK(settings.nav.matches.count==1 && [settings.page isEqual:@"Editor"],"find by setting");
-            CHECK(NSMinY(settings.nav.detail.contentView.bounds)==0,"show new category at top");
-            [settings.nav navigate:settings.nav.back];
-            CHECK([settings.page isEqual:@"Appearance"] && settings.nav.matches.count==pages().count,"back clears filter");
-            [settings.nav navigate:settings.nav.forward];
-            CHECK([settings.page isEqual:@"Editor"],"forward");
-            [settings.window setContentSize:NSMakeSize(970,620)];break;
+            testSettings(@"Editor");break;
         case 189:
-            CHECK(NSWidth(settings.content.frame)>settingsWidth && NSWidth(settings.content.frame)<=740,"form grows with window");
-            SHOT("settings-wide");break;
+            CHECK(onSettingsPage(@"Editor"),"select category");
+            CHECK([settingsSnapshot[@"scroll"] doubleValue]==0,"show new category at top");
+            settingsInput(@"back",@"",0,0);break;
         case 190:
+            CHECK(onSettingsPage(@"Appearance"),"back restores previous category");
+            settingsInput(@"forward",@"",0,0);break;
+        case 191:
+            CHECK(onSettingsPage(@"Editor"),"forward");
+            [settingsWindow setContentSize:NSMakeSize(970,620)];break;
+        case 192:
+            CHECK([settingsSnapshot[@"width"] doubleValue]>560 && [settingsSnapshot[@"width"] doubleValue]<=740,"form grows with window");
+            SHOT("settings-wide");break;
+        case 193:
             fprintf(stderr,"TEST PASS\n");return;
         default:fprintf(stderr,"TEST PASS\n");return;
     }

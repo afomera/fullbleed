@@ -5,10 +5,10 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["fb_rx_*", "fb_syntax"]
         macos: Link {
-            c_sources: ["regex.c"]
-            lib_dirs: ["."]
-            libs: ["fb_onig", "compression"]
+            c_sources: ["tables.c"]
+            libs: ["compression"]
         }
     }}
+    deps: [Dep { name: "regex", source: .Blood }]
     toolchain: "0.0.22"
 }

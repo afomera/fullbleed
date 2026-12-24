@@ -78,53 +78,33 @@ static void agentResponse(NSDictionary *cmd) {
     for (NSDictionary *tab in cmd[@"tabs"]) if ([tab[@"id"] isEqual:cmd[@"active"]]) active=tab;
     answer(serial,nativeAgent(agentRequest,active));
 }
+extern Key fullbleed_agent_theme(STR(request),STR(context));
 static NSDictionary *themeAgent(NSDictionary *request) {
-    NSArray *local=themes(),*library=availableThemes(local);
-    NSString *op=request[@"op"];
-    if([op isEqual:@"themes"]){
-        NSMutableArray *items=[NSMutableArray array];
-        for(NSDictionary *t in library)
-            [items addObject:@{@"name":t[@"name"],@"dark":t[@"dark"],@"installed":@([local containsObject:t])}];
-        return @{@"themes":items,@"appearance":appearance,@"active":palette[@"name"]?:@"",
-                 @"light":preferences[@"light_theme"]?:@"Light",@"dark":preferences[@"dark_theme"]?:@"Dark"};
-    }
-    if([op isEqual:@"theme_pair"]){
-        NSDictionary *day=namedTheme(library,request[@"light"]),*night=namedTheme(library,request[@"dark"]);
-        if(!day || !night || [day[@"dark"] boolValue] || ![night[@"dark"] boolValue])
-            return failure(@"Choose one light theme and one dark theme from themes.");
-        NSArray *names=installPalettes(@[day,night]);
-        if(!names)return failure(@"Could not install the pair.");
+    NSDictionary *catalog=galleryCatalog();
+    NSDictionary *context=@{@"local":themes(),@"stock":[catalog[@"palettes"] allValues]?:@[],
+        @"rules":catalog[@"contrast"]?:@[],@"appearance":appearance,@"active":palette[@"name"]?:@"",
+        @"light":preferences[@"light_theme"]?:@"Light",@"dark":preferences[@"dark_theme"]?:@"Dark"};
+    NSData *args=[NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
+    NSData *snapshot=[NSJSONSerialization dataWithJSONObject:context options:0 error:nil];
+    NSDictionary *plan=bloodJSON(fullbleed_agent_theme(args.bytes,args.length,snapshot.bytes,snapshot.length));
+    if(!plan)return failure(@"Invalid theme request.");
+    if(plan[@"error"])return plan;
+    if([request[@"op"] isEqual:@"theme_create"]){
+        NSString *issue=saveTheme(plan[@"palette"],plan[@"palette"][@"name"]);
+        if(issue)return failure(issue);
+        enqueue(@{@"op":@"theme",@"text":appearance,@"themes":themes(),@"dark":@(dark())});
+    }else if([request[@"op"] isEqual:@"theme_pair"]){
+        NSArray *names=installPalettes(plan[@"install"]);
+        if(names.count!=2)return failure(@"Could not install the pair.");
         useThemePair(names[0],names[1]);
         return @{@"appearance":@"System",@"light":names[0],@"dark":names[1]};
-    }
-    NSString *name=request[@"name"];
-    if([op isEqual:@"theme_use"]){
-        if(![@"System" isEqual:name]){
-            NSDictionary *theme=namedTheme(library,name);
-            if(!theme)return failure(@"Unknown theme. Use themes to list names.");
-            name=installPalettes(@[theme]).firstObject;
-            if(!name)return failure(@"Could not install the theme.");
-        }
+    }else if([request[@"op"] isEqual:@"theme_use"]){
+        NSString *name=plan[@"appearance"]?:installPalettes(plan[@"install"]).firstObject;
+        if(!name)return failure(@"Could not install the theme.");
         enqueue(@{@"op":@"theme",@"text":name,@"themes":themes(),@"dark":@(dark())});
         return @{@"appearance":name};
     }
-    NSDictionary *base=namedTheme(library,request[@"base"]),*colors=request[@"colors"];
-    if(!base)return failure(@"Choose a base from themes.");
-    if(![colors isKindOfClass:NSDictionary.class])return failure(@"Expected color overrides.");
-    extern Key fullbleed_override_theme(const void *,size_t,const void *,size_t);
-    NSData *input=[NSJSONSerialization dataWithJSONObject:base options:0 error:nil];
-    NSData *changes=[NSJSONSerialization dataWithJSONObject:colors options:0 error:nil];
-    NSMutableDictionary *draft=[bloodJSON(fullbleed_override_theme(input.bytes,input.length,changes.bytes,changes.length)) mutableCopy];
-    if(!draft)return failure(@"Use palette color keys and #RRGGBB values.");
-    if([op isEqual:@"theme_create"]){
-        if(![name isKindOfClass:NSString.class])return failure(@"Expected a theme name.");
-        name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        NSString *problem=saveTheme(draft,name);
-        if(problem)return failure(problem);
-        draft[@"name"]=name;
-        enqueue(@{@"op":@"theme",@"text":appearance,@"themes":themes(),@"dark":@(dark())});
-    }
-    return @{@"palette":draft,@"contrast":themeContrast(draft)};
+    return plan;
 }
 extern Key fullbleed_command_access(const char *,size_t);
 static void processAgent(NSUInteger serial,id request) {

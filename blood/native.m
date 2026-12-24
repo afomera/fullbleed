@@ -520,7 +520,7 @@ static void editorCommand(NSDictionary *cmd){
         if([generation isEqual:cmd[@"index"]])generation=nil;
         return;
     }
-    if([op isEqual:@"saved"]){pathForImages=document;drawPage();return;}
+    if([op isEqual:@"saved"]){pathForImages=cmd[@"text"];drawPage();return;}
     if([op isEqual:@"jump"]){
         NSUInteger index=MIN(sourceText.starts.count,MAX(1,[cmd[@"index"] unsignedIntegerValue]))-1;
         NSRange r=NSMakeRange(sourceText.starts[index].unsignedIntegerValue,0);

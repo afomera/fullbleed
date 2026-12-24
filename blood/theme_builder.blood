@@ -1,0 +1,45 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct ColorGroup {label:str,keys:Vec<str>,names:Vec<str>}
+
+priv fn color_groups() -> Vec<ColorGroup> {
+    [ColorGroup {label:"Basics",keys:["editor","paper","ink","accent","muted","code"],
+        names:["Editor","Preview","Text","Accent","Secondary","Code block"]},
+     ColorGroup {label:"Interface",keys:["bar","panel","line","hover","selected"],
+        names:["Toolbar","Sidebar","Divider","Hover","Selection"]},
+     ColorGroup {label:"Syntax & buttons",keys:["violet","blue","green","gold","button","buttonText"],
+        names:["Keyword","Function","String","Number","Button","Button text"]}]
+}
+
+@derive(std.Json)
+priv struct ThemePreviewModel {
+    draft:Theme
+    checks:Vec<ContrastCheck>
+    valid:bool
+    feedback:str
+    pairTitle:str
+}
+
+priv fn theme_preview(base:Theme,colors:std.json.Value,rules:Vec<ContrastRule>) -> Option<ThemePreviewModel> {
+    let original=std.json.decode<std.json.Value>(std.json.encode(base)) ?? return .None
+    let palette=std.json.object()
+    palette.push("name",original.get("name") ?? return .None)
+    palette.push("dark",original.get("dark") ?? return .None)
+    let ok=true
+    for k in palette_keys() {
+        if hex(field_text(colors,k))<=0xffffff {
+            palette.push(k,colors.get(k) ?? return .None)
+        } else {
+            ok=false
+            palette.push(k,original.get(k) ?? return .None)
+        }
+    }
+    let draft=std.json.decode<Theme>(std.json.encode(palette.finish())) ?? return .None
+    let checks=theme_checks(draft,rules)
+    let passed:u64=0
+    for check in checks {if check.aa {passed+=1}}
+    let feedback=if ok {"WCAG AA  ·  $passed of ${checks.len()} pairs pass"} else {"Enter a hex color like #FF708F."}
+    let pairTitle=if base.dark {"Use for dark mode"} else {"Use for light mode"}
+    .Some(ThemePreviewModel {draft,checks,valid:ok,feedback,pairTitle})
+}

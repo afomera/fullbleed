@@ -1,0 +1,17 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct SettingsSnapshot {
+    op:str="settingsSnapshot",page:str,scroll:f32,width:f32,name:str,valid:bool,accent:str,picking:bool,review:bool,checks:u64
+}
+priv fn settings_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
+    let selection=appearance_selection(s) ?? return
+    let base=named_theme(theme_library(s.themes,s.stock),s.builder.base) ?? selection.active.clone()
+    let values=if s.builder.values.is_empty() {appearance_values(base)} else {s.builder.values.clone()}
+    let model=appearance_preview(base,values,s.rules) ?? return
+    let scroll=scene.scroll_of(ui.key("settings").child("detail").child(s.nav.page))
+    let snapshot=SettingsSnapshot {page:s.nav.page.clone(),scroll,
+        width:form_width(scene.vp().w),name:s.builder.name.clone(),valid:model.valid,accent:model.draft.accent.clone(),
+        picking:s.builder.picking.is_some(),review:s.builder.review,checks:model.checks.len()}
+    Mac.send(std.json.encode(snapshot))
+}

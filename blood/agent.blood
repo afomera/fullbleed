@@ -96,3 +96,73 @@ test "agent replacements reject stale or ambiguous edits and track emoji" {
     let plan=std.json.decode<Change>(result) ?? {assert false;return}
     assert plan.start==2 && plan.caret==5 && plan.selected==1
 }
+
+// The listener supplies a snapshot. Only the host can commit an install,
+// so a rejected request or a preview never changes the user's theme.
+@derive(std.Json)
+priv struct AgentThemes {
+    local:Vec<Theme>
+    stock:Vec<Theme>
+    rules:Vec<ContrastRule>
+    appearance:str
+    active:str
+    light:str="Light"
+    dark:str="Dark"
+}
+
+@derive(std.Json)
+priv struct ThemeInfo {name:str,dark:bool,installed:bool}
+
+@derive(std.Json)
+priv struct ThemeListing {themes:Vec<ThemeInfo>,appearance:str,active:str,light:str,dark:str}
+
+priv fn agent_theme(req:std.json.Value,state:AgentThemes) -> str {
+    let op=field_text(req,"op")
+    let library=theme_library(state.local,state.stock)
+    if op=="themes" {
+        let items:Vec<ThemeInfo> = []
+        for t in library {
+            items.push(ThemeInfo {name:t.name.clone(),dark:t.dark,installed:named_theme(state.local,t.name).is_some()})
+        }
+        return std.json.encode(ThemeListing {themes:move items,appearance:state.appearance.clone(),
+            active:state.active.clone(),light:state.light.clone(),dark:state.dark.clone()})
+    }
+    if op=="theme_pair" {
+        let err=problem("Choose one light theme and one dark theme from themes.")
+        let .Some(day)=named_theme(library,field_text(req,"light")) else {return err}
+        let .Some(night)=named_theme(library,field_text(req,"dark")) else {return err}
+        if day.dark || !night.dark {return err}
+        let install:Vec<Theme> = [day,night]
+        return "{\"install\":${std.json.encode(install)}}"
+    }
+    let name=field_text(req,"name")
+    if op=="theme_use" {
+        if name=="System" {return "{\"appearance\":\"System\"}"}
+        let .Some(item)=named_theme(library,name) else {return problem("Unknown theme. Use themes to list names.")}
+        let install:Vec<Theme> = [item]
+        return "{\"install\":${std.json.encode(install)}}"
+    }
+    if op!="theme_preview" && op!="theme_create" {return problem("Unknown theme command.")}
+    let .Some(base)=named_theme(library,field_text(req,"base")) else {return problem("Choose a base from themes.")}
+    let colors=req.get("colors") ?? std.json.object().finish()
+    let err=problem("Use palette color keys and #RRGGBB values.")
+    if !valid_overrides(colors) {return err}
+    let theme=std.json.decode<std.json.Value>(std.json.encode(base)) ?? return err
+    let palette=std.json.object()
+    let title=if op=="theme_create" {name.trim().clone()} else {base.name.clone()}
+    palette.push("name",.Str {value:title})
+    palette.push("dark",theme.get("dark") ?? return err)
+    for k in palette_keys() {
+        palette.push(k,colors.get(k) ?? (theme.get(k) ?? return err))
+    }
+    let draft=std.json.encode(palette.finish())
+    let checks=theme_checks(std.json.decode<Theme>(draft) ?? return err,state.rules)
+    "{\"palette\":$draft,\"contrast\":${std.json.encode(checks)}}"
+}
+
+@export("fullbleed_agent_theme")
+pub fn agent_theme_request(raw:[u8],context:[u8]) -> u64 {
+    let req=std.json.decode_bytes<std.json.Value>(raw) ?? return 0
+    let state=std.json.decode_bytes<AgentThemes>(context) ?? return 0
+    provide {Mac} {Mac.copy_json(agent_theme(req,state))}
+}

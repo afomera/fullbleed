@@ -1,0 +1,154 @@
+namespace fullbleed
+
+// Buttons use the whole assigned box for mouse, keyboard and accessibility.
+priv fn settings_button(mut v:ui.View<Action>,t:Theme,key:str,title:str,x:f32,y:f32,w:f32,enabled:bool,a:Action) {
+    v.stack(key,at(x,y,w,28.0)) {mut v =>
+        let main=a.op=="appearance:save" || a.op=="appearance:done"
+        let bg=if main {t.button} else {t.paper}
+        let ink=if main {t.buttonText} else {t.ink}
+        let style=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),
+            pad:ui.Insets {top:6.0,bottom:6.0},color:.Some(color(ink)),radius:7.0,border_w:1.0,border:.Some(color(if main {bg} else {t.line})),
+            bg:.Some(color(bg)),hover_bg:.Some(color(if main {t.accent} else {t.hover})),
+            pressed_bg:.Some(color(if main {t.button} else {t.selected})),
+            opacity:if enabled {1.0} else {0.5},focus_for:v.scope_id().child("action")})
+        if enabled {v.button_box("action",title,.Fill,.Fill,style,a.clone())}
+        else {
+            v.row("disabled",ui.Box {style:style,h:.Fill,align:.Center}) {mut v =>
+                v.describe(ui.DISABLED,"")
+                let text=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),color:.Some(color(ink))})
+                v.text_box("label",title,.Fill,.Hug,text)
+            }
+        }
+    }
+}
+
+// The trigger's own id survives scrolling and resizing. Its presented rect
+// lets the root overlay escape the scroll view without guessing an offset.
+priv fn settings_menu(mut v:ui.View<Action>,t:Theme,key:str,options:Vec<str>,selected:u64,x:f32,y:f32,w:f32,a:Action) {
+    v.stack(key,at(x,y,w,28.0)) {mut v =>
+        let open=a.clone()
+        open.anchor=v.scope_id().child("trigger")
+        open.options=options.clone()
+        open.index=selected
+        let title=if selected<options.len() {options[selected].clone()} else {"Choose…"}
+        let st=v.style(ui.Style {font:ui.Font.sized(12.5,ui.FACE_MEDIUM),pad:ui.Insets {left:10.0,right:26.0,top:6.0,bottom:6.0},
+            radius:7.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.paper)),
+            color:.Some(color(t.ink)),hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.selected)),
+            focus_for:open.anchor})
+        if options.is_empty() {
+            label(mut v,"empty",title,10.0,0.0,w-26.0,28.0,12.5,t.muted,ui.FACE_MEDIUM)
+            return
+        }
+        v.button_box("trigger",title,.Fill,.Fill,st,open.clone())
+        v.on_key(.Down,ui.Mods {},open.clone())
+        v.on_key(.Up,ui.Mods {},move open)
+        v.stack("ornament",ui.Box.fill()) {mut v =>
+            v.decorative()
+            icon(mut v,"arrows","chevron.up.chevron.down",w-21.0,7.0,14.0,t.muted)
+        }
+    }
+}
+
+priv fn settings_popup(s:State,w:f32,h:f32) -> ui.Rect {
+    let margin:f32=8.0
+    let width=std.num.min(std.num.max(1.0f32,w-2.0*margin),std.num.max(155.0f32,s.menu_w))
+    let x=std.num.clamp(s.menu_x,margin,std.num.max(margin,w-margin-width))
+    let above=std.num.max(0.0f32,s.menu_y-50.0)
+    let below=std.num.max(0.0f32,h-s.menu_y-40.0)
+    let desired=std.num.min(310.0f32,10.0+30.0*s.menu.options.len().to_f32())
+    let height=std.num.min(desired,std.num.max(40.0f32,std.num.max(above,below)))
+    let y=if desired<=below || below>=above {s.menu_y+32.0} else {s.menu_y-4.0-height}
+    ui.Rect.new(x,std.num.clamp(y,margin,std.num.max(margin,h-height-margin)),width,height)
+}
+
+// Called on open and each keyboard move. Preserve wheel scrolling between
+// those events and move just enough to expose the next highlighted item.
+priv fn settings_reveal_choice(mut scene:ui.Scene<Action>,s:State) {
+    if s.menu.options.is_empty() {return}
+    let frame=settings_popup(s,scene.vp().w,scene.vp().h)
+    let scroll=ui.key("settings").child("choices").child("position").child("panel").child("list")
+    let height=frame.h-10.0
+    let y=scene.scroll_of(scroll)
+    let top=30.0*s.menu.index.to_f32()
+    let delta=if top<y {top-y} else {std.num.max(0.0f32,top+30.0-y-height)}
+    let most=std.num.max(0.0f32,s.menu.options.len().to_f32()*30.0-height)
+    let _=scene.eph.scroll_by(scroll,delta,most,scene.now_ns)
+}
+
+priv fn settings_pick(menu:Action,i:u64) -> Action {
+    Action {op:menu.op.clone(),text:menu.text.clone(),target:menu.target,index:i}
+}
+
+priv fn settings_move(menu:Action,i:u64) -> Action {
+    let next=menu.clone()
+    next.index=i
+    move next
+}
+
+priv fn settings_choices(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32) {
+    let menu=s.menu
+    let n=menu.options.len()
+    if n==0 {return}
+    let frame=settings_popup(s,w,h)
+    let active=std.num.min(n-1,menu.index)
+    let overlay=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("choices",ui.Box {style:overlay,h:.Fill}) {mut v =>
+        v.key(.Escape,ui.Mods {},Action {op:"dismiss"})
+        v.key(.Enter,ui.Mods {},settings_pick(menu,active))
+        v.key(.Space,ui.Mods {},settings_pick(menu,active))
+        v.key(.Down,ui.Mods {},settings_move(menu,(active+1)%n))
+        v.key(.Up,ui.Mods {},settings_move(menu,(active+n-1)%n))
+        v.key(.Home,ui.Mods {},settings_move(menu,0))
+        v.key(.End,ui.Mods {},settings_move(menu,n-1))
+        let step=std.num.max(1u64,((frame.h-10.0)/30.0).to_u64())
+        v.key(.PageUp,ui.Mods {},settings_move(menu,active-std.num.min(active,step)))
+        v.key(.PageDown,ui.Mods {},settings_move(menu,std.num.min(n-1,active+step)))
+        let clear=v.style(ui.Style {bg:.Some(ui.Color.clear())})
+        v.rect("backdrop",ui.Box {style:clear,h:.Fill})
+        v.on_click(Action {op:"dismiss"})
+        v.decorative()
+        v.stack("position",at(frame.x,frame.y,frame.w,frame.h)) {mut v =>
+            let panel=v.style(ui.Style {bg:.Some(color(t.bar)),border:.Some(color(t.line)),border_w:1.0,
+                radius:11.0,pad:ui.Insets.all(5.0),shadow_blur:18.0,shadow_dy:6.0,shadow_alpha:0.22,clip_children:true})
+            v.stack("panel",ui.Box {style:panel,h:.Fill}) {mut v =>
+                v.describe(ui.EXPANDED,"Menu")
+                v.scroll("list",ui.Box.fill()) {mut v =>
+                    v.col("items",ui.Box {h:fixed(n.to_f32()*30.0)}) {mut v =>
+                        for i in 0..n {
+                            let selected=i==active
+                            v.stack("item-$i",ui.Box {h:fixed(30.0)}) {mut v =>
+                                let st=v.style(ui.Style {font:ui.Font.sized(13.0,if selected {ui.FACE_MEDIUM} else {ui.FACE_REGULAR}),
+                                    pad:ui.Insets {left:25.0,right:7.0,top:7.0,bottom:7.0},radius:6.0,
+                                    color:.Some(color(t.ink)),bg:if selected {.Some(color(t.selected))} else {.None},
+                                    hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.line)),
+                                    focus_for:v.scope_id().child("pick")})
+                                v.button_box("pick",menu.options[i],.Fill,.Fill,st,settings_pick(menu,i))
+                                v.describe(if selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
+                                if selected {
+                                    v.stack("mark",ui.Box.fill()) {mut v =>
+                                        v.decorative()
+                                        icon(mut v,"check","checkmark",6.0,8.0,14.0,t.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "settings choices stay onscreen and preserve the setting identity" {
+    let s=State {menu_x:690.0,menu_y:392.0,menu_w:168.0,
+        menu:Action {op:"appearance:variant",target:1,text:"night",options:["A","B","C"]}}
+    let up=settings_popup(s,760.0,460.0)
+    assert up.x+up.w<=752.0 && up.y+up.h<s.menu_y
+    s.menu_y=70.0
+    let down=settings_popup(s,760.0,460.0)
+    assert down.y==102.0 && down.h==100.0
+    let moved=settings_move(s.menu,2)
+    let pick=settings_pick(moved,2)
+    assert moved.options.len()==3 && moved.index==2 && s.menu.index==0
+    assert pick.options.is_empty() && pick.text=="night" && pick.index==2 && pick.target==1 && pick.op=="appearance:variant"
+}

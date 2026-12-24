@@ -70,6 +70,38 @@ if __name__=='__main__':
     for k,t in cases.items():
         a,b=colors(k,t),colors(k,t,True)
         assert a==b,(k,[(i,x,y) for i,(x,y) in enumerate(zip(a,b)) if x!=y][:6])
+    # Nested sets and intersections can compile yet change token colors.
+    dialect={
+        'erl':'let x = true, case X of ok -> 123 end.\n',
+        'lisp':'(let ((a 2)) (+ a #xFF))\n',
+        'tcl':'proc foo {x} { return $x }\nif {1} { puts hi; }\n',
+        'css':'.café { --α: #a2bBcC; color: var(--α); }\n.foo { width: 10%; }\n',
+        'scss':'$brand: #fea; .café { color: $brand; }\n',
+        'sass':'.café\n  color: #fff\n',
+        'less':'@bg: #fff; .café { background-color: @bg; }\n',
+        'jl':'function γ(x::Int)\n    α = x + 7\n    return α ≤ 3 ? true : false\nend\n',
+        'scala':'object A { val α = x => x + 1; val y = a :: b }\n',
+        'yaml':'α: [red, green, blue]\nfoo-bar: {ok: true, a: 42}\n',
+        'fish':'function hello\n  echo "$argv" | cat; and echo ok\nend\n',
+        'cmd-help':'\x1b[32mHello\x1b[0m --flag\n',
+        'man':'\x1b[32mgrep(1)\x1b[0m\n',
+        'php':'<?php echo CURLAUTH_ANY, \\XML_TEXT_NODE, PHP_VERSION;\n',
+        'm':'NSRGBModeColorPanel; NSAboveBottom; NSWTEventType;\n',
+        'html':'<script>const x = 32;</script><style>.a{color:#fee;}</style>\n',
+    }
+    for lang,source in dialect.items():
+        assert colors(lang,source)==colors(lang,source,True),lang
+    # Pinned from the original Oniguruma build. The Rust comparison library
+    # uses different regex semantics for these or lacks the relevant syntax.
+    for lang,source,expected in [
+        ('jsx','const add = (x = f(g(1)), y) => x + y;\nclass A { get x() { return 2; } m(z = f(g(1))) { return z; } }\n', [6,3,'blue']),
+        ('s','#define FOO(a,b) ((a)+(b))\nmov r0, r1\n',[12,3,'blue']),
+        ('vimhelp','  vim: set ts=4:\nSection ~\n',[2,14,'muted']),
+        ('ps1','Write-Host "tick `u{1F600}"\n',[17,9,'gold']),
+        ('ex',r's = ~r/(?<foo>[a-z]+)\k<foo>[\x41-\x5A]/'+'\n',[24,3,'blue']),
+    ]:
+        assert expected in run(lang,source),lang
+    print('PASS —',len(dialect)+5,'grammar conversion fixtures')
     print('PASS — shared grammar color comparisons and',len(cases),'focused examples')
     # The closing rule depends on the delimiter captured on an earlier line.
     # A later heredoc must see its own label, even after a multi-byte scalar.

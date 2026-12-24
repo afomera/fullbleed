@@ -18,5 +18,5 @@ gallery = {key: json.loads(Path(f'site/themes/{key}.json').read_text()) for key 
 
 with ZipFile(build / 'Licenses.zip', 'w', ZIP_DEFLATED, compresslevel=9) as licenses:
     for file in [Path('LICENSE-Blood.txt'), Path('icons/LICENSE-Material.txt'),
-                 build / 'syntax/LICENSE-Oniguruma.txt', build / 'ThirdParty.txt']:
+                 build / 'ThirdParty.txt']:
         licenses.write(file, file.name)

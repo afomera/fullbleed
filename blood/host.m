@@ -63,10 +63,11 @@ static void external(NSURL *url) {
 static Bridge *bridge;
 static NSDictionary *preferences;
 static void showSettings(void);
-static void updateSettings(void);
 static BOOL closeSettings(void);
 static BOOL searchSettings(void);
+#ifdef FULLBLEED_UI_TESTS
 static void testSettings(NSString *);
+#endif
 static void offerTheme(NSString *);
 static NSString *pendingTheme;
 static BOOL windowShown;
@@ -151,7 +152,6 @@ void fullbleed_menu(STR(names)) {
     [m addItemWithTitle:@"Open Themes Folder…" action:@selector(theme:) keyEquivalent:@""].target=bridge;
     [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(window.contentView.bounds.size.width-165,window.contentView.bounds.size.height-45) inView:window.contentView];
 }
-static BOOL themeHex(id value);
 static NSArray *themes(void) {
     NSMutableArray *out=[NSMutableArray array];
     NSMutableArray *urls=[NSMutableArray array];
@@ -173,8 +173,14 @@ static NSArray *themes(void) {
 }
 static NSInteger agentAccess;
 static BOOL setAgentAccess(NSInteger);
-#include "settings.m"
+static NSColor *rgb(NSString *hex) {
+    unsigned int v=0;
+    if (hex.length==7) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];
+    return [NSColor colorWithSRGBRed:(v>>16)/255.0 green:(v>>8&255)/255.0 blue:(v&255)/255.0 alpha:1];
+}
 #include "gallery.m"
+#include "shortcuts.m"
+#include "settings.m"
 #include "native.m"
 #include "agent.m"
 #ifdef FULLBLEED_UI_TESTS
@@ -184,6 +190,11 @@ static BOOL setAgentAccess(NSInteger);
 // Offscreen tests must never steal focus from the user's current application.
 @interface OffscreenApplication : NSApplication @end
 @implementation OffscreenApplication
+// pkg/ui requests Regular at startup, which can activate even before
+// activateIgnoringOtherApps: is called. Keep capture processes in the background.
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
+    return [super setActivationPolicy:NSApplicationActivationPolicyProhibited];
+}
 - (void)activateIgnoringOtherApps:(BOOL)flag {}
 - (void)activate {}
 @end
@@ -191,7 +202,16 @@ static BOOL setAgentAccess(NSInteger);
 // Catch Finder and theme links during Blood's finishLaunching.
 void fullbleed_prepare(void) {
     pool=objc_autoreleasePoolPush();
-    if(getenv("FULLBLEED_TEST"))[OffscreenApplication sharedApplication];
+    if(getenv("FULLBLEED_TEST")){
+        [OffscreenApplication sharedApplication];
+#ifdef FULLBLEED_UI_TESTS
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
+            usingBlock:^(NSNotification *note){
+                fprintf(stderr,"TEST FAIL offscreen app activated\n");
+                _exit(1);
+            }];
+#endif
+    }
     else [NSApplication sharedApplication];
     launchPaths=[NSMutableArray array];
     bridge=[Bridge new];
@@ -320,17 +340,11 @@ void fullbleed_place(double x,double y,double bottom,double right) {
     leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
     placePanes();
 }
+void fullbleed_store_recents(STR(paths)) {
+    if(!testing)[defaults setObject:json(data(READ(paths))) forKey:@"Recent"];
+}
 void fullbleed_title(STR(title),STR(path),bool dirty,bool night) {
-    NSString *next=READ(path);
-    if (![document isEqual:next]) {
-        document=next;
-        if (document.length && !testing) {
-            NSMutableArray *items=[[defaults stringArrayForKey:@"Recent"] mutableCopy]?:[NSMutableArray array];
-            [items removeObject:document];[items insertObject:document atIndex:0];
-            while (items.count>6) [items removeLastObject];
-            [defaults setObject:items forKey:@"Recent"];
-        }
-    }
+    document=READ(path);
     NSString *caption=[mode isEqual:@"start"]?@"FullBleed":[READ(title) stringByAppendingString:@" — FullBleed"];
     if (![window.title isEqual:caption]) window.title=caption;
     if (floating) {
@@ -341,7 +355,6 @@ void fullbleed_title(STR(title),STR(path),bool dirty,bool night) {
     // Blood can already have applied the new appearance to the main window.
     if (![window.appearance.name isEqual:name]) window.appearance=[NSAppearance appearanceNamed:name];
     if (floating && ![floating.appearance.name isEqual:name]) floating.appearance=window.appearance;
-    if (settings && ![settings.window.appearance.name isEqual:name]) settings.window.appearance=window.appearance;
 }
 Key fullbleed_choose(bool save,STR(name)) {
     NSSavePanel *p=save?[NSSavePanel savePanel]:[NSOpenPanel openPanel];
@@ -384,6 +397,7 @@ void fullbleed_send(STR(payload)) {
     NSDictionary *cmd=json(data(READ(payload)));
     NSString *op=cmd[@"op"];
 
+    if(settingsCommand(op,cmd))return;
     if([op hasSuffix:@"Folder"] || [op isEqual:@"revealFile"] || [op isEqual:@"contextFile"]){folderCommand(op,cmd[@"text"]);return;}
     if ([op isEqual:@"settings"]) {showSettings();return;}
     if ([op hasPrefix:@"agent"]) {agentResponse(cmd);return;}
@@ -396,7 +410,6 @@ void fullbleed_send(STR(payload)) {
             [defaults setObject:preferences forKey:@"Editor"];
         }
         editorCommand(cmd);
-        updateSettings();
         return;
     }
     if ([op hasPrefix:@"flush:"]) {

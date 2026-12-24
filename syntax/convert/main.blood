@@ -1,0 +1,194 @@
+namespace convert
+
+// Translate the small Oniguruma dialect used by the linked Sublime grammars.
+// This runs at build time. Never skip a rule the Blood compiler refuses.
+@derive(std.Json)
+priv struct Rule {pattern:str,dynamic:bool}
+
+priv fn escapes(s:str,expand:bool) -> str {
+    let out:Vec<u8> = []
+    let i:u64=0
+    let in_set=false
+    while i<s.len() {
+        let c=s.byte(i)
+        i+=1
+        if c==91 {in_set=true}
+        if c==93 {in_set=false}
+        if c!=92 || i==s.len() {out.push(c);continue}
+        let e=s.byte(i)
+        i+=1
+        let replacement=if expand && e>=48 && e<=57 {"END"}
+            else if e==104 {if in_set {"0-9a-fA-F"} else {"[0-9a-fA-F]"}}
+            else if e==72 {"[^0-9a-fA-F]"}
+            else if e==101 {r#"\x1B"#}
+            else if e==98 && in_set {r#"\x08"#}
+            else {""}
+        if replacement.is_empty() {out.push(c);out.push(e)}
+        else {for j in 0..replacement.len() {out.push(replacement.byte(j))}}
+    }
+    std.text.from_utf8_slice(out) ?? ""
+}
+
+priv fn classes(s:str) -> str {
+    let p=s.clone()
+    // CSS identifiers allow a second, non-ASCII-only group of codepoints.
+    for ascii in [r#"[-\w]"#,"[_a-zA-Z]"] {
+        for high in ["[[:^ascii:]]","[^[:ascii:]]"] {
+            let categories=r#"\p{L}\p{M}\p{S}\p{N}"#
+            p=p.replace("[$ascii[$categories&&$high]]","(?:$ascii|(?![\\x00-\\x7f])[$categories])")
+        }
+    }
+    p=p.replace(r#"[[^\n\S]\n"#,r#"[\s"#)
+    p=p.replace(r#"[\[\]{},]]"#,r#"\[\]{},]"#)
+    p=p.replace(r#"[-?:,\[\]{}#&*!|>'"%@`]]"#,r#"\-?:,\[\]{}#&*!|>'"%@`]"#)
+    // A nested class that PCRE accepts can silently match a literal '['.
+    // Flatten unions, cancel double complements, and lower intersections
+    // to one-scalar assertions. Leave POSIX classes and escaped '[' alone.
+    for body in [r#"_A-Za-z\d@"#,r#"\t\n\f /<>"#,r#"\t\n\f =/>"#,r#"\s()"',:;|"#,
+                 r#";\s\}\]\\"#,r#"'"\[\]()<>\s"#,r#" \t\n,=\[</:|"#] {
+        p=p.replace("[^[$body]]","[^$body]").replace("[[$body]]","[$body]")
+    }
+    p=p.replace(r#"[^[^\t\n\f /<>]]"#,r#"[\t\n\f /<>]"#)
+    p=p.replace(r#"[^\d.[\s()"',:;|]]"#,r#"[^\d.\s()"',:;|]"#)
+    p=p.replace(r#"[0-9&&[^\.]]"#,"[0-9]")
+    p=p.replace(r#"[[a-zA-Z0-9,. \t?!-][^\x{00}-\x{7F}]]"#,r#"(?:[a-zA-Z0-9,. \t?!-]|[^\x00-\x7F])"#)
+    p=p.replace(r#"[[^-_\p{L}\p{N}\\]&&[[:ascii:]]]"#,r#"(?:(?![-_a-zA-Z0-9\\])[\x00-\x7f])"#)
+    p=p.replace(r#"[[^\s*]&&\p{P}]"#,r#"(?:(?![\s*])\p{P})"#)
+    p=p.replace(r#"[[\p{L}]0-9"#,r#"[\p{L}0-9"#)
+    p=p.replace(r#"[^[\s\t\n|&;()<>]\d]"#,r#"[^\s|&;()<>\d]"#).replace(r#"[^[\s\t\n|&;()<>]=]"#,r#"[^\s|&;()<>=]"#)
+    p=p.replace(r#"[;{}\[\]"\\]]"#,r#";{}\[\]"\\]"#)
+    p=p.replace(r#"[\{[;\s\}\]\\][;\n\}\]]]"#,r#"[\{;\s\}\]\\]"#)
+    p=p.replace(r#"[\s\n[;\s\}\]\\]]"#,r#"[\s;\}\]\\]"#)
+    p=p.replace(r#"[^\n\S]\n\)"#,r#"\s\)"#)
+    p=p.replace(r#"[[\n\)#]|;|&(?![|>])]"#,r#"[\n\)#|;&(?!>]"#)
+    p=p.replace("[::[a-z]]","[:a-z]").replace(r#"[:[^\s\(]]"#,r#"[^\s\(]"#)
+    let scala=r#"[\p{Sm}\p{So}[[^\w\[\]\(\)\{\}'";,.`_\s]&&[\x{20}-\x{7E}]]]"#
+    if p.contains(scala) {
+        let op=r#"(?:[\p{Sm}\p{So}]|(?=[\x20-\x7e])[^\w\[\]\(\)\{\}'";,.`_\s])"#
+        for except in [r#":=<@\x{2190}\x{21D2}#"#,">",r#"\-"#,r#"\-%:"#,"<"] {
+            p=p.replace("[[^$except]&&$scala]","(?:(?![$except])$op)")
+        }
+        p=p.replace("[^$scala]","(?:(?!$op)[\\s\\S])").replace(scala,op)
+    }
+
+    // Julia embeds a punctuation class and an operator class inside a
+    // negated identifier class. Preserve the complete Unicode operator set.
+    let start=r#"[^\s(?:[(){}\[\],.;:'"`@#])(?:[-+*/\\=^:<>~?&$%|!]|["#
+    if (try p.find(start)) is .Ok(a) {
+        let b=p.find_from("])",a+start.len()) ?? return p
+        let flat=r#"[^\s(){}\[\],.;:'"`@#\-+*/\\=^:<>~?&$%|!"#
+        p=p.replace(p[a..b+2],"$flat${p[a+start.len()..b]}")
+    }
+    move p
+}
+
+// Expand the non-recursive subroutine references in the imported patterns.
+// Elixir colors the result of a subroutine as if the original capture
+// matched. Keep those extra capture slots tied to the original scope.
+@derive(std.Json)
+priv struct Translation {rows:Vec<str>,aliases:Vec<u64>}
+
+priv fn aliases(s:str) -> Vec<u64> {
+    if !s.contains(r#"\g<-1>"#) || s.contains(r#"[^()]+"#) {return []}
+    if s.contains(r#"\g<name>"#) {return [0,0,2,2,0,2,2]}
+    if s.contains(r#"\g<1>"#) {return [0,0,2,2,0,2]}
+    if s.contains(r#"((?:-?[1-9]"#) {return [0,1,2,2]}
+    if s.starts_with("<") {return [0,1,1,1]}
+    [0,1,1]
+}
+
+priv fn calls(s:str) -> str {
+    let p=s.replace(r#"\g<id>"#,r#"[a-zA-Z_][a-zA-Z0-9_]*"#)
+    if p.starts_with(r#"`u\{"#) {return p.replace(r#"\g<1>"#,"[0-9a-fA-F]")}
+    if p.starts_with(r#"(?=(\\x"#) {
+        let b=p.find(")-(?!])") ?? return p
+        return p.replace(r#"\g<1>"#,"(?:${p[4..b]})")
+    }
+    let id=r#"[a-zA-Z_][a-zA-Z_\d]{0,31}"#
+    let other=r#"[^\[\\(){}|^$.?*+\n]+"#
+    let group=if p.contains(r#"(?>-[1-9]"#) {"(?:(?>-[1-9]\\d*|\\d+)|$id)"} else {id.clone()}
+    p=p.replace(r#"\g<name>"#,"(?:($id)|(?:$id)?$other)").replace(r#"\g<1>"#,"(?:($group)|(?:$group)?$other)")
+    let n:u64=0
+    while (try p.find(r#"\g<-1>"#)) is .Ok(i) {
+        let prefix=p[0..i]
+        let ref=if prefix.contains(other) {other.clone()} else if prefix.contains(r#"((?:-?[1-9]"#) {
+            "(?:-?[1-9]\\d*|$id)"
+        } else {group.clone()}
+        p="$prefix($ref)${p[i+6..p.len()]}"
+        n+=1
+        if n>8 {break}
+    }
+    move p
+}
+
+// Two large keyword lists exceed the parser's node budget. Split only at
+// outer alternatives, carrying their prefix, ordering and boundary checks.
+priv fn keywords(p:str,start:str) -> Vec<str> {
+    let result:Vec<str> = []
+    let depth:u64=0
+    let a=start.len()
+    let end=p.len()-3
+    for i in a..end {
+        let c=p.byte(i)
+        if c==40 {depth+=1}
+        if c==41 {depth-=1}
+        if depth==0 && c==124 && i-a>=3800 {
+            result.push("$start${p[a..i]})\\b")
+            a=i+1
+        }
+    }
+    result.push("$start${p[a..p.len()]}")
+    move result
+}
+
+priv fn convert_rule(s:str) -> Vec<str> {
+    if s.len()>16000 && s.starts_with(r#"\bNS("#) {return keywords(s,r#"\bNS("#)}
+    if s.len()>16000 && s.starts_with(r#"(\\)?\b(?x:"#) {return keywords(s,r#"(\\)?\b(?x:"#)}
+    let p=classes(s)
+    // Babel's recursive lookahead is a balanced-parenthesis scan between
+    // two ordinary expressions, separated in the table by a unit separator.
+    let balanced=r#"(\((?>(?>[^()]+)|\g<-1>)*\))"#
+    if (try p.find(balanced)) is .Ok(i) {
+        let first=p[0..i]
+        let rest=p[i+balanced.len()..p.len()-1]
+        return ["$first\\()\u{1f}(?x)\\G$rest"]
+    }
+    if p.contains(r#"\g<"#) {p=calls(p)}
+    p=p.replace(r#"\p{Print}"#,"[[:print:]]").replace(r#"\o{[0-7]+}"#,"o{[0-7]+}")
+    p=p.replace(r#"(?<=^\s*)"#,r#"^\s*\K"#).replace(r#"(?<=\s*)"#,"")
+    // A Markdown table needs a pipe. Test this before exploring all inline
+    // emphasis and backtick combinations on a long paragraph.
+    if p.starts_with("(?x)^\n(?=  (?:[ ]{,3}>") && p.contains(r#")?\|){2}"#) {
+        p=p.replace("|    (?x:\n    (?:(?x:", "|    (?=[^|\\n]*\\|)(?x:\n    (?:(?x:")
+    }
+    for bound in ["2","3","6","31"] {p=p.replace("{,$bound}","{0,$bound}")}
+    p=p.replace(r#"|^$.?*+\n]+*"#,r#"|^$.?*+\n]*"#)
+    [escapes(p,false)]
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.Host} {
+        let rules=std.json.decode<Vec<Rule>>(std.sys.Fs.read_text("rules.json") ?? return 1) ?? return 2
+        let table:Vec<Translation> = []
+        let failed:u64=0
+        for r in rules {
+            let converted=convert_rule(r.pattern)
+            for row in converted {
+                for part in row.split("\u{1f}") {
+                    let p=if r.dynamic {escapes(part,true)} else {part.clone()}
+                    let _=try {let _=regex.compile_pcre(p)?;false} catch {
+                        regex.Refused {from,why,..}=>{
+                            failed+=1
+                            std.sys.Stdio.eprintln("Rule ${table.len()} at $from: $why")
+                            true
+                        }
+                    }
+                }
+            }
+            table.push(Translation {rows:move converted,aliases:aliases(r.pattern)})
+        }
+        if failed>0 {return 3}
+        std.sys.Stdio.write_out(std.json.encode(table)) ?? return 4
+        0
+    }
+}

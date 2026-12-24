@@ -1,0 +1,89 @@
+namespace fullbleed
+
+priv fn same_theme(a:Theme,b:Theme) -> bool {
+    a.name==b.name && a.dark==b.dark && std.json.encode(a)==std.json.encode(b)
+}
+
+priv fn named_theme(library:Vec<Theme>,name:str) -> Option<Theme> {
+    for t in library {if t.name==name {return .Some(t.clone())}}
+    .None
+}
+
+priv fn theme_library(local:Vec<Theme>,stock:Vec<Theme>) -> Vec<Theme> {
+    let out=local.clone()
+    for entry in stock {
+        if named_theme(out,entry.name) is .None {out.push(entry.clone())}
+    }
+    out.sort_by(|a:Theme,b:Theme| -> std.Ordering {std.text.cmp(a.name,b.name)})
+    move out
+}
+
+priv fn theme_namesake(library:Vec<Theme>,name:str) -> Option<Theme> {
+    for t in library {if std.text.eq_fold(t.name,name) {return .Some(t.clone())}}
+    .None
+}
+
+priv fn theme_save(library:Vec<Theme>,draft:Theme,title:str) -> str {
+    let name=title.trim()
+    let invalid="Enter a name between 1 and 80 characters."
+    if name.is_empty() || units(name)>80 {return problem(invalid)}
+    for i in 0..name.len() {
+        let c=name.byte(i)
+        if c<32 || c==127 || (c==194 && i+1<name.len() && name.byte(i+1)<160) {return problem(invalid)}
+    }
+    if std.text.eq_fold(name,"System") || theme_namesake(library,name).is_some() {
+        return problem("That name is already in use. Choose a different name.")
+    }
+    let entry=draft.clone()
+    entry.name=name.clone()
+    if !valid(entry.clone()) {return problem("Enter a hex color like #FF708F.")}
+    "{\"draft\":${std.json.encode(entry)}}"
+}
+
+@derive(std.Json)
+priv struct ThemeInstall {writes:Vec<Theme>,names:Vec<str>}
+
+// Plan the whole batch before the host creates any files. Reserve names across
+// the batch and reuse an existing install only when all its colors match.
+priv fn theme_install(local:Vec<Theme>,incoming:Vec<Theme>) -> Option<ThemeInstall> {
+    let work=local.clone()
+    let plan=ThemeInstall {writes:[],names:[]}
+    for t in incoming {
+        if !valid(t.clone()) {return .None}
+        let entry=t.clone()
+        let suffix:u64=2
+        loop {
+            let .Some(other)=theme_namesake(work,entry.name) else {
+                plan.writes.push(entry.clone())
+                work.push(entry.clone())
+                break
+            }
+            if same_theme(other,entry) {break}
+            entry.name="${t.name} $suffix"
+            suffix+=1
+        }
+        plan.names.push(entry.name.clone())
+    }
+    .Some(move plan)
+}
+
+@derive(std.Json)
+priv struct ThemeSelection {active:Theme,pair:Vec<Theme>,names:Vec<str>,name:str,themeList:Vec<str>}
+
+priv fn theme_selection(local:Vec<Theme>,light:str,dark:str,appearance:str,night:bool) -> Option<ThemeSelection> {
+    if local.len()<2 {return .None}
+    let day=local[0].clone()
+    let dusk=local[1].clone()
+    let names:Vec<str> =["System","Light","Dark"]
+    let all:Vec<str> =["System"]
+    for t in local {
+        if t.name==light && !t.dark {day=t.clone()}
+        if t.name==dark && t.dark {dusk=t.clone()}
+        all.push(t.name.clone())
+    }
+    let name=if all.contains(appearance) {appearance.clone()} else {"Dark"}
+    if !names.contains(name) {names.push(name.clone())}
+    let active=if name=="System" {if night {dusk.clone()} else {day.clone()}}
+        else {named_theme(local,name) ?? local[1].clone()}
+    .Some(ThemeSelection {active,pair:[day,dusk],names,name,themeList:all})
+}

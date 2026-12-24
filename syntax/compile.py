@@ -15,13 +15,25 @@ packages = json.loads(subprocess.check_output(['cargo','metadata','--format-vers
 dep = next(p for p in packages if p['name']=='two-face')
 data = Path(dep['manifest_path']).parent / 'generated/syntaxes-onig-newlines.bin'
 syntaxes = json.loads(subprocess.check_output(['cargo','run','--release',*cargo,'--target-dir',str(root/'.build/extras'),'--example','grammars','--',str(data)]))
-onig = Path(subprocess.check_output(['brew','--prefix','oniguruma'],text=True).strip())
-for source in ['lib/libonig.a','include/oniguruma.h','COPYING']:
-    name = {'lib/libonig.a':'libfb_onig.a','COPYING':'LICENSE-Oniguruma.txt'}.get(source,Path(source).name)
-    if (out/name).exists():
-        (out/name).chmod(0o644)
-    shutil.copyfile(onig/source,out/name)
-for source in ['package.blood','regex.c','main.blood']:
+# Translate once, then check every pattern with the same Blood package as the app.
+converter = out.parent / 'convert'
+converter.mkdir(exist_ok=True)
+for source in (root/'syntax/convert').glob('*.blood'):
+    shutil.copy2(source,converter)
+shutil.copy2(root/'syntax/package.lock',converter)
+inputs = {}
+for syntax in syntaxes:
+    for ctx in syntax['contexts'].values():
+        for rule in ctx['patterns']:
+            if 'Match' in rule:
+                m = rule['Match']
+                assert inputs.setdefault(m['regex'],m['has_captures']) == m['has_captures']
+(converter/'rules.json').write_text(json.dumps([dict(pattern=p,dynamic=d) for p,d in inputs.items()]))
+subprocess.run(['blood','build','--release','-o','convert'],cwd=converter,check=True)
+converted = json.loads(subprocess.check_output(['./convert'],cwd=converter))
+assert len(converted)==len(inputs) and all(v["rows"] for v in converted)
+variants = dict(zip(inputs,converted))
+for source in ['package.blood','package.lock','tables.c','main.blood']:
     shutil.copy2(root/'syntax'/source,out)
 for source in ['grammar.blood','highlight.blood']:
     shutil.copy2(root/'blood'/source,out)
@@ -80,12 +92,17 @@ for i,ctx in enumerate(contexts[1:],1):
             op,refs = next(iter(op.items()))
             targets = list(map(target,refs))
         groups = [(n,color(s)) for n,s in m['captures'] or [] if color(s)]
-        rx = regexes.setdefault(m['regex'],len(regexes))
-        rule = [rx,int(m['has_captures']),color(m['scope']),['None','Pop','Push','Set'].index(op),
-                target(m['with_prototype']),len(groups)]
-        for group in groups:
-            rule.extend(group)
-        patterns[i].append(record([*rule,len(targets),*targets]))
+        translation = variants[m['regex']]
+        if translation['aliases']:
+            scopes = dict(groups)
+            groups = [(n,scopes[key]) for n,key in enumerate(translation['aliases']) if key in scopes]
+        for expression in translation['rows']:
+            rx = regexes.setdefault(expression,len(regexes))
+            rule = [rx,int(m['has_captures']),color(m['scope']),['None','Pop','Push','Set'].index(op),
+                    target(m['with_prototype']),len(groups)]
+            for group in groups:
+                rule.extend(group)
+            patterns[i].append(record([*rule,len(targets),*targets]))
 
 def expand(i,seen):
     if i in seen:

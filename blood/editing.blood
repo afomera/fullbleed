@@ -255,3 +255,41 @@ test "hidden delimiters respect the leading and trailing selection edges" {
     assert translate_position(spans,3,true,false)==7
     assert translate_position(spans,4,false,false)==2
 }
+
+// Exit from the final body character. Reuse an empty paragraph when
+// possible and never insert into a following paragraph.
+priv fn exit_fence(source:str,end:u64,opening:u64) -> Option<Change> {
+    let i=byte_at_unit(source,end)
+    let first=byte_at_unit(source,opening)
+    if first>i || i>source.len() {return .None}
+    let mark=fence_mark(source[first..i].trim())
+    if mark.is_empty() {return .None}
+    if i<source.len() && source.byte(i)==10 {i+=1}
+    let eol=source.find_from("\n",i) ?? source.len()
+    let after=units(source[0..i])
+    if !fence_end(source[i..eol].trim(),mark) {
+        let prefix=if i==0 || source.byte(i-1)==10 {""} else {"\n"}
+        let text="$prefix$mark\n\n"
+        return .Some(Change {start:after,length:0,caret:after+units(text)-1,text:move text})
+    }
+    let newline=eol<source.len()
+    let start=units(source[0..eol])+if newline {1} else {0}
+    let empty=newline && (eol+1==source.len() || source.byte(eol+1)==10)
+    let text=if empty {""} else if newline {"\n"} else {"\n\n"}
+    .Some(Change {start,length:0,caret:if newline {start} else {start+1},text:move text})
+}
+
+@export("fullbleed_exit_fence")
+pub fn exit_fence_request(input:[u8],end:u64,opening:u64) -> u64 {
+    let .Some(plan)=exit_fence(std.text.from_utf8_slice(input) ?? return 0,end,opening) else {return 0}
+    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+test "leaving a code block respects the original fence and next paragraph" {
+    let .Some(a)=exit_fence("~~~~js\nabc",10,0) else {assert false;return}
+    assert a.text=="\n~~~~\n\n" && a.caret==16
+    let .Some(b)=exit_fence("```\n😀\n```\nNext",6,0) else {assert false;return}
+    assert b.start==11 && b.text=="\n" && b.caret==11
+    let .Some(c)=exit_fence("```\na\n```\n\nNext",5,0) else {assert false;return}
+    assert c.text.is_empty() && c.caret==10
+}

@@ -1,0 +1,71 @@
+namespace fullbleed
+
+priv fn settings_context(s:State) -> SettingsContext {
+    SettingsContext {prefs:s.prefs.clone(),mode:if s.starting {"start"} else {s.mode.clone()},detached:s.detached.clone(),
+        agent:s.access,markdown:s.handler>0,own:s.handler==2,appearance:if s.system {"System"} else {s.themes[s.theme].name.clone()}}
+}
+
+priv fn settings_sidebar(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32) {
+    fill(mut v,"side",0.0,0.0,w,h,t.panel,0.0)
+    fill(mut v,"divider",w-1.0,0.0,1.0,h,t.line,0.0)
+    let y:f32=55.0
+    let categories=settings_categories()
+    for c in categories {
+        let active=c.title==s.nav.page
+        v.stack(c.title,at(9.0,y,w-18.0,36.0)) {mut v =>
+            let st=v.style(ui.Style {radius:8.0,pad:ui.Insets {left:39.0,top:10.0,bottom:10.0},font:ui.Font.sized(13.0,if active {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR}),
+                color:.Some(color(if active {t.buttonText} else {t.ink})),focus_for:v.scope_id().child("page"),
+                bg:.Some(color(if active {t.button} else {t.panel})),hover_bg:if active {.None} else {.Some(color(t.hover))}})
+            v.button_box("page",c.title,.Fill,.Fill,st,Action {op:"select",text:c.title.clone()})
+            v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
+            fill(mut v,"tile",8.0,7.0,22.0,22.0,c.tint,5.5)
+            icon(mut v,"symbol",c.symbol,10.0,9.0,18.0,"#ffffff")
+        }
+        y+=38.0
+    }
+}
+
+priv fn settings_side(w:f32) -> f32 {std.num.clamp(w*0.255,176.0,228.0)}
+priv fn form_width(w:f32) -> f32 {std.num.min(740.0f32,w-settings_side(w)-44.0)}
+
+priv fn render_settings(s:State,mut v:ui.View<Action>) {
+    let w=v.width()
+    let h=v.height()
+    let side=settings_side(w)
+    let area=w-side
+    let width=form_width(w)
+    let left=(area-width)*0.5
+    let t=s.themes[s.theme]
+    let page=s.nav.page
+    let height=if page=="Appearance" {appearance_height(s,width)} else if page=="Shortcuts" {shortcuts_height(s,width)} else {settings_page_height(s,width)}
+    let bg=v.style(ui.Style {bg:.Some(color(t.paper))})
+    v.stack("settings",ui.Box {h:.Fill,style:bg}) {mut v =>
+        settings_sidebar(mut v,s,t,side,h)
+        for i in 0..2 {
+            let enabled=if i==0 {s.nav.back} else {s.nav.forward}
+            let op=if i==0 {"back"} else {"forward"}
+            v.stack(op,at(side+14.0+i.to_f32()*32.0,12.0,30.0,30.0)) {mut v =>
+                let st=v.style(ui.Style {radius:7.0,hover_bg:if enabled {.Some(color(t.hover))} else {.None}})
+                v.stack("body",ui.Box {style:st,h:.Fill}) {mut v =>
+                    if enabled {v.on_click(Action {op:op.clone()})}
+                    icon(mut v,"chevron",if i==0 {"chevron.left"} else {"chevron.right"},7.0,7.0,16.0,if enabled {t.ink} else {t.line})
+                }
+            }
+        }
+        label(mut v,"title",page,side+88.0,0.0,area-180.0,54.0,17.0,t.ink,ui.FACE_BOLD)
+        label(mut v,"status",s.settings_status,w-88.0,0.0,78.0,54.0,12.0,t.muted,ui.FACE_MEDIUM)
+        if page=="Shortcuts" {v.key(.Char {ch:'f'},ui.Mods {cmd:true},Action {op:"focusSearch"})}
+        v.stack("detail",at(side,53.0,area,h-53.0)) {mut v =>
+            v.scroll(page,ui.Box.fill()) {mut v =>
+                v.stack("content",ui.Box.fixed(area,std.num.max(h-53.0,height+30.0))) {mut v =>
+                    v.stack("form",at(left,5.0,width,height)) {mut v =>
+                        if page=="Appearance" {appearance_page(mut v,s,t,width)}
+                        else if page=="Shortcuts" {shortcuts_page(mut v,s,t,width)}
+                        else {settings_page(mut v,s,t,width)}
+                    }
+                }
+            }
+        }
+        settings_choices(mut v,s,t,w,h)
+    }
+}

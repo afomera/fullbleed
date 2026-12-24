@@ -1,0 +1,197 @@
+namespace fullbleed
+
+priv struct AppearanceState {
+    base:str=""
+    name:str=""
+    group:u64=0
+    values:Vec<str> = []
+    pair:Option<bool> = .None
+    review:bool=false
+    picking:Option<u64> = .None
+    original:str=""
+    picker:Picker=Picker {}
+    error:str=""
+}
+
+priv fn appearance_selection(s:State) -> Option<ThemeSelection> {
+    if s.theme>=s.themes.len() {return .None}
+    let t=s.themes[s.theme]
+    theme_selection(s.themes,s.prefs.light_theme,s.prefs.dark_theme,if s.system {"System"} else {t.name.clone()},t.dark)
+}
+priv fn appearance_choices(s:State,pair:Vec<Theme>,night:bool) -> ThemeChoices {
+    let partner=matching_theme(s.palettes,s.families,pair[if night {0u64} else {1u64}])
+    theme_choices(s.themes,s.stock,pair,night,partner)
+}
+priv fn appearance_values(t:Theme) -> Vec<str> {
+    let raw=std.json.decode<std.json.Value>(std.json.encode(t)) ?? return []
+    let values:Vec<str> = []
+    for k in palette_keys() {values.push(field_text(raw,k))}
+    move values
+}
+priv fn appearance_preview(t:Theme,values:Vec<str>,rules:Vec<ContrastRule>) -> Option<ThemePreviewModel> {
+    let colors=std.json.object()
+    let keys=palette_keys()
+    if keys.len()!=values.len() {return .None}
+    for i in 0..keys.len() {colors.push(keys[i],.Str {value:values[i].clone()})}
+    theme_preview(t,colors.finish(),rules)
+}
+priv fn appearance_assign(b:AppearanceState,system:bool) -> bool {b.pair ?? system}
+
+// Update text before pkg/ui processes another key in the same event batch.
+priv fn edit_theme_field(mut s:State,a:Action) {
+    if s.builder.values.is_empty() {
+        let selection=appearance_selection(s) ?? return
+        let base=named_theme(theme_library(s.themes,s.stock),s.builder.base) ?? selection.active.clone()
+        s.builder.base=base.name.clone()
+        s.builder.values=appearance_values(base)
+    }
+    s.builder.error=""
+    if a.op=="appearance:name" {
+        s.builder.name=a.text.clone()
+    } else if a.index<s.builder.values.len() {
+        s.builder.values[a.index]=a.text.clone()
+        if s.builder.picking is .Some(i) {
+            if i==a.index {picker_edit(mut s.builder.picker,a.text)}
+        }
+    }
+}
+
+priv fn appearance_action(mut s:State,a:Action) needs {Mac} {
+    let selection=appearance_selection(s) ?? return
+    let op=a.op
+    if op=="appearance:name" || op=="appearance:hex" {edit_theme_field(mut s,a);return}
+    if op=="appearance:choose" {
+        if a.index<selection.themeList.len() {
+            send("useTheme",selection.themeList[a.index],0)
+            s.builder=AppearanceState {}
+        }
+        return
+    }
+    if op=="appearance:variant" {
+        let options=appearance_choices(s,selection.pair,a.target==1)
+        if a.index<options.items.len() {
+            send("useVariant",std.json.encode(options.items[a.index].theme),a.target)
+            s.builder=AppearanceState {}
+        }
+        return
+    }
+    if op=="appearance:browse" {send("browseThemes","",0);return}
+    if op=="appearance:folder" {send("themesFolder","",0);return}
+    if op=="appearance:reload" {send("reloadThemes","",0);s.builder=AppearanceState {};return}
+    let library=theme_library(s.themes,s.stock)
+    let base=named_theme(library,s.builder.base) ?? selection.active.clone()
+    if s.builder.values.is_empty() {
+        s.builder.base=base.name.clone()
+        s.builder.values=appearance_values(base)
+    }
+    s.builder.error=""
+    if op=="appearance:base" || op=="appearance:reset" {
+        let next=if op=="appearance:base" && a.index<library.len() {library[a.index].clone()} else {base.clone()}
+        s.builder.base=next.name.clone()
+        s.builder.values=appearance_values(next)
+        s.builder.picking=.None
+    } else if op=="appearance:group" && a.index<color_groups().len() {
+        s.builder.group=a.index
+        s.builder.picking=.None
+    } else if op=="appearance:pair" {
+        s.builder.pair=.Some(!appearance_assign(s.builder,s.system))
+    } else if op=="appearance:review" {
+        s.builder.review=!s.builder.review
+    } else if op=="appearance:pick" && a.index<s.builder.values.len() {
+        s.builder.picking=.Some(a.index)
+        s.builder.original=s.builder.values[a.index].clone()
+        picker_edit(mut s.builder.picker,s.builder.original)
+    } else if op=="appearance:save" {
+        let model=appearance_preview(base,s.builder.values,s.rules) ?? return
+        if !model.valid {return}
+        let name=s.builder.name.trim().clone()
+        let plan=std.json.decode<std.json.Value>(theme_save(library,model.draft,name)) ?? return
+        s.builder.error=field_text(plan,"error")
+        if !s.builder.error.is_empty() {return}
+        let draft=plan.get("draft") ?? return
+        send("saveTheme",std.json.encode(draft),if appearance_assign(s.builder,s.system) {1} else {0})
+        s.builder=AppearanceState {}
+    } else if s.builder.picking is .Some(i) {
+        if op=="appearance:cancel" {s.builder.values[i]=s.builder.original.clone();s.builder.picking=.None}
+        if op=="appearance:done" && s.builder.picker.valid {
+            s.builder.values[i]=s.builder.picker.value.clone()
+            s.builder.picking=.None
+        }
+        if op=="appearance:hue" || op=="appearance:sv" {
+            let p=s.builder.picker.clone()
+            let x=a.index.to_f32()/10000.0
+            let y=a.target.to_f32()/10000.0
+            if op=="appearance:hue" {p.hue=x} else {p.saturation=x;p.brightness=1.0-y}
+            p.value=css(hsv(p.hue,p.saturation,p.brightness))
+            p.valid=true
+            s.builder.values[i]=p.value.clone()
+            s.builder.picker=move p
+        }
+    }
+}
+
+priv fn appearance_height(s:State,w:f32) -> f32 {
+    let height:f32=784.0
+    if s.builder.picking.is_some() {height+=184.0}
+    if s.builder.review {
+        height+=55.0
+        for rule in s.rules {height+=28.0*(rule.on.len()*rule.colors.len()).to_f32()}
+    }
+    height
+}
+priv fn appearance_field(mut v:ui.View<Action>,t:Theme,key:str,title:str,value:str,x:f32,y:f32,w:f32,index:u64,name:bool) {
+    v.stack(key,at(x,y,w,28.0)) {mut v =>
+        let st=v.style(ui.Style {radius:6.0,bg:.Some(color(t.paper)),border_w:1.0,focus_for:v.scope_id().child("input"),
+            pad:ui.Insets {left:7.0,right:7.0,top:6.0,bottom:6.0},border:.Some(color(if name || hex(value)<=0xffffff {t.line} else {t.accent})),
+            hover_border:.Some(color(t.muted)),pressed_border:.Some(color(t.accent)),
+            color:.Some(color(t.ink)),font:ui.Font.sized(12.0,ui.FACE_REGULAR)})
+        v.field("input",title,value,ui.FieldSpec {w:fixed(w),h:fixed(28.0),style:st},|move next:str| -> Action {
+            Action {op:if name {"appearance:name"} else {"appearance:hex"},text:move next,index}
+        })
+        if name {v.on_key(.Enter,ui.Mods {},Action {op:"appearance:save"})}
+        else {
+            v.on_key(.Escape,ui.Mods {},Action {op:"appearance:cancel"})
+            v.on_key(.Enter,ui.Mods {},Action {op:"appearance:done"})
+        }
+    }
+}
+priv fn appearance_picker(mut v:ui.View<Action>,t:Theme,p:Picker,w:f32) {
+    let width=w-142.0
+    let saturation=v.style(ui.Style {radius:6.0,gradient:.Some(ui.Gradient {from:color("#ffffff"),to:ui.Color.from_rgb(hsv(p.hue,1.0,1.0),1.0)})})
+    let shade=v.style(ui.Style {radius:6.0,gradient:.Some(ui.Gradient {vertical:true,from:ui.Color.from_rgb(0,0.0),to:ui.Color.from_rgb(0,1.0)})})
+    v.stack("sv",at(12.0,12.0,width,122.0)) {mut v =>
+        v.rect("saturation",ui.Box {style:saturation,h:.Fill})
+        v.rect("shade",ui.Box {style:shade,h:.Fill})
+        v.on_drag(|ev:ui.DragEvent| -> Option<Action> {
+            .Some(Action {op:"appearance:sv",index:(ev.ratio_x()*10000.0).to_u64(),target:(ev.ratio_y()*10000.0).to_u64()})
+        })
+    }
+    v.stack("hue",at(12.0,146.0,width,16.0)) {mut v =>
+        v.stack("strip",ui.Box {h:.Fill}) {mut v =>
+            v.on_drag(|ev:ui.DragEvent| -> Option<Action> {
+                .Some(Action {op:"appearance:hue",index:(ev.ratio_x()*10000.0).to_u64()})
+            })
+            let step=width/6.0
+            for n in 0..6 {
+                let x=n.to_f32()
+                let g=ui.Gradient {from:ui.Color.from_rgb(hsv(x/6.0,1.0,1.0),1.0),to:ui.Color.from_rgb(hsv((x+1.0)/6.0,1.0,1.0),1.0)}
+                let style=v.style(ui.Style {gradient:.Some(g)})
+                v.stack("segment-$n",at(x*step,0.0,step+0.5,16.0)) {mut v => v.rect("part",ui.Box {style,h:.Fill})}
+            }
+        }
+    }
+    for n in 0..2 {
+        let x=12.0+width*if n==0 {p.saturation} else {p.hue}
+        let y=if n==0 {12.0+(1.0-p.brightness)*122.0} else {154.0}
+        fill(mut v,"outline-$n",x-7.0,y-7.0,14.0,14.0,"#141414",7.0)
+        fill(mut v,"marker-$n",x-6.0,y-6.0,12.0,12.0,"#ffffff",6.0)
+        fill(mut v,"tone-$n",x-4.0,y-4.0,8.0,8.0,if n==0 {p.value} else {css(hsv(p.hue,1.0,1.0))},4.0)
+    }
+    fill(mut v,"sample",w-112.0,12.0,100.0,32.0,p.value,6.0)
+    label(mut v,"hex",p.value,w-108.0,47.0,100.0,23.0,13.0,t.ink,ui.FACE_MEDIUM)
+    let c=hex(p.value)
+    let channels=if p.valid {"${c/65536}  ${(c/256)%256}  ${c%256}"} else {"Six hex digits"}
+    label(mut v,"rgb",channels,w-108.0,70.0,100.0,18.0,11.5,t.muted,ui.FACE_REGULAR)
+    settings_button(mut v,t,"accept","Done",w-112.0,98.0,100.0,p.valid,Action {op:"appearance:done"})
+    settings_button(mut v,t,"cancel","Cancel",w-112.0,134.0,100.0,true,Action {op:"appearance:cancel"})
+}

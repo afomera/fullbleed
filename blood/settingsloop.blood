@@ -1,0 +1,97 @@
+namespace fullbleed
+
+priv fn settings_event(mut s:State,move e:Event) {
+    if e.op=="settingsOpen" {
+        let catalog=std.json.decode<std.json.Value>(e.text) ?? std.json.Value.Null
+        s.stock=move e.themes
+        s.palettes=catalog.get("palettes") ?? std.json.Value.Null
+        s.families=catalog.get("families") ?? std.json.Value.Null
+        let rules=catalog.get("contrast") ?? std.json.Value.Null
+        s.rules=std.json.decode<Vec<ContrastRule>>(std.json.encode(rules)) ?? []
+        if !s.settings_open {
+            navigate_settings(mut s.nav,"select",if s.nav.page.is_empty() {"General"} else {s.nav.page.clone()})
+        }
+        s.settings_open=true
+        s.settings_raise=true
+    } else if e.op=="settingsClose" {s.settings_open=false}
+    else if e.op=="settingsSearch" {s.settings_search=true}
+    else if e.op=="settingsAccess" {s.access=e.line;s.handler=e.column}
+    else if e.op=="settingsMessage" {s.settings_status=move e.text}
+    else if e.op=="shortcutUpdate" {shortcut_update(mut s,e.text)}
+    else if e.op=="settingsAction" {s.settings_actions.push(Action {op:move e.text,text:move e.path,index:e.line,target:e.column})}
+}
+
+priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {Mac} {
+    s.menu=Action {op:""}
+    if !a.options.is_empty() {
+        let .Some(anchor)=scene.rect_of(a.anchor) else {return}
+        s.menu_x=anchor.x
+        s.menu_y=anchor.y
+        s.menu_w=anchor.w
+        s.menu=a.clone()
+        settings_reveal_choice(mut scene,s)
+        return
+    }
+    let op=a.op
+    if op=="select" || op=="back" || op=="forward" {
+        navigate_settings(mut s.nav,op,a.text)
+    } else if op=="setting" {
+        let .Some(change)=change_setting(settings_context(s),a.text,a.index) else {return}
+        handle(mut s,Event {op:move change.op,prefs:move change.prefs,line:change.line})
+    } else if op=="copy" {send("copyTool","",a.index)}
+    else if op=="shortcutQuery" {s.shortcuts.query=a.text.clone()}
+    else if op=="access" || op=="default" || op.starts_with("shortcut") {send(op,"",a.index)}
+    else if op.starts_with("appearance:") {appearance_action(mut s,a)}
+    else if op=="scrollDown" {s.settings_down=true}
+}
+
+priv fn settings_respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if a.op=="focusSearch" {
+        if s.nav.page=="Shortcuts" {
+            cmds.focus(ui.key("settings").child("detail").child("Shortcuts").child("content").child("form").child("shortcutSearch").child("search"))
+        }
+    } else if a.op=="shortcutQuery" {s.shortcuts.query=move a.text}
+    else if a.op=="appearance:name" || a.op=="appearance:hex" {edit_theme_field(mut s,a)}
+    else {s.settings_actions.push(move a)}
+    move cmds
+}
+
+priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,ui.WindowHost} {
+    if !s.settings_open {
+        Mac.settings_host(0)
+        panel.close()
+        s.menu=Action {op:""}
+        s.builder=AppearanceState {}
+        return
+    }
+    let night=s.themes[s.theme].dark
+    if !panel.is_open() {
+        panel=ui.Window.open(784.0,560.0,"Settings",if night {.Dark} else {.Light},
+            .Standard {min_w_pt:705.0,min_h_pt:320.0,start_hidden:true,unified_toolbar:true})
+        if !panel.is_open() {s.settings_open=false;return}
+        scene=ui.Scene.new<Action>(784.0,560.0)
+    }
+    if redraw {
+        let _=panel.set_theme(if night {.Dark} else {.Light})
+        scene.invalidate()
+    }
+    let kind=scene.step_host_with(s,mut panel,render_settings)
+    let _=panel.present(mut scene,kind,scene.wants_frame())
+    if s.settings_raise {
+        Mac.settings_host(panel.host_handle())
+        panel.set_visible(true)
+        s.settings_raise=false
+    }
+    if s.settings_down {
+        scene.input_with(mut s,.Wheel {x:420.0,y:220.0,dy:1600.0},render_settings,settings_respond)
+        s.settings_down=false
+    }
+    if s.settings_search {
+        scene.input_with(mut s,.Key {key:.Char {ch:'f'},mods:ui.Mods {cmd:true}},render_settings,settings_respond)
+        s.settings_search=false
+    }
+    settings_probe(s,scene)
+    if !panel.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},render_settings,settings_respond) {
+        s.settings_open=false
+    }
+}

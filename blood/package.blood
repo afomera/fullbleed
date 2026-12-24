@@ -5,13 +5,12 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["fullbleed_*", "fb_rx_*", "fb_syntax"]
         macos: Link {
-            c_sources: ["host.m",".blood/syntax/regex.c"]
-            lib_dirs: [".blood/syntax"]
-            libs: ["fb_onig","compression"]
+            c_sources: ["host.m",".blood/syntax/tables.c"]
+            libs: ["compression"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "ImageIO", "Foundation", "UniformTypeIdentifiers"]
         }
     }}
     toolchain: "0.0.22"
-    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    deps: [Dep { name: "regex", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
 }
