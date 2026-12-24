@@ -51,7 +51,7 @@ priv extern service Mac {
     fn picker_host(host:u64) = "fullbleed_picker_host"
     fn logo(host:u64) -> u64 = "fullbleed_logo"
     fn pane_host(host:u64) = "fullbleed_pane_host"
-    fn settings_host(host:u64) = "fullbleed_settings_host"
+    fn settings_host(host:u64) -> u64 = "fullbleed_settings_host"
     fn shown() = "fullbleed_shown"
     fn next() -> u64 = "fullbleed_next"
     fn read(mut data:[u8]) = "fullbleed_read"
@@ -59,14 +59,14 @@ priv extern service Mac {
     fn flush(op:[u8],path:[u8],index:u64) = "fullbleed_flush"
     fn focus_editor() = "fullbleed_focus_editor"
     fn error(text:[u8]) = "fullbleed_error"
-    fn settings() = "fullbleed_show_settings"
+    fn settings_access() = "fullbleed_settings_access"
+    fn testing() -> bool = "fullbleed_testing"
     fn shortcut(op:[u8],index:u64) = "fullbleed_shortcut"
     fn access(level:u64) -> bool = "fullbleed_access"
     fn make_default() = "fullbleed_make_default"
-    fn tool_path() -> u64 = "fullbleed_tool_path"
-    fn copy_tool(text:[u8]) = "fullbleed_copy_tool"
+    fn resources() -> Cocoa = "fullbleed_resources"
+    fn tool_copied() = "fullbleed_tool_copied"
     fn load_theme(name:[u8]) = "fullbleed_load_theme"
-    fn browse_themes(gallery:bool) = "fullbleed_browse_themes"
     fn width(key:[u8],points:u64) = "fullbleed_width"
     fn store_editor(payload:[u8]) = "fullbleed_store_editor"
     fn snapshot(payload:[u8]) = "fullbleed_snapshot"
@@ -226,7 +226,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
     display(mut s)
 }
 
-priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
+priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation} {
     if (op=="open" || op=="openTab") && !path.is_empty() && (!s.ready || s.waiting) {
         s.pending.push(path.clone())
         return
@@ -291,7 +291,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
         }
         return
     }
-    if op=="settings" {Mac.settings();return}
+    if op=="settings" {open_settings(mut s);return}
     if op=="themes" {theme_menu(s);return}
     if op=="edit" || op=="flipEditor" || op=="top" || op=="bottom" || op=="left" || op=="right" || op=="write" || op=="read" || op=="split" || op=="visual" || op=="vertical" || op=="horizontal" ||
         op=="swap" || op=="balance" || op=="dock" || op=="detachRead" || op=="detachWrite" {
@@ -312,6 +312,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,std.sys
     if e.op=="popover" {s.popup=move e.popup;return}
     if e.op=="pickerOpen" {s.languages.open=true;s.languages.raise=true;return}
     if e.op=="pickerClose" {s.languages.open=false;return}
+    if e.op=="settings" {open_settings(mut s);return}
     if e.op.starts_with("settings") || e.op=="shortcutUpdate" {settings_event(mut s,move e);return}
     if e.op=="setup" {
         for t in e.themes {
@@ -436,7 +437,7 @@ priv fn run() -> u8 needs {Mac,Foundation,EditorKit,ui.WindowHost,std.os.Libc,st
     let chooser=ui.Scene.new<Action>(328.0,354.0)
     let panel=ui.Window.headless(.Dark)
     let form=ui.Scene.new<Action>(784.0,560.0)
-    defer {close_client(mut s.channel);if picker.is_open() {Mac.picker_host(0);picker.close()};if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
+    defer {close_client(mut s.channel);if picker.is_open() {Mac.picker_host(0);picker.close()};if panel.is_open() {let _=Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
     let shown=false
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {

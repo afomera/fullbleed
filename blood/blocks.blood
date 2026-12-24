@@ -176,11 +176,6 @@ priv fn block_layout(mut runs:Vec<Run>) -> BlockLayout {
 
 // The header painter, language popover and hit test share exactly the
 // same rectangles. Suppressed buttons have empty hit regions.
-@export("fullbleed_code_controls")
-pub fn code_controls(mut rects:[f64],x:f64,y:f64,w:f64,label:f64,zoom:f64,edit:bool) {
-    header_controls(mut rects,x,y,w,label,zoom,edit)
-}
-
 priv fn header_controls(mut rects:[f64],x:f64,y:f64,w:f64,label:f64,zoom:f64,edit:bool) {
     if rects.len()!=12 {return}
     rects[0]=x+9.0*zoom;rects[1]=y+7.0*zoom
@@ -233,11 +228,6 @@ pub fn themed_figure(input:[u8],colors:[u8]) -> u64 {
     provide {Mac} {Mac.copy_json(figure)}
 }
 
-
-@export("fullbleed_figure_scale")
-pub fn figure_scale(width:f64,height:f64,available:f64,zoom:f64,diagram:bool,math:bool) -> f64 {
-    fit_figure(width,height,available,zoom,diagram,math)
-}
 
 priv fn fit_figure(width:f64,height:f64,available:f64,zoom:f64,diagram:bool,math:bool) -> f64 {
     if width<=0.0 || height<=0.0 {return 0.0}

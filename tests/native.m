@@ -48,7 +48,7 @@ static BOOL onSettingsPage(NSString *name){
     return settingsWindow.visible && settingsTestHost && [settingsSnapshot[@"page"] isEqual:name];
 }
 static void testSettings(NSString *op){
-    if([op isEqual:@"open"])showSettings();
+    if([op isEqual:@"open"])enqueue(@{@"op":@"settings"});
     else if([op isEqual:@"close"])enqueue(@{@"op":@"settingsClose"});
     else if([op isEqual:@"checkBindings"] || [op isEqual:@"resetBindings"])testBindings(op);
     else if([op isEqual:@"custom"]){

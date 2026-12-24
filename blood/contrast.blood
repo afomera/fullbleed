@@ -26,11 +26,6 @@ priv struct ContrastCheck {
     aaa:Option<bool>
 }
 
-@export("fullbleed_theme_hex")
-pub fn theme_hex(raw:[u8]) -> bool {
-    hex(std.text.from_utf8_slice(raw) ?? "")<=0xffffff
-}
-
 priv fn theme_checks(theme:Theme,rules:Vec<ContrastRule>) -> Vec<ContrastCheck> {
     let palette=std.json.decode<std.json.Value>(std.json.encode(theme)) ?? return []
     let checks:Vec<ContrastCheck> =[]
@@ -54,14 +49,6 @@ priv fn theme_checks(theme:Theme,rules:Vec<ContrastRule>) -> Vec<ContrastCheck> 
         else {.Equal}
     })
     move checks
-}
-
-@export("fullbleed_contrast")
-pub fn contrast(input:[u8],groups:[u8]) -> u64 {
-    let palette=std.json.decode_bytes<Theme>(input) ?? return 0
-    let rules=std.json.decode_bytes<Vec<ContrastRule>>(groups) ?? return 0
-    let checks=theme_checks(palette,rules)
-    provide {Mac} {Mac.copy_json(std.json.encode(checks))}
 }
 
 test "WCAG contrast uses linear sRGB and unrounded thresholds" {

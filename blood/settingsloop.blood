@@ -1,19 +1,29 @@
 namespace fullbleed
 
-priv fn settings_event(mut s:State,move e:Event) {
-    if e.op=="settingsOpen" {
-        let catalog=std.json.decode<std.json.Value>(e.text) ?? std.json.Value.Null
-        s.stock=move e.themes
-        s.palettes=catalog.get("palettes") ?? std.json.Value.Null
-        s.families=catalog.get("families") ?? std.json.Value.Null
-        let rules=catalog.get("contrast") ?? std.json.Value.Null
+priv fn open_settings(mut s:State) needs {Mac,Foundation} {
+    Mac.settings_access()
+    let catalog=Cocoa {raw:Mac.gallery()}
+    if catalog.raw!=0 {
+        let json=cocoa_text(Foundation.json_text(catalog))
+        let data=std.json.decode<std.json.Value>(json) ?? std.json.Value.Null
+        s.palettes=data.get("palettes") ?? std.json.Value.Null
+        s.families=data.get("families") ?? std.json.Value.Null
+        let rules=data.get("contrast") ?? std.json.Value.Null
         s.rules=std.json.decode<Vec<ContrastRule>>(std.json.encode(rules)) ?? []
-        if !s.settings_open {
-            navigate_settings(mut s.nav,"select",if s.nav.page.is_empty() {"General"} else {s.nav.page.clone()})
+        if Foundation.get(catalog,ns("palettes")) is .Some(entries) {
+            let values=cocoa_text(Foundation.json_text(Mac.all_values(entries)))
+            s.stock=std.json.decode<Vec<Theme>>(values) ?? []
         }
-        s.settings_open=true
-        s.settings_raise=true
-    } else if e.op=="settingsClose" {s.settings_open=false}
+    }
+    if !s.settings_open {
+        navigate_settings(mut s.nav,"select",if s.nav.page.is_empty() {"General"} else {s.nav.page.clone()})
+    }
+    s.settings_open=true
+    s.settings_raise=true
+}
+
+priv fn settings_event(mut s:State,move e:Event) {
+    if e.op=="settingsClose" {s.settings_open=false}
     else if e.op=="settingsSearch" {s.settings_search=true}
     else if e.op=="settingsAccess" {s.access=e.line;s.handler=e.column}
     else if e.op=="settingsMessage" {s.settings_status=move e.text}
@@ -39,8 +49,9 @@ priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
         let .Some(change)=change_setting(settings_context(s),a.text,a.index) else {return}
         handle(mut s,Event {op:move change.op,prefs:move change.prefs,line:change.line})
     } else if op=="copy" {
-        let path=read(Mac.tool_path())
-        if a.index==0 {Mac.copy_tool(path)} else {Mac.copy_tool(mcp_config(path,s.access))}
+        let tool=Foundation.path(Foundation.child(Mac.resources(),ns("fullbleed")))
+        let content=if a.index==0 {tool} else {ns(mcp_config(cocoa_text(tool),s.access))}
+        if copy_plain_text(content) {Mac.tool_copied()}
     }
     else if op=="shortcutQuery" {s.shortcuts.query=a.text.clone()}
     else if op=="access" {
@@ -64,16 +75,17 @@ priv fn settings_respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) ->
     move cmds
 }
 
-priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,ui.WindowHost} {
+priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,Foundation,ui.WindowHost} {
     if !s.settings_open {
-        Mac.settings_host(0)
+        let _=Mac.settings_host(0)
         panel.close()
         s.menu=Action {op:""}
         s.builder=AppearanceState {}
         return
     }
     let night=s.themes[s.theme].dark
-    if !panel.is_open() {
+    let opening=!panel.is_open()
+    if opening {
         panel=ui.Window.open(784.0,560.0,"Settings",if night {.Dark} else {.Light},
             .Standard {min_w_pt:705.0,min_h_pt:320.0,start_hidden:true,unified_toolbar:true})
         if !panel.is_open() {s.settings_open=false;return}
@@ -86,7 +98,12 @@ priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
     let kind=scene.step_host_with(s,mut panel,render_settings)
     let _=panel.present(mut scene,kind,scene.wants_frame())
     if s.settings_raise {
-        Mac.settings_host(panel.host_handle())
+        let view=Cocoa {raw:Mac.settings_host(panel.host_handle())}
+        if opening {
+            if Mac.testing() {Foundation.origin(view,CocoaPoint {x:-5000.0,y:-3000.0})}
+            else {let _=Foundation.autosave(view,ns("FullBleedSettingsWindow"))}
+        }
+        Foundation.front(view,0)
         panel.set_visible(true)
         s.settings_raise=false
     }

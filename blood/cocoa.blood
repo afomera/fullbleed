@@ -93,6 +93,17 @@ priv extern service Foundation {
     @objc("buttonNumber") fn mouse_button(a0:Cocoa) -> u64
     @objc("title") fn window_title(a0:Cocoa) -> Cocoa
     @objc("isEqual:") fn equal(a0:Cocoa,a1:Cocoa) -> bool
+    @objc_class("NSWorkspace") fn workspace_class() -> Cocoa
+    @objc("sharedWorkspace") fn workspace(a0:Cocoa) -> Cocoa
+    @objc("openURL:") fn open(a0:Cocoa,a1:Cocoa) -> bool
+    @objc("URLWithString:") fn url(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc_class("NSPasteboard") fn clipboard_class() -> Cocoa
+    @objc("generalPasteboard") fn clipboard(a0:Cocoa) -> Cocoa
+    @objc("clearContents") fn clear(a0:Cocoa) -> i64
+    @objc("setString:forType:") fn paste(a0:Cocoa,a1:Cocoa,a2:Cocoa) -> bool
+    @objc("setFrameOrigin:") fn origin(a0:Cocoa,move a1:CocoaPoint)
+    @objc("setFrameAutosaveName:") fn autosave(a0:Cocoa,a1:Cocoa) -> bool
+    @objc("makeKeyAndOrderFront:") fn front(a0:Cocoa,a1:u64)
     fn string(bytes:[u8]) -> Cocoa = "fullbleed_string"
     fn length(obj:Cocoa) -> u64 = "fullbleed_string_size"
     fn copy(obj:Cocoa, mut bytes:[u8]) = "fullbleed_string_copy"

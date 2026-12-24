@@ -76,8 +76,8 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,Foundation,std.sys.Fs
         }
         return
     }
-    if op=="appearance:browse" {Mac.browse_themes(true);return}
-    if op=="appearance:folder" {Mac.browse_themes(false);return}
+    if op=="appearance:browse" {browse_themes(true);return}
+    if op=="appearance:folder" {browse_themes(false);return}
     if op=="appearance:reload" {Mac.load_theme("");s.builder=AppearanceState {};return}
     let library=theme_library(s.themes,s.stock)
     let base=named_theme(library,s.builder.base) ?? selection.active.clone()

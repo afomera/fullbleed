@@ -3,8 +3,7 @@ namespace fullbleed
 // TextKit supplies UTF-16 code units. The same packed index drives the
 // document gutter, status bar, outline jumps and individual code blocks.
 // Report the required length even if the first allocation was too small.
-@export("fullbleed_lines")
-pub fn line_offsets(text:[u16],mut starts:[u64]) -> u64 {
+priv fn line_offsets(text:[u16],mut starts:[u64]) -> u64 {
     let count:u64=1
     if starts.len()>0 {starts[0]=0}
     for i in 0..text.len() {
@@ -30,11 +29,6 @@ priv fn low_surrogate(c:u16) -> bool {c>=0xdc00 && c<=0xdfff}
 
 // Return the common start and both exclusive ends. Differing emoji
 // can share either half of a surrogate pair. Undo must replace both.
-@export("fullbleed_edit_bounds")
-pub fn edit_bounds(before:[u16],after:[u16],mut bounds:[u64]) {
-    changed_units(before,after,mut bounds)
-}
-
 priv fn changed_units(before:[u16],after:[u16],mut bounds:[u64]) {
     if bounds.len()<3 {return}
     let first:u64=0
@@ -65,13 +59,13 @@ test "source undo never splits an emoji around a shared high or low surrogate" {
     let same_low:Vec<u16> =[97,0xd83e,0xde00,98]
     let shorter:Vec<u16> =[97,98]
     let range:Vec<u64> =[0,0,0]
-    edit_bounds(original,same_high,mut range)
+    changed_units(original,same_high,mut range)
     assert range[0]==1 && range[1]==3 && range[2]==3
-    edit_bounds(original,same_low,mut range)
+    changed_units(original,same_low,mut range)
     assert range[0]==1 && range[1]==3 && range[2]==3
-    edit_bounds(original,shorter,mut range)
+    changed_units(original,shorter,mut range)
     assert range[0]==1 && range[1]==3 && range[2]==1
-    edit_bounds(shorter,original,mut range)
+    changed_units(shorter,original,mut range)
     assert range[0]==1 && range[1]==1 && range[2]==3
 }
 

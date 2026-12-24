@@ -16,10 +16,6 @@ priv extern service PointerControls {
     @objc("pointingHandCursor") fn hand(cls:Cocoa) -> Cocoa
     @objc("IBeamCursor") fn beam(cls:Cocoa) -> Cocoa
     @objc("set") fn cursor(obj:Cocoa)
-    @objc_class("NSPasteboard") fn pasteboards() -> Cocoa
-    @objc("generalPasteboard") fn clipboard(cls:Cocoa) -> Cocoa
-    @objc("clearContents") fn clear(board:Cocoa) -> i64
-    @objc("setString:forType:") fn copy(board:Cocoa,text:Cocoa,kind:Cocoa) -> bool
     fn copied(view:Cocoa,value:Cocoa) = "fullbleed_copied"
     fn write(move range:CocoaRange,preview:bool) = "fullbleed_pointer_write"
     fn exit_card(card:Cocoa) = "fullbleed_pointer_exit"
@@ -57,10 +53,7 @@ pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
                 PointerControls.language(PointerControls.number(fence))
             } else if kind=="copy" {
                 let text=PointerControls.item(card,ns("copy")) ?? return false
-                let board=PointerControls.clipboard(PointerControls.pasteboards())
-                let _=PointerControls.clear(board)
-                let _=PointerControls.copy(board,text,ns("public.utf8-plain-text"))
-                PointerControls.copied(view,text)
+                if copy_plain_text(text) {PointerControls.copied(view,text)}
             } else {
                 let diagram=PointerControls.item(card,ns("diagram")) ?? Cocoa {}
                 if diagram.raw!=0 && PointerControls.flag(diagram) {

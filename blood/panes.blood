@@ -31,12 +31,6 @@ priv fn split_frames(mut output:[f64],box:PaneBox,ratio:f64,vertical:bool,revers
     }
 }
 
-@export("fullbleed_panes")
-pub fn host_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:f64,bottom:f64,
-    search:bool,split:bool,ratio:f64,vertical:bool,reverse:bool) {
-    pane_frames(mut output,width,height,left,right,top,bottom,search,split,ratio,vertical,reverse)
-}
-
 priv fn pane_frames(mut output:[f64],width:f64,height:f64,left:f64,right:f64,top:f64,bottom:f64,
     search:bool,split:bool,ratio:f64,vertical:bool,reverse:bool) {
     if output.len()<32 {return}

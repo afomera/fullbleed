@@ -171,14 +171,14 @@ priv fn location_menu(mut s:State,i:u64) needs {Mac} {
     else if !op.is_empty() {Mac.folder_command(op,entry.path)}
 }
 
-priv fn theme_menu(s:State) needs {Mac} {
+priv fn theme_menu(s:State) needs {Mac,Foundation} {
     let names:Vec<str> =["System"]
     for t in s.themes {names.push(t.name.clone())}
     let count=names.len()
     names.push("")
     names.push("Open Themes Folder…")
     let picked=Mac.menu(std.json.encode(names),if s.system {1} else {s.theme+2},"themes")
-    if picked==names.len() {Mac.browse_themes(false)}
+    if picked==names.len() {browse_themes(false)}
     else if picked>0 && picked<=count {Mac.load_theme(names[picked-1])}
 }
 

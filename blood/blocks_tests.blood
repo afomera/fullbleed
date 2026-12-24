@@ -26,11 +26,11 @@ test "code cards index real source offsets and only include visible fences" {
 
 test "code controls shrink without leaving clickable hidden buttons" {
     let rects:Vec<f64> =Vec.filled(12,0.0)
-    code_controls(mut rects,0.0,0.0,400.0,70.0,1.0,true)
+    header_controls(mut rects,0.0,0.0,400.0,70.0,1.0,true)
     assert rects[6]==69.0 && rects[10]==40.0
-    code_controls(mut rects,0.0,0.0,200.0,70.0,1.0,true)
+    header_controls(mut rects,0.0,0.0,200.0,70.0,1.0,true)
     assert rects[6]==69.0 && rects[10]==0.0
-    code_controls(mut rects,0.0,0.0,160.0,70.0,1.0,true)
+    header_controls(mut rects,0.0,0.0,160.0,70.0,1.0,true)
     assert rects[6]==0.0 && rects[10]==0.0 && rects[2]==88.0
 }
 
@@ -47,7 +47,7 @@ test "diagram colors never cascade or rewrite Markdown labels" {
     t.ink="#777777";t.muted="#111111"
     let result=tint_figure("<text fill='#111111' stroke='#777777'>🩸 fill='#111111'</text>",t)
     assert result=="<text fill='#777777' stroke='#111111'>🩸 fill='#111111'</text>"
-    assert figure_scale(100.0,20.0,82.0,1.0,true,false)==0.5
-    assert figure_scale(80.0,880.0,500.0,1.5,false,false)==0.5
-    assert figure_scale(20.0,20.0,400.0,1.5,false,false)==1.0
+    assert fit_figure(100.0,20.0,82.0,1.0,true,false)==0.5
+    assert fit_figure(80.0,880.0,500.0,1.5,false,false)==0.5
+    assert fit_figure(20.0,20.0,400.0,1.5,false,false)==1.0
 }

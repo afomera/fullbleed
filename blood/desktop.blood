@@ -178,3 +178,37 @@ test "chrome clicks respect tab and sidebar bounds" {
     assert chrome_click(0,true,54.0,440.0,600.0,200.0,55.0)==("contextSidebar",160)
     assert chrome_click(0,false,54.0,440.0,600.0,200.0,55.0)==("",0)
 }
+
+priv fn copy_plain_text(value:Cocoa) -> bool needs {Foundation} {
+    let board=Foundation.clipboard(Foundation.clipboard_class())
+    let _=Foundation.clear(board)
+    Foundation.paste(board,value,ns("public.utf8-plain-text"))
+}
+
+priv fn browse_themes(gallery:bool) needs {Mac,Foundation} {
+    let url=if gallery {Foundation.url(Foundation.url_class(),ns("https://fullbleed.app/themes/"))}
+        else {Foundation.file(Foundation.url_class(),ns(read(Mac.theme_folder())))}
+    let _=Foundation.open(Foundation.workspace(Foundation.workspace_class()),url)
+}
+
+priv fn menu_route(command:str,settings:bool,pane:bool) -> str {
+    if command=="find" && settings {return "settingsSearch"}
+    if command=="close" {
+        if settings {return "settingsClose"}
+        if pane {return "dock"}
+    }
+    command.clone()
+}
+
+@export("fullbleed_menu_route")
+pub fn route_native_menu(command:Cocoa,settings:bool,pane:bool) -> Cocoa {
+    provide {Foundation} {ns(menu_route(cocoa_text(command),settings,pane))}
+}
+
+test "menu actions follow the key window" {
+    assert menu_route("close",true,false)=="settingsClose"
+    assert menu_route("close",false,true)=="dock"
+    assert menu_route("close",false,false)=="close"
+    assert menu_route("find",true,false)=="settingsSearch"
+    assert menu_route("find",false,true)=="find"
+}

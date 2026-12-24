@@ -68,9 +68,7 @@ static void external(NSURL *url) {
 @end
 static Bridge *bridge;
 static NSDictionary *preferences;
-static void showSettings(void);
-static BOOL closeSettings(void);
-static BOOL searchSettings(void);
+static NSWindow *settingsWindow;
 #ifdef FULLBLEED_UI_TESTS
 static void testSettings(NSString *);
 #endif
@@ -108,13 +106,8 @@ static BOOL windowShown;
     return YES;
 }
 - (void)invoke:(NSMenuItem *)item {
-    NSString *op=item.representedObject;
-    if ([op isEqual:@"settings"]) {showSettings();return;}
-    if ([op isEqual:@"find"] && searchSettings()) return;
-    if ([op isEqual:@"close"]) {
-        if (closeSettings()) return;
-        if (floating && floating.isKeyWindow) op=@"dock";
-    }
+    extern NSString *fullbleed_menu_route(id,bool,bool);
+    NSString *op=fullbleed_menu_route(item.representedObject,settingsWindow.isKeyWindow,floating.isKeyWindow);
     enqueue(@{@"op":op});
 }
 - (void)pickContextItem:(NSMenuItem *)item {contextChoice=item.tag;}
@@ -143,6 +136,7 @@ extern Key fullbleed_themes(STR(bundle),STR(library));
 static NSArray *themes(void) {
     return bloodJSON(fullbleed_themes(FB_TEXT(resources.path),FB_TEXT(themeFolder.path)))?:@[];
 }
+bool fullbleed_testing(void){return testing;}
 Key fullbleed_theme_folder(void){buffer=data(themeFolder.path);return buffer.length;}
 static NSInteger agentAccess;
 static BOOL setAgentAccess(NSInteger);
