@@ -46,10 +46,53 @@ priv extern service Foundation {
     @objc("addButtonWithTitle:") fn button(a0:Cocoa,a1:Cocoa) -> Cocoa
     @objc("runModal") fn modal(a0:Cocoa) -> i64
     @objc_class("NSUserDefaults") fn defaults_class() -> Cocoa
-    @objc("standardUserDefaults") fn defaults(a0:Cocoa) -> Cocoa
     fn selector(name:std.ffi.CStr) -> u64 = "sel_registerName"
     fn json_value(bytes:[u8]) -> Cocoa = "fullbleed_json_value"
     fn json_text(value:Cocoa) -> Cocoa = "fullbleed_json_text"
+    @objc_class("NSProcessInfo") fn process_class() -> Cocoa
+    @objc("processInfo") fn process(a0:Cocoa) -> Cocoa
+    @objc("environment") fn env(a0:Cocoa) -> Cocoa
+    @objc("arguments") fn args(a0:Cocoa) -> Cocoa
+    @objc("integerValue") fn integer(a0:Cocoa) -> i64
+    @objc("boolForKey:") fn enabled(a0:Cocoa,a1:Cocoa) -> bool
+    @objc("setBool:forKey:") fn boolean(a0:Cocoa,a1:bool,a2:Cocoa)
+    @objc("persistentDomainForName:") fn domain(a0:Cocoa,a1:Cocoa) -> Option<Cocoa>
+    @objc("dictionaryForKey:") fn prefs(a0:Cocoa,a1:Cocoa) -> Option<Cocoa>
+    @objc("stringForKey:") fn value(a0:Cocoa,a1:Cocoa) -> Option<Cocoa>
+    @objc("stringArrayForKey:") fn strings(a0:Cocoa,a1:Cocoa) -> Option<Cocoa>
+    @objc("componentsSeparatedByString:") fn parts(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc("stringByDeletingLastPathComponent") fn parent_path(a0:Cocoa) -> Cocoa
+    @objc_class("NSURL") fn url_class() -> Cocoa
+    @objc("fileURLWithPath:") fn file(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc("path") fn path(a0:Cocoa) -> Cocoa
+    @objc("URLByDeletingLastPathComponent") fn parent(a0:Cocoa) -> Cocoa
+    @objc("URLByAppendingPathComponent:") fn child(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc_class("NSMutableDictionary") fn dict_class() -> Cocoa
+    @objc("dictionary") fn dict(a0:Cocoa) -> Cocoa
+    @objc_class("NSNumber") fn number_class() -> Cocoa
+    @objc("numberWithUnsignedLongLong:") fn number(a0:Cocoa,a1:u64) -> Cocoa
+    @objc_class("NSArray") fn array_class() -> Cocoa
+    @objc("array") fn empty_array(a0:Cocoa) -> Cocoa
+    @objc("setTitle:") fn title(a0:Cocoa,a1:Cocoa)
+    @objc("setDocumentEdited:") fn dirty(a0:Cocoa,a1:bool)
+    @objc_class("NSAppearance") fn appearance_class() -> Cocoa
+    @objc("appearanceNamed:") fn named(a0:Cocoa,a1:Cocoa) -> Cocoa
+    @objc("setAppearance:") fn style(a0:Cocoa,a1:Cocoa)
+    @objc("appearance") fn style_of(a0:Cocoa) -> Option<Cocoa>
+    @objc_class("NSSavePanel") fn save_class() -> Cocoa
+    @objc("savePanel") fn save(a0:Cocoa) -> Cocoa
+    @objc_class("NSOpenPanel") fn open_class() -> Cocoa
+    @objc("openPanel") fn choose(a0:Cocoa) -> Cocoa
+    @objc("setCanChooseDirectories:") fn directories(a0:Cocoa,a1:bool)
+    @objc("setNameFieldStringValue:") fn name(a0:Cocoa,a1:Cocoa)
+    @objc("URL") fn location(a0:Cocoa) -> Option<Cocoa>
+    @objc("setTag:") fn tag(a0:Cocoa,a1:u64)
+    @objc("setState:") fn state(a0:Cocoa,a1:u64)
+    @objc("numberWithBool:") fn flag(a0:Cocoa,a1:bool) -> Cocoa
+    @objc("modifierFlags") fn flags(a0:Cocoa) -> u64
+    @objc("buttonNumber") fn mouse_button(a0:Cocoa) -> u64
+    @objc("title") fn window_title(a0:Cocoa) -> Cocoa
+    @objc("isEqual:") fn equal(a0:Cocoa,a1:Cocoa) -> bool
     fn string(bytes:[u8]) -> Cocoa = "fullbleed_string"
     fn length(obj:Cocoa) -> u64 = "fullbleed_string_size"
     fn copy(obj:Cocoa, mut bytes:[u8]) = "fullbleed_string_copy"

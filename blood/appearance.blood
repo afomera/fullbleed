@@ -62,7 +62,7 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,std.sys.Fs,std.sys.Ra
     if op=="appearance:name" || op=="appearance:hex" {edit_theme_field(mut s,a);return}
     if op=="appearance:choose" {
         if a.index<selection.themeList.len() {
-            send("useTheme",selection.themeList[a.index],0)
+            Mac.load_theme(selection.themeList[a.index])
             s.builder=AppearanceState {}
         }
         return
@@ -76,9 +76,9 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,std.sys.Fs,std.sys.Ra
         }
         return
     }
-    if op=="appearance:browse" {send("browseThemes","",0);return}
-    if op=="appearance:folder" {send("themesFolder","",0);return}
-    if op=="appearance:reload" {send("reloadThemes","",0);s.builder=AppearanceState {};return}
+    if op=="appearance:browse" {Mac.browse_themes(true);return}
+    if op=="appearance:folder" {Mac.browse_themes(false);return}
+    if op=="appearance:reload" {Mac.load_theme("");s.builder=AppearanceState {};return}
     let library=theme_library(s.themes,s.stock)
     let base=named_theme(library,s.builder.base) ?? selection.active.clone()
     if s.builder.values.is_empty() {
@@ -110,7 +110,7 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,std.sys.Fs,std.sys.Ra
         s.builder.error=save_palette(theme_library(snapshot.local,snapshot.stock),model.draft,name)
         if !s.builder.error.is_empty() {return}
         if appearance_assign(s.builder,s.system) {choose_variant(s,name,model.draft.dark)}
-        else {send("useTheme",name,0)}
+        else {Mac.load_theme(name)}
         s.builder=AppearanceState {}
     } else if s.builder.picking is .Some(i) {
         if op=="appearance:cancel" {s.builder.values[i]=s.builder.original.clone();s.builder.picking=.None}

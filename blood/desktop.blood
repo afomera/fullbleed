@@ -1,0 +1,180 @@
+namespace fullbleed
+
+// This startup pass owns preference migration and test isolation. Every Cocoa
+// handle here is borrowed from the current application pool.
+priv fn defaults_number(store:Cocoa,key:str) -> u64 needs {Foundation} {
+    let .Some(value)=Foundation.get(store,ns(key)) else {return 0}
+    let n=Foundation.integer(value)
+    if n>0 {n.to_u64()} else {0}
+}
+
+priv fn migrate_defaults(store:Cocoa) needs {Foundation} {
+    let flag=ns("MigratedPreviewSettings")
+    if Foundation.enabled(store,flag) {return}
+    if Foundation.domain(store,ns("dev.afomera.fullbleed")) is .Some(old) {
+        for name in ["Appearance","Editor","Locations","FolderStyles","Recent",
+            "SidebarWidth","OutlineWidth","CommandShortcuts","AgentAccess"] {
+            let key=ns(name)
+            if Foundation.get(store,key) is .None {
+                if Foundation.get(old,key) is .Some(value) {Foundation.put(store,value,key)}
+            }
+        }
+    }
+    Foundation.boolean(store,true,flag)
+}
+
+priv fn put_number(dict:Cocoa,key:str,n:u64) needs {Foundation} {
+    Foundation.put(dict,Foundation.number(Foundation.number_class(),n),ns(key))
+}
+
+priv fn env_text(env:Cocoa,key:str) -> str needs {Foundation} {
+    cocoa_text(Foundation.get(env,ns(key)) ?? Cocoa {})
+}
+
+@export("fullbleed_startup")
+pub fn startup(store:Cocoa,resources:Cocoa,home:Cocoa,files:Cocoa,testing:bool,can_migrate:bool) -> Cocoa {
+    provide {Foundation} {
+        let process=Foundation.process(Foundation.process_class())
+        let env=Foundation.env(process)
+        let args=Foundation.args(process)
+        let options=Foundation.dict(Foundation.dict_class())
+        let folder=Foundation.child(home,ns("Library/Application Support/FullBleed/Themes"))
+        let recent=Foundation.empty_array(Foundation.array_class())
+        let prefs=Foundation.dict(Foundation.dict_class())
+        let theme=ns("Dark")
+        let access=0u64
+        if testing {
+            let socket=env_text(env,"FULLBLEED_SOCKET")
+            let root=if socket.is_empty() {Foundation.parent(Foundation.parent(Foundation.parent(resources)))}
+                else {Foundation.file(Foundation.url_class(),Foundation.parent_path(ns(socket)))}
+            folder=Foundation.child(root,ns("TestThemes"))
+            access=defaults_number(env,"FULLBLEED_TEST_ACCESS")
+            theme=Foundation.get(env,ns("FULLBLEED_SITE_THEME")) ?? theme
+            if Foundation.get(env,ns("FULLBLEED_TEST_SKIP_START")) is .Some(_) {
+                put_flag(prefs,"start_screen",false)
+            }
+            if Foundation.get(env,ns("FULLBLEED_MANUAL_IMAGES")) is .Some(_) {
+                put_flag(prefs,"remote_images",false)
+            }
+            let start=env_text(env,"FULLBLEED_START_TEST")
+            if start=="skip" {
+                put_flag(prefs,"start_screen",false)
+                Foundation.put(prefs,ns("read"),ns("initial"))
+            } else if start=="recent" {
+                recent=Foundation.parts(ns(env_text(env,"FULLBLEED_RECENTS")),ns("\n"))
+                put_flag(prefs,"tabs",true)
+            }
+        } else {
+            if can_migrate {migrate_defaults(store)}
+            access=defaults_number(store,"AgentAccess")
+            theme=Foundation.value(store,ns("Appearance")) ?? theme
+            recent=Foundation.strings(store,ns("Recent")) ?? recent
+            prefs=Foundation.prefs(store,ns("Editor")) ?? prefs
+        }
+        let path=if Foundation.count(files)>0 {Foundation.at(files,0)} else {ns("")}
+        if Foundation.count(args)>1 {
+            let arg=Foundation.at(args,1)
+            if !cocoa_text(arg).starts_with("-") {path=Foundation.path(Foundation.file(Foundation.url_class(),arg))}
+        }
+        Foundation.put(options,path,ns("path"))
+        Foundation.put(options,prefs,ns("prefs"))
+        Foundation.put(options,recent,ns("recent"))
+        Foundation.put(options,theme,ns("text"))
+        Foundation.put(options,folder,ns("folder"))
+        put_number(options,"access",if access<=2 {access} else {0})
+        let sidebar=if testing {0} else {defaults_number(store,"SidebarWidth")}
+        let outline=if testing {0} else {defaults_number(store,"OutlineWidth")}
+        put_number(options,"line",if sidebar==0 {240} else {sidebar})
+        put_number(options,"column",if outline==0 {240} else {outline})
+        options
+    }
+}
+
+@export("fullbleed_build_context")
+pub fn build_context(names:[u8],target:Cocoa,checked:u64) -> Cocoa {
+    provide {Foundation} {
+        let labels=Foundation.json_value(names)
+        let menu=temporary(Foundation.menu_class())
+        for i in 0..Foundation.count(labels) {
+            let label=Foundation.at(labels,i)
+            if Foundation.length(label)==0 {
+                Foundation.add_item(menu,Foundation.separator(Foundation.menu_item_class()))
+            } else {
+                let item=Foundation.menu_item(menu,label,Foundation.selector(c"pickContextItem:"),ns(""))
+                Foundation.target(item,target)
+                Foundation.tag(item,i+1)
+                if i+1==checked {Foundation.state(item,1)}
+            }
+        }
+        menu
+    }
+}
+
+@export("fullbleed_panel")
+pub fn file_panel(save:bool,name:[u8]) -> u64 {
+    provide {Foundation} {
+        let p=if save {Foundation.save(Foundation.save_class())} else {Foundation.choose(Foundation.open_class())}
+        if save {Foundation.name(p,Foundation.string(name))} else {Foundation.directories(p,true)}
+        if Foundation.modal(p)!=1 {return 0}
+        let .Some(url)=Foundation.location(p) else {return 0}
+        url.raw
+    }
+}
+
+priv fn put_flag(dict:Cocoa,key:str,value:bool) needs {Foundation} {
+    Foundation.put(dict,Foundation.flag(Foundation.number_class(),value),ns(key))
+}
+
+priv fn caption(view:Cocoa,title:str,style:Cocoa) needs {Foundation} {
+    let next=ns(title)
+    if !Foundation.equal(Foundation.window_title(view),next) {Foundation.title(view,next)}
+    let current=Foundation.style_of(view) ?? Cocoa {}
+    if current.raw!=style.raw {Foundation.style(view,style)}
+}
+
+@export("fullbleed_caption")
+pub fn window_title(window:Cocoa,pane:u64,name:[u8],dirty:bool,night:bool,start:bool,editor:bool) {
+    let doc=std.text.from_utf8_slice(name) ?? return
+    provide {Foundation} {
+        let style=Foundation.named(Foundation.appearance_class(),ns(if night {"NSAppearanceNameDarkAqua"} else {"NSAppearanceNameAqua"}))
+        caption(window,if start {"FullBleed"} else {"$doc — FullBleed"},style)
+        Foundation.dirty(window,dirty)
+        if pane!=0 {
+            let label=if editor {"Editor"} else {"Preview"}
+            caption(Cocoa {raw:pane},"$doc — $label",style)
+        }
+    }
+}
+
+priv fn chrome_click(button:u64,ctrl:bool,x:f64,y:f64,height:f64,left:f64,top:f64) -> (str,u64) {
+    let distance=height-y
+    if button==2 {
+        if (top==93.0 || top==138.0) && distance>=top-38.0 && distance<top {
+            return ("middle",std.num.max(0.0,x).to_u64())
+        }
+    } else if (button==1 || ctrl) && x>=10.0 && x<=left-10.0 && distance>=99.0 && y>=42.0 {
+        return ("contextSidebar",distance.to_u64())
+    }
+    ("",0)
+}
+
+@export("fullbleed_mouse")
+pub fn chrome_mouse(event:Cocoa,x:f64,y:f64,height:f64,left:f64,top:f64) -> u64 {
+    provide {Foundation} {
+        let control=(Foundation.flags(event)&0x40000)!=0
+        let (op,n)=chrome_click(Foundation.mouse_button(event),control,x,y,height,left,top)
+        if op.is_empty() {return 0}
+        let command=Foundation.dict(Foundation.dict_class())
+        Foundation.put(command,ns(op),ns("op"))
+        put_number(command,"line",n)
+        command.raw
+    }
+}
+
+test "chrome clicks respect tab and sidebar bounds" {
+    assert chrome_click(2,false,54.0,540.0,600.0,0.0,93.0)==("middle",54)
+    assert chrome_click(2,false,54.0,507.0,600.0,0.0,93.0)==("",0)
+    assert chrome_click(1,false,54.0,440.0,600.0,200.0,55.0)==("contextSidebar",160)
+    assert chrome_click(0,true,54.0,440.0,600.0,200.0,55.0)==("contextSidebar",160)
+    assert chrome_click(0,false,54.0,440.0,600.0,200.0,55.0)==("",0)
+}

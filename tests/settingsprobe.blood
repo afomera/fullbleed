@@ -13,7 +13,7 @@ priv fn settings_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
     let snapshot=SettingsSnapshot {page:s.nav.page.clone(),scroll,
         width:form_width(scene.vp().w),name:s.builder.name.clone(),valid:model.valid,accent:model.draft.accent.clone(),
         picking:s.builder.picking.is_some(),review:s.builder.review,checks:model.checks.len()}
-    Mac.send(std.json.encode(snapshot))
+    Mac.snapshot(std.json.encode(snapshot))
 }
 
 @derive(std.Json)
@@ -23,7 +23,7 @@ priv struct FindSnapshot {
 priv fn find_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
     let f=s.find
     let id=ui.key("main").child("find").child("query").child("field")
-    Mac.send(std.json.encode(FindSnapshot {query:f.query.clone(),replacement:f.replacement.clone(),
+    Mac.snapshot(std.json.encode(FindSnapshot {query:f.query.clone(),replacement:f.replacement.clone(),
         status:f.state.status.clone(),hits:if f.length>0 {f.length/f.stride} else {0},
         enabled:f.state.editable,focused:scene.focused()==id}))
 }
@@ -36,7 +36,7 @@ priv fn language_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {
     let m=s.languages
     let choice=if m.matches.is_empty() {""} else {m.rows[m.matches[m.selected]][0].clone()}
     let id=ui.key("chooser").child("search").child("field")
-    Mac.send(std.json.encode(LanguageSnapshot {query:m.query.clone(),choice:move choice,focused:scene.focused()==id}))
+    Mac.snapshot(std.json.encode(LanguageSnapshot {query:m.query.clone(),choice:move choice,focused:scene.focused()==id}))
 }
 
 // Exercise the real local event monitor, including AppKit's responder

@@ -132,7 +132,7 @@ priv fn popover_action(mut s:State,a:Action) -> bool needs {Mac} {
             s.popup=Popover {}
         } else {
             folder_style_edit(mut s.popup.style,a.index.to_i64()-2)
-            send("folderAppearance",std.json.encode(s.popup),0)
+            Mac.folder_command("folderAppearance",std.json.encode(s.popup))
         }
         return true
     }
@@ -173,7 +173,7 @@ priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut
     if redraw {let _=pane.set_theme(if night {.Dark} else {.Light});scene.invalidate()}
     let kind=scene.step_host_with(s,mut pane,render_detached)
     let _=pane.present(mut scene,kind,scene.wants_frame())
-    if opening {pane.set_visible(true);send("focusEditor","",0)}
+    if opening {pane.set_visible(true);Mac.focus_editor()}
     if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},render_detached,respond) {
         s.clicks.push(Action {op:"dock"})
     }

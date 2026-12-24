@@ -142,9 +142,7 @@ priv struct McpServers { fullbleed:McpLaunch }
 @derive(std.Json)
 priv struct McpConfig { mcpServers:McpServers }
 
-@export("fullbleed_settings_mcp")
-pub fn settings_mcp(path:[u8],access:u64) -> u64 {
-    let launch=McpLaunch {command:std.text.from_utf8_slice(path) ?? return 0,args:if access==2 {["mcp","--edit"]} else {["mcp"]}}
-    let config=McpConfig {mcpServers:McpServers {fullbleed:move launch}}
-    provide {Mac} {Mac.copy_json(std.json.encode(config))}
+priv fn mcp_config(path:str,access:u64) -> str {
+    let launch=McpLaunch {command:path.clone(),args:if access==2 {["mcp","--edit"]} else {["mcp"]}}
+    std.json.encode_pretty(McpConfig {mcpServers:McpServers {fullbleed:move launch}})
 }

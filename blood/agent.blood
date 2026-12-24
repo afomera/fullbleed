@@ -182,12 +182,12 @@ priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std
     }
     let name=field_text(req,"name")
     if op=="theme_use" {
-        if name=="System" {send("useTheme",name,0);return "{\"appearance\":\"System\"}"}
+        if name=="System" {Mac.load_theme(name);return "{\"appearance\":\"System\"}"}
         let .Some(item)=named_theme(library,name) else {return problem("Unknown theme. Use themes to list names.")}
         let install:Vec<Theme> = [item]
         let plan=install_themes(state.local,install)
         if !plan.error.is_empty() {return problem(plan.error)}
-        send("useTheme",plan.names[0],0)
+        Mac.load_theme(plan.names[0])
         return "{\"appearance\":${quote_json(plan.names[0])}}"
     }
     if op!="theme_preview" && op!="theme_create" {return problem("Unknown theme command.")}
@@ -209,7 +209,7 @@ priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std
     if op=="theme_create" {
         let issue=save_palette(library,item,item.name)
         if !issue.is_empty() {return problem(issue)}
-        send("reloadThemes","",0)
+        Mac.load_theme("")
     }
     "{\"palette\":$draft,\"contrast\":${std.json.encode(checks)}}"
 }

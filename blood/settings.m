@@ -45,44 +45,46 @@ void fullbleed_settings_host(Key host){
     if(testing)fprintf(stderr,"SETTINGS %ld\n",(long)w.windowNumber);
 #endif
 }
-extern Key fullbleed_settings_mcp(STR(path),Key access);
-static BOOL settingsCommand(NSString *op,NSDictionary *cmd){
 #ifdef FULLBLEED_UI_TESTS
-    if([op isEqual:@"settingsSnapshot"]){settingsSnapshot=cmd;return YES;}
-    if([op isEqual:@"languageSnapshot"]){languageSnapshot=cmd;return YES;}
-    if([op isEqual:@"findSnapshot"]){findSnapshot=cmd;return YES;}
+void fullbleed_snapshot(STR(payload)){
+    NSDictionary *cmd=fullbleed_json_value(payload,payloadLen);
+    NSString *op=cmd[@"op"];
+    if([op isEqual:@"settingsSnapshot"])settingsSnapshot=cmd;
+    if([op isEqual:@"languageSnapshot"])languageSnapshot=cmd;
+    if([op isEqual:@"findSnapshot"])findSnapshot=cmd;
+}
 #endif
-    NSUInteger index=[cmd[@"index"] unsignedIntegerValue];
-    if([op hasPrefix:@"shortcut"])shortcutCommand(settingsWindow,op,index);
-    else if([op isEqual:@"default"]){
-        UTType *type=markdownType();
-        if(!testing && type)[NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:NSBundle.mainBundle.bundleURL toOpenContentType:type
-            completionHandler:^(NSError *err){
-                dispatch_async(dispatch_get_main_queue(),^{
-                    settingsAccess();
-                    if(err && err.code!=NSUserCancelledError)error(err.localizedDescription);
-                });
-            }];
-    }else if([op isEqual:@"access"]){
-        if(index>2 || !setAgentAccess(index))error(@"Couldn’t start local access. Check whether another copy of FullBleed is running.");
-        else if(!testing)[defaults setInteger:agentAccess forKey:@"AgentAccess"];
-        settingsAccess();
-    }else if([op isEqual:@"copyTool"]){
-        NSString *path=[resources URLByAppendingPathComponent:@"fullbleed"].path;
-        NSString *value=path;
-        if(index){
-            NSDictionary *config=bloodJSON(fullbleed_settings_mcp(FB_TEXT(path),agentAccess));
-            if(!config)return YES;
-            value=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted error:nil] encoding:NSUTF8StringEncoding];
-        }
-        [NSPasteboard.generalPasteboard clearContents];
-        [NSPasteboard.generalPasteboard setString:value forType:NSPasteboardTypeString];
-        enqueue(@{@"op":@"settingsMessage",@"text":@"Copied"});
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{enqueue(@{@"op":@"settingsMessage"});});
-    }else if([op isEqual:@"browseThemes"])external([NSURL URLWithString:@"https://fullbleed.app/themes/"]);
-    else if([op isEqual:@"themesFolder"])[NSWorkspace.sharedWorkspace openURL:themeFolder];
-    else if([op isEqual:@"reloadThemes"])enqueue(@{@"op":@"theme",@"text":appearance,@"themes":themes(),@"dark":@(dark())});
-    else if([op isEqual:@"useTheme"])enqueue(@{@"op":@"theme",@"text":cmd[@"text"],@"themes":themes(),@"dark":@(dark())});
-    else return NO;
-    return YES;
+void fullbleed_show_settings(void){showSettings();}
+void fullbleed_shortcut(STR(op),Key index){shortcutCommand(settingsWindow,READ(op),index);}
+void fullbleed_make_default(void){
+    UTType *type=markdownType();
+    if(!testing && type)[NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:NSBundle.mainBundle.bundleURL toOpenContentType:type
+        completionHandler:^(NSError *err){
+            dispatch_async(dispatch_get_main_queue(),^{
+                settingsAccess();
+                if(err && err.code!=NSUserCancelledError)error(err.localizedDescription);
+            });
+        }];
+}
+bool fullbleed_access(Key level){
+    BOOL ok=setAgentAccess(level);
+    if(ok && !testing)[defaults setInteger:agentAccess forKey:@"AgentAccess"];
+    settingsAccess();
+    return ok;
+}
+Key fullbleed_tool_path(void){
+    buffer=data([resources URLByAppendingPathComponent:@"fullbleed"].path);
+    return buffer.length;
+}
+void fullbleed_copy_tool(STR(text)){
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:READ(text) forType:NSPasteboardTypeString];
+    enqueue(@{@"op":@"settingsMessage",@"text":@"Copied"});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{enqueue(@{@"op":@"settingsMessage"});});
+}
+void fullbleed_browse_themes(bool gallery){
+    [NSWorkspace.sharedWorkspace openURL:gallery?[NSURL URLWithString:@"https://fullbleed.app/themes/"]:themeFolder];
+}
+void fullbleed_load_theme(STR(name)){
+    enqueue(@{@"op":@"theme",@"text":nameLen?READ(name):appearance,@"themes":themes(),@"dark":@(dark())});
 }

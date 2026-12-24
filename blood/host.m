@@ -121,13 +121,8 @@ static BOOL windowShown;
 @end
 
 Key fullbleed_menu(STR(names),Key checked,STR(anchor)) {
-    NSMenu *menu=[NSMenu new];
-    for(NSString *name in json(data(READ(names)))){
-        if(!name.length){[menu addItem:NSMenuItem.separatorItem];continue;}
-        NSMenuItem *item=[menu addItemWithTitle:name action:@selector(pickContextItem:) keyEquivalent:@""];
-        item.target=bridge;item.tag=menu.numberOfItems;
-        if(item.tag==checked)item.state=NSControlStateValueOn;
-    }
+    extern NSMenu *fullbleed_build_context(STR(labels),id,Key);
+    NSMenu *menu=fullbleed_build_context(names,namesLen,bridge,checked);
     contextChoice=0;
 #ifdef FULLBLEED_UI_TESTS
     if(testContextChoice){
@@ -227,71 +222,31 @@ void fullbleed_start(Key host) {
     testing=getenv("FULLBLEED_TEST")!=NULL;
     if (testing) {testHost=host;[window setFrameOrigin:NSMakePoint(-4000,-4000)];}
     defaults=NSUserDefaults.standardUserDefaults;
-    // One-time migration for pre-domain builds. Never overwrite a preference
-    // created under the new ID or import global macOS defaults.
-    if (!testing && [NSBundle.mainBundle.bundleIdentifier isEqual:@"app.fullbleed"]
-        && ![defaults boolForKey:@"MigratedPreviewSettings"]) {
-        NSDictionary *old=[defaults persistentDomainForName:@"dev.afomera.fullbleed"];
-        for(NSString *key in @[@"Appearance",@"Editor",@"Locations",@"FolderStyles",@"Recent",
-                              @"SidebarWidth",@"OutlineWidth",@"CommandShortcuts",@"AgentAccess"]){
-            if(old[key] && ![defaults objectForKey:key])[defaults setObject:old[key] forKey:key];
-        }
-        [defaults setBool:YES forKey:@"MigratedPreviewSettings"];
-    }
-    NSInteger access=testing?[NSProcessInfo.processInfo.environment[@"FULLBLEED_TEST_ACCESS"] integerValue]:[defaults integerForKey:@"AgentAccess"];
-    if (access==1 || access==2) setAgentAccess(access);
-    themeFolder=[NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/FullBleed/Themes"]];
-    if(testing) {
-        NSString *socket=NSProcessInfo.processInfo.environment[@"FULLBLEED_SOCKET"];
-        NSURL *root=socket.length?[NSURL fileURLWithPath:socket.stringByDeletingLastPathComponent]:resources.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
-        themeFolder=[root URLByAppendingPathComponent:@"TestThemes"];
-    }
+    extern NSMutableDictionary *fullbleed_startup(id,id,id,id,bool,bool);
+    NSMutableDictionary *setup=fullbleed_startup(defaults,resources,[NSURL fileURLWithPath:NSHomeDirectory()],
+        launchPaths,testing,[NSBundle.mainBundle.bundleIdentifier isEqual:@"app.fullbleed"]);
+    NSInteger access=[setup[@"access"] integerValue];
+    if(access)setAgentAccess(access);
+    themeFolder=setup[@"folder"];
+    [setup removeObjectsForKeys:@[@"access",@"folder"]];
     [NSFileManager.defaultManager createDirectoryAtURL:themeFolder withIntermediateDirectories:YES attributes:nil error:nil];
     loadLocations();
     installShortcuts();
-    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown|NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
-        if(event.window!=window || leftInset<=0 || (event.type!=NSEventTypeRightMouseDown && !(event.modifierFlags&NSEventModifierFlagControl)))return event;
-        NSPoint point=[window.contentView convertPoint:event.locationInWindow fromView:nil];
-        CGFloat y=window.contentView.bounds.size.height-point.y;
-        if(point.x<10 || point.x>leftInset-10 || y<99 || point.y<42)return event;
-        contextPoint=point;
-        enqueue(@{@"op":@"contextSidebar",@"line":@((NSUInteger)y)});
+    extern NSDictionary *fullbleed_mouse(id,double,double,double,double,double);
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown|NSEventMaskLeftMouseDown|NSEventMaskOtherMouseDown handler:^NSEvent *(NSEvent *event) {
+        if(event.window!=window)return event;
+        NSPoint pt=[window.contentView convertPoint:event.locationInWindow fromView:nil];
+        NSDictionary *command=fullbleed_mouse(event,pt.x,pt.y,NSHeight(window.contentView.bounds),leftInset,topInset);
+        if(!command)return event;
+        contextPoint=pt;
+        enqueue(command);
         return nil;
     }];
-    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskOtherMouseDown handler:^NSEvent *(NSEvent *event) {
-        if (event.window==window && event.buttonNumber==2) {
-            double y=window.contentView.bounds.size.height-event.locationInWindow.y;
-            double top=topInset;
-            if ((top==93 || top==138) && y>=top-38 && y<top) {
-                enqueue(@{@"op":@"middle",@"line":@((Key)MAX(0,event.locationInWindow.x))});
-                return nil;
-            }
-        }
-        return event;
-    }];
-    preferences=testing?@{}:[defaults dictionaryForKey:@"Editor"]?:@{};
-    if(testing && getenv("FULLBLEED_TEST_SKIP_START"))preferences=@{@"start_screen":@NO};
+    preferences=setup[@"prefs"];
+    appearance=setup[@"text"];
     systemDark=dark();
-    appearance=testing?(NSProcessInfo.processInfo.environment[@"FULLBLEED_SITE_THEME"]?:@"Dark"):[defaults stringForKey:@"Appearance"]?:@"Dark";
-    NSArray *args=NSProcessInfo.processInfo.arguments;
-    NSString *path=launchPaths.firstObject?:@"";
-    if (args.count>1 && ![args[1] hasPrefix:@"-"]) path=[NSURL fileURLWithPath:args[1]].path;
-    NSInteger outlineWidth=testing?240:[defaults integerForKey:@"OutlineWidth"];
-    NSInteger sidebarWidth=testing?240:[defaults integerForKey:@"SidebarWidth"];
-    NSArray *recent=testing?@[]:[defaults stringArrayForKey:@"Recent"]?:@[];
-#ifdef FULLBLEED_UI_TESTS
-    if(testing && getenv("FULLBLEED_MANUAL_IMAGES"))preferences=@{@"remote_images":@NO};
-    if(testing && getenv("FULLBLEED_START_TEST")){
-        NSDictionary *env=NSProcessInfo.processInfo.environment;
-        if([env[@"FULLBLEED_START_TEST"] isEqual:@"skip"])preferences=@{@"start_screen":@NO,@"initial":@"read"};
-        if([env[@"FULLBLEED_START_TEST"] isEqual:@"recent"]){
-            recent=[env[@"FULLBLEED_RECENTS"] componentsSeparatedByString:@"\n"];
-            preferences=@{@"tabs":@YES};
-        }
-    }
-#endif
-    enqueue(@{@"op":@"setup",@"prefs":preferences,@"themes":themes(),@"dark":@(systemDark),@"text":appearance,@"path":path,@"column":@(outlineWidth>0?outlineWidth:240),@"line":@(sidebarWidth>0?sidebarWidth:240),
-        @"recent":recent,@"roots":locations});
+    [setup addEntriesFromDictionary:@{@"op":@"setup",@"themes":themes(),@"dark":@(systemDark),@"roots":locations}];
+    enqueue(setup);
     for (NSUInteger i=1;i<launchPaths.count;i++) enqueue(@{@"op":@"openTab",@"path":launchPaths[i]});
     launchPaths=nil;
     startEditor();
@@ -330,24 +285,15 @@ void fullbleed_store_recents(STR(paths)) {
 }
 void fullbleed_title(STR(title),STR(path),bool dirty,bool night) {
     document=READ(path);
-    NSString *caption=[mode isEqual:@"start"]?@"FullBleed":[READ(title) stringByAppendingString:@" — FullBleed"];
-    if (![window.title isEqual:caption]) window.title=caption;
-    if (floating) {
-        floating.title=[NSString stringWithFormat:@"%@ — %@",READ(title),[detached isEqual:@"write"]?@"Editor":@"Preview"];
-    }
-    window.documentEdited=dirty;
-    NSAppearanceName name=night?NSAppearanceNameDarkAqua:NSAppearanceNameAqua;
-    // Blood can already have applied the new appearance to the main window.
-    if (![window.appearance.name isEqual:name]) window.appearance=[NSAppearance appearanceNamed:name];
-    if (floating && ![floating.appearance.name isEqual:name]) floating.appearance=window.appearance;
+    extern void fullbleed_caption(id,id,STR(name),bool,bool,bool,bool);
+    fullbleed_caption(window,floating,title,titleLen,dirty,night,[mode isEqual:@"start"],[detached isEqual:@"write"]);
 }
 Key fullbleed_choose(bool save,STR(name)) {
-    NSSavePanel *p=save?[NSSavePanel savePanel]:[NSOpenPanel openPanel];
-    if (save) p.nameFieldStringValue=READ(name);
-    else [(NSOpenPanel *)p setCanChooseDirectories:YES];
-    if (p.runModal!=NSModalResponseOK) return 0;
-    if(!save && p.URL.hasDirectoryPath){browseFolder(p.URL);return 0;}
-    buffer=data(p.URL.path);return buffer.length;
+    extern NSURL *fullbleed_panel(bool,STR(name));
+    NSURL *url=fullbleed_panel(save,name,nameLen);
+    if(!url)return 0;
+    if(!save && url.hasDirectoryPath){browseFolder(url);return 0;}
+    buffer=data(url.path);return buffer.length;
 }
 // Let Foundation preserve macOS save semantics, including permissions and
 // metadata handling. Blood checks the saved bytes before authorizing this write.
@@ -358,38 +304,29 @@ bool fullbleed_write(STR(file),STR(text)) {
     if(locations.count)refreshFolder(NO);
     return true;
 }
-void fullbleed_send(STR(payload)) {
-    NSDictionary *cmd=json(data(READ(payload)));
-    NSString *op=cmd[@"op"];
-
-    if([op isEqual:@"storeRatio"]){
-        NSMutableDictionary *updated=preferences.mutableCopy;
-        updated[@"ratio"]=cmd[@"index"];preferences=updated;
-        if(!testing)[defaults setObject:preferences forKey:@"Editor"];
-        drawPage();return;
-    }
-    if([op isEqual:@"sidebarWidth"] || [op isEqual:@"outlineWidth"]){
-        if(!testing)[defaults setObject:cmd[@"index"] forKey:[op isEqual:@"sidebarWidth"]?@"SidebarWidth":@"OutlineWidth"];
-        drawPage();return;
-    }
-    if([op isEqual:@"focusEditor"]){focusEditor();return;}
-    if(settingsCommand(op,cmd))return;
-
-    if ([op isEqual:@"settings"]) {showSettings();return;}
-    if ([op isEqual:@"error"]) {error(cmd[@"text"]);return;}
-    if ([op isEqual:@"configure"]) {
-        appearance=cmd[@"text"];
-        preferences=cmd[@"prefs"];
-        if (!testing) {
-            [defaults setObject:appearance forKey:@"Appearance"];
-            [defaults setObject:preferences forKey:@"Editor"];
-        }
-        configureEditor(cmd);
-        return;
-    }
-    if ([op hasPrefix:@"flush:"]) {
-        enqueue(@{@"op":@"flushed",@"text":[op substringFromIndex:6],@"path":cmd[@"text"],@"line":cmd[@"index"],@"column":@(agentAccess)});
-    }
+void fullbleed_width(STR(key),Key points){
+    if(!testing)[defaults setInteger:points forKey:READ(key)];
+    drawPage();
+}
+static void storeEditor(NSDictionary *prefs){
+    preferences=prefs;
+    if(!testing)[defaults setObject:prefs forKey:@"Editor"];
+}
+void fullbleed_store_editor(STR(payload)){
+    storeEditor(fullbleed_json_value(payload,payloadLen));
+    drawPage();
+}
+void fullbleed_focus_editor(void){focusEditor();}
+void fullbleed_error(STR(text)){error(READ(text));}
+void fullbleed_configure(STR(payload)){
+    NSDictionary *cmd=fullbleed_json_value(payload,payloadLen);
+    appearance=cmd[@"text"];
+    if(!testing)[defaults setObject:appearance forKey:@"Appearance"];
+    storeEditor(cmd[@"prefs"]);
+    configureEditor(cmd);
+}
+void fullbleed_flush(STR(op),STR(path),Key index){
+    enqueue(@{@"op":@"flushed",@"text":READ(op),@"path":READ(path),@"line":@(index),@"column":@(agentAccess)});
 }
 void fullbleed_finish(void) {
     setAgentAccess(0);

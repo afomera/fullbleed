@@ -44,7 +44,21 @@ priv extern service Mac {
     fn shown() = "fullbleed_shown"
     fn next() -> u64 = "fullbleed_next"
     fn read(mut data:[u8]) = "fullbleed_read"
-    fn send(json:[u8]) = "fullbleed_send"
+    fn configure(payload:[u8]) = "fullbleed_configure"
+    fn flush(op:[u8],path:[u8],index:u64) = "fullbleed_flush"
+    fn focus_editor() = "fullbleed_focus_editor"
+    fn error(text:[u8]) = "fullbleed_error"
+    fn settings() = "fullbleed_show_settings"
+    fn shortcut(op:[u8],index:u64) = "fullbleed_shortcut"
+    fn access(level:u64) -> bool = "fullbleed_access"
+    fn make_default() = "fullbleed_make_default"
+    fn tool_path() -> u64 = "fullbleed_tool_path"
+    fn copy_tool(text:[u8]) = "fullbleed_copy_tool"
+    fn load_theme(name:[u8]) = "fullbleed_load_theme"
+    fn browse_themes(gallery:bool) = "fullbleed_browse_themes"
+    fn width(key:[u8],points:u64) = "fullbleed_width"
+    fn store_editor(payload:[u8]) = "fullbleed_store_editor"
+    fn snapshot(payload:[u8]) = "fullbleed_snapshot"
     fn menu(json:[u8],checked:u64,anchor:[u8]) -> u64 = "fullbleed_menu"
     fn choose(save:bool,name:[u8]) -> u64 = "fullbleed_choose"
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
@@ -64,15 +78,7 @@ priv fn read(n:u64) -> str needs {Mac} {
 }
 
 @derive(std.Json)
-priv struct Command {
-    op:str
-    text:str=""
-    index:u64=0
-}
-
-@derive(std.Json)
 priv struct EditorConfiguration {
-    op:str="configure"
     text:str
     mode:str
     prefs:Preferences
@@ -80,14 +86,9 @@ priv struct EditorConfiguration {
     theme:Theme
 }
 
-priv fn send(op:str,text:str,index:u64) needs {Mac} {
-    if op.ends_with("Folder") || op=="revealFile" || op=="folderAppearance" {Mac.folder_command(op,text);return}
-    Mac.send(std.json.encode(Command {op:op.clone(),text:text.clone(),index}))
-}
-
 priv fn configure(mut s:State) needs {Mac} {
     dismiss_find(mut s.find)
-    Mac.send(std.json.encode(EditorConfiguration {theme:s.themes[s.theme].clone(),
+    Mac.configure(std.json.encode(EditorConfiguration {theme:s.themes[s.theme].clone(),
         text:if s.system {"System"} else {s.themes[s.theme].name.clone()},mode:if s.starting {"start"} else {s.mode.clone()},prefs:s.prefs.clone(),detached:s.detached.clone()}))
 }
 
@@ -121,7 +122,7 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
     if path.is_empty() {return false}
     let bytes=if s.doc.crlf {s.doc.source.replace("\n","\r\n")} else {s.doc.source.clone()}
     if lookup_file(s,path) is .Some(at) {
-        if at!=s.active {send("error","That file is already open in another tab.",0);return false}
+        if at!=s.active {Mac.error("That file is already open in another tab.");return false}
     }
     let previous=if s.doc.crlf {s.doc.saved.replace("\n","\r\n")} else {s.doc.saved.clone()}
     if path==s.doc.path && disk_changed(path,previous) && !Mac.confirm_replace() {return false}
@@ -240,15 +241,15 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     }
     if op=="middle" {
         let i=hit_tab(s,index.to_f32())
-        if tabbed(s) && i<=s.others.len() {s.waiting=true;s.action_target=i;send("flush:closeAt","",0)}
+        if tabbed(s) && i<=s.others.len() {s.waiting=true;s.action_target=i;Mac.flush("closeAt","",0)}
         return
     }
     if op=="open" || op=="openTab" || op=="new" || op=="recent" || op=="quit" || op=="save" || op=="saveAs" ||
         op=="close" || op=="closeAt" || op=="selectTab" || op=="prevTab" || op=="nextTab" || op=="reopen" || op=="newTab" {
         s.action_target=index
         s.waiting=true
-        if op=="recent" {send("flush:open",s.recent[index],0)}
-        else {send("flush:$op",path,0)}
+        if op=="recent" {Mac.flush("open",s.recent[index],0)}
+        else {Mac.flush(op,path,0)}
         return
     }
     if op=="stats" {s.stats=!s.stats;return}
@@ -260,26 +261,26 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     }
     if op=="sidebar" {
         s.sidebar=!s.sidebar
-        if s.sidebar {send("refreshFolder","",0)}
+        if s.sidebar {Mac.folder_command("refreshFolder","")}
         return
     }
     if op=="outline" {s.outline=!s.outline;return}
-    if op=="openFolder" || op=="refreshFolder" {send(op,"",0);return}
+    if op=="openFolder" || op=="refreshFolder" {Mac.folder_command(op,"");return}
     if op=="fileEntry" || op=="styleFolder" {
         if index>=s.entries.len() {return}
         let entry=s.entries[index]
         if entry.folder {
-            if op=="styleFolder" {send(op,entry.path,0)}
+            if op=="styleFolder" {Mac.folder_command(op,entry.path)}
             else {scan_locations(mut s.locations,"toggleFolder",entry.path)}
         }
-        else if entry.reveal {send("revealFile",entry.path,0)}
+        else if entry.reveal {Mac.folder_command("revealFile",entry.path)}
         else if entry.path!=s.doc.path && !s.waiting {
             s.waiting=true
-            send("flush:open",entry.path,0)
+            Mac.flush("open",entry.path,0)
         }
         return
     }
-    if op=="settings" {send(op,"",0);return}
+    if op=="settings" {Mac.settings();return}
     if op=="themes" {theme_menu(s);return}
     if op=="edit" || op=="flipEditor" || op=="top" || op=="bottom" || op=="left" || op=="right" || op=="write" || op=="read" || op=="split" || op=="visual" || op=="vertical" || op=="horizontal" ||
         op=="swap" || op=="balance" || op=="dock" || op=="detachRead" || op=="detachWrite" {

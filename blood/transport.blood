@@ -140,7 +140,7 @@ priv fn poll_agent(mut s:State) needs {Mac,std.os.Libc,std.sys.Clock} {
             if s.ready && !s.waiting {
                 s.waiting=true
                 s.channel.waiting=true
-                send("flush:agent","",s.channel.serial)
+                Mac.flush("agent","",s.channel.serial)
                 return
             }
             agent_reply(mut s.channel,problem("Editor busy. Try again."))

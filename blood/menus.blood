@@ -168,7 +168,7 @@ priv fn location_menu(mut s:State,i:u64) needs {Mac} {
     let options=location_options(entry.folder,s.locations.roots.contains(entry.path))
     let op=pick_menu(options,"","sidebar")
     if op=="unpinFolder" {scan_locations(mut s.locations,op,entry.path)}
-    else if !op.is_empty() {send(op,entry.path,0)}
+    else if !op.is_empty() {Mac.folder_command(op,entry.path)}
 }
 
 priv fn theme_menu(s:State) needs {Mac} {
@@ -178,8 +178,8 @@ priv fn theme_menu(s:State) needs {Mac} {
     names.push("")
     names.push("Open Themes Folder…")
     let picked=Mac.menu(std.json.encode(names),if s.system {1} else {s.theme+2},"themes")
-    if picked==names.len() {send("themesFolder","",0)}
-    else if picked>0 && picked<=count {send("useTheme",names[picked-1],0)}
+    if picked==names.len() {Mac.browse_themes(false)}
+    else if picked>0 && picked<=count {Mac.load_theme(names[picked-1])}
 }
 
 test "only pinned directories offer removal and files only reveal in Finder" {

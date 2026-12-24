@@ -5,7 +5,7 @@ namespace fullbleed
 priv fn read_markdown(path:str) -> Option<str> needs {Mac,std.sys.Fs} {
     if path.is_empty() {return .None}
     let text=std.sys.Fs.read_text(path) ?? {
-        send("error","Couldn’t read this file as UTF-8 text.",0)
+        Mac.error("Couldn’t read this file as UTF-8 text.")
         return .None
     }
     .Some(move text)

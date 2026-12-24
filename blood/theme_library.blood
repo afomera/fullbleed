@@ -72,10 +72,10 @@ priv fn apply_themes(s:State,incoming:Vec<Theme>,variant:bool) needs {Mac,std.sy
     if incoming.len()!=1 && incoming.len()!=2 {return}
     let snapshot=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return
     let plan=install_themes(snapshot.local,incoming)
-    if !plan.error.is_empty() {send("error",plan.error,0);return}
+    if !plan.error.is_empty() {Mac.error(plan.error);return}
     if plan.names.len()==2 {Mac.theme_pair(plan.names[0],plan.names[1])}
     else if variant {choose_variant(s,plan.names[0],incoming[0].dark)}
-    else {send("useTheme",plan.names[0],0)}
+    else {Mac.load_theme(plan.names[0])}
 }
 
 // Plan the whole batch before the host creates any files. Reserve names across

@@ -45,8 +45,9 @@ priv fn handle_resize(mut s:State,a:Action) -> bool needs {Mac} {
         else {s.outline_width=if reset {240} else {a.index}}
     }
     if a.op!="moveHandle" {
-        if a.text=="divider" {send("storeRatio","",s.prefs.ratio)}
-        else {send(a.text,"",if a.text=="sidebarWidth" {s.sidebar_width} else {s.outline_width})}
+        if a.text=="divider" {Mac.store_editor(std.json.encode(s.prefs))}
+        else if a.text=="sidebarWidth" {Mac.width("SidebarWidth",s.sidebar_width)}
+        else {Mac.width("OutlineWidth",s.outline_width)}
     }
     true
 }
