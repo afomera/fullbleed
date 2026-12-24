@@ -1,0 +1,15 @@
+{
+  "name": "fullbleed-launch",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node test.mjs",
+    "render": "sh mix.sh && node render.mjs",
+    "review": "sh mix.sh && sh mix.sh --ending && node render.mjs --review",
+    "ending": "sh mix.sh && sh mix.sh --ending && node render.mjs --ending"
+  },
+  "dependencies": {
+    "playwright": "1.66.0",
+    "three": "0.186.1"
+  },
+  "private": true
+}

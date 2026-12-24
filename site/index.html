@@ -11,6 +11,7 @@
 <script>
   try {
     if (localStorage.getItem('fullbleed-theme') === 'light') document.documentElement.dataset.theme = 'light'
+    if (localStorage.getItem('fullbleed-launch-dismissed')) document.documentElement.dataset.launchFolded = ''
   } catch {}
 </script>
 <link rel="stylesheet" href="style.css">
@@ -30,6 +31,27 @@
     <a class="nav-download" href="#download">Download <span aria-hidden="true">↓</span></a>
   </nav>
 </header>
+<section class="launch wrap" aria-label="FullBleed launch film" data-view="teaser">
+  <button class="launch-tab" aria-controls="launch-film" aria-expanded="false" hidden>
+    <span aria-hidden="true">▶</span> Watch the launch
+  </button>
+  <div class="launch-sheet" id="launch-film">
+    <a class="launch-teaser" href="assets/launch.mp4">
+      <span class="launch-art" aria-hidden="true"></span>
+      <span class="launch-play" aria-hidden="true">▶</span>
+      Watch the launch <span class="launch-time">1:17</span>
+    </a>
+    <video hidden controls playsinline preload="none" width="1920" height="1080"
+           aria-label="FullBleed launch film" aria-describedby="launch-description"
+           src="assets/launch.mp4">
+      <track kind="captions" label="English" srclang="en" src="assets/launch.vtt">
+    </video>
+    <p hidden id="launch-description">A drop of red ink falls from a pen. In FullBleed, the writer types /tab, inserts a three-by-three Markdown table, then checks off a task in Visual mode. The language picker filters as the writer types. Blood, Python, PHP, and Ruby code light up in color. A Mermaid flowchart grows with each new line. The writer switches tabs. An agent adds two tasks to the open draft using the CLI and MCP. The writer decides when to save. Four themes change the syntax colors, then FullBleed shows where to browse more themes or make your own. The drop falls into a pool. From overhead, the FullBleed logo rises out of the ripples. The drop lands on the decimal point of the installed size. A Finder window reveals that the whole app is smaller than a single headshot. “What the f…” appears as a bleep cuts it off.</p>
+    <button hidden class="launch-dismiss" type="button" aria-label="Dismiss launch film" title="Dismiss launch film">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>
+    </button>
+  </div>
+</section>
 <main id="top">
   <section class="hero wrap">
     <div class="intro">

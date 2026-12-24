@@ -247,3 +247,117 @@ function pinball(button, reduced) {
   return {ball, launch}
 }
 if (document.querySelector('.art')) paperStack(document.querySelector('.art'))
+
+function mountLaunch(section) {
+  const clip = section.querySelector('.launch-sheet > video')
+  const sheet = section.querySelector('.launch-sheet')
+  const teaser = section.querySelector('.launch-teaser')
+  const dismiss = section.querySelector('.launch-dismiss')
+  const tab = section.querySelector('.launch-tab')
+  const key = 'fullbleed-launch-dismissed'
+  const art = section.querySelector('.launch-art')
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)')
+  const loop = document.createElement('video')
+  loop.muted = loop.loop = loop.playsInline = true
+  loop.preload = 'none'
+  art.append(loop)
+
+  // The two cuts share a timeline. Keep the playhead through rapid switches,
+  // even if the previous source hasn't loaded its metadata yet.
+  let resumeAt
+  clip.addEventListener('loadedmetadata', () => {
+    if (resumeAt > 0) clip.currentTime = resumeAt
+    resumeAt = null
+  })
+  function matchFilm() {
+    const src = root.dataset.theme === 'light' ? 'assets/launch-film-light.mp4' : 'assets/launch.mp4'
+    teaser.href = src
+    if (clip.getAttribute('src') === src) return
+    const playing = !clip.paused && !clip.ended
+    const rate = clip.playbackRate
+    const captions = clip.textTracks[0]?.mode
+    resumeAt = resumeAt ?? clip.currentTime
+    // An unwatched teaser stays lazy. A paused film needs metadata to seek.
+    if (resumeAt > 0) clip.preload = 'metadata'
+    clip.src = src
+    clip.playbackRate = rate
+    if (captions) clip.textTracks[0].mode = captions
+    if (playing) clip.play().catch(() => {
+      if (clip.error) show('teaser')
+    })
+  }
+  matchFilm()
+  theme.addEventListener('click', matchFilm)
+
+  function animate() {
+    if (teaser.hidden || !motion.matches || document.hidden ||
+        !(teaser.matches(':focus-visible') || teaser.matches(':hover'))) {
+      loop.pause()
+      loop.classList.remove('playing')
+      return
+    }
+    const source = 'assets/launch-' + (root.dataset.theme === 'light' ? 'light' : 'dark') + '.mp4'
+    if (loop.getAttribute('src') !== source) {
+      loop.classList.remove('playing')
+      loop.src = source
+    }
+    loop.play().catch(() => loop.classList.remove('playing'))
+  }
+  loop.addEventListener('playing', () => loop.classList.add('playing'))
+  for (const type of ['pointerenter','pointerleave','focus','blur']) teaser.addEventListener(type, animate)
+  teaser.addEventListener('pointermove', event => {
+    const b = teaser.getBoundingClientRect()
+    art.style.setProperty('--dx', ((event.clientX - b.left)/b.width - .5)*26 + 'px')
+    art.style.setProperty('--dy', ((event.clientY - b.top)/b.height - .5)*7 + 'px')
+  })
+  motion.addEventListener('change', animate)
+  theme.addEventListener('click', animate)
+  document.addEventListener('visibilitychange', animate)
+  function show(view) {
+    section.dataset.view = view
+    tab.hidden = view !== 'folded'
+    tab.setAttribute('aria-expanded', String(view === 'film'))
+    sheet.hidden = view === 'folded'
+    clip.hidden = view !== 'film'
+    teaser.hidden = view !== 'teaser'
+    dismiss.hidden = sheet.hidden
+    animate()
+  }
+  function fold() {
+    clip.pause()
+    show('folded')
+    try { localStorage.setItem(key, '1') } catch {}
+    tab.focus({preventScroll:true})
+  }
+  function play(event) {
+    event.preventDefault()
+    show('film')
+    clip.focus({preventScroll:true})
+    clip.play().catch(() => {
+      if (clip.error) show('teaser')
+    })
+  }
+  show('launchFolded' in root.dataset ? 'folded' : 'teaser')
+  delete root.dataset.launchFolded
+  teaser.addEventListener('click', event => {
+    if (!clip.error && !event.metaKey && !event.ctrlKey && !event.shiftKey) play(event)
+  })
+  tab.addEventListener('click', play)
+  dismiss.addEventListener('click', fold)
+  section.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !sheet.hidden && !document.fullscreenElement) fold()
+  })
+  let start
+  tab.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return
+    start = event.clientY
+    tab.setPointerCapture(event.pointerId)
+  })
+  tab.addEventListener('pointermove', event => {
+    if (tab.hasPointerCapture(event.pointerId))
+      tab.style.setProperty('--pull', Math.min(72,Math.max(0,event.clientY-start)) + 'px')
+  })
+  tab.addEventListener('lostpointercapture', () => tab.style.removeProperty('--pull'))
+}
+const launchSection = document.querySelector('.launch')
+if (launchSection) mountLaunch(launchSection)
