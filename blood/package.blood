@@ -4,14 +4,32 @@ Package {
     entry: "fullbleed.main"
     ffi: .Some { value: Ffi {
         symbols: [
-            "NSAlert", "NSApplication", "NSMenu", "NSMenuItem", "NSUserDefaults", "addButtonWithTitle:",
-            "addItem:", "addItemWithTitle:action:keyEquivalent:", "addObject:", "alloc", "autorelease",
-            "count", "fb_rx_*", "fb_syntax", "fullbleed_*", "initWithTitle:", "new", "objectAtIndex:",
-            "objectForKey:", "removeObjectForKey:", "runModal", "sel_registerName", "separatorItem",
-            "setAlternate:", "setInformativeText:", "setKeyEquivalent:",
-            "setKeyEquivalentModifierMask:", "setMainMenu:", "setMessageText:", "setObject:forKey:",
-            "setRepresentedObject:", "setSubmenu:", "setTarget:", "sharedApplication",
-            "standardUserDefaults", "supermenu", "uppercaseString"
+            "CFRelease", "CGImageSourceCreateThumbnailAtIndex", "CGImageSourceCreateWithData",
+            "CGImageSourceGetType", "ImageRequest", "NSAlert", "NSApplication", "NSBundle", "NSData",
+            "NSImage", "NSMenu", "NSMenuItem", "NSMutableArray", "NSMutableData", "NSTask", "NSURL",
+            "NSURLSession", "NSURLSessionConfiguration", "NSUserDefaults",
+            "URLByResolvingSymlinksInPath", "URLWithString:", "addButtonWithTitle:", "addItem:",
+            "addItemWithTitle:action:keyEquivalent:", "addObject:", "alloc", "array", "autorelease",
+            "beginUndoGrouping", "bundlePath", "containsObject:", "count", "data", "dataTaskWithURL:",
+            "dataWithBytes:length:", "endUndoGrouping", "ephemeralSessionConfiguration", "fb_rx_*",
+            "fb_syntax", "fileURLWithPath:", "fullbleed_*", "hasMarkedText", "host",
+            "initWithCGImage:size:", "initWithTitle:", "isEqual:", "isKeyWindow", "isRedoing",
+            "isUndoing", "launchedTaskWithExecutableURL:arguments:error:terminationHandler:", "length",
+            "lineRangeForRange:", "mainBundle", "new", "objc_autoreleasePoolPop",
+            "objc_autoreleasePoolPush", "objectAtIndex:", "objectForKey:", "password", "path",
+            "rangeValue", "removeObject:", "removeObjectForKey:",
+            "replaceCharactersInRange:withString:", "resume", "runModal", "scheme",
+            "scrollRangeToVisible:", "sel_registerName", "selectedRange", "separatorItem",
+            "sessionWithConfiguration:delegate:delegateQueue:", "setAlternate:", "setBytes:",
+            "setCountLimit:", "setHTTPCookieStorage:", "setHTTPShouldSetCookies:",
+            "setInformativeText:", "setKey:", "setKeyEquivalent:", "setKeyEquivalentModifierMask:",
+            "setMainMenu:", "setMessageText:", "setObject:forKey:", "setObject:forKey:cost:",
+            "setRepresentedObject:", "setSelectedRange:", "setSubmenu:", "setTarget:",
+            "setTimeoutIntervalForResource:", "setTotalCostLimit:", "setURLCache:",
+            "setURLCredentialStorage:", "sharedApplication", "size", "standardUserDefaults", "string",
+            "stringByRemovingPercentEncoding", "stringByStandardizingPath", "substringWithRange:",
+            "supermenu", "terminationStatus", "textStorage", "unsignedIntegerValue", "uppercaseString",
+            "user", "waitUntilExit", "window"
         ]
         macos: Link {
             c_sources: ["host.m",".blood/syntax/tables.c"]

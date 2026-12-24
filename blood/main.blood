@@ -2,9 +2,6 @@ namespace fullbleed
 
 priv extern service Mac {
     fn visual_apply(start:u64,length:u64,text:[u8],caret:u64,move_only:bool) = "fullbleed_visual_apply"
-    fn fetch_picture(slot:u64,timeout:u64) = "fullbleed_fetch_picture"
-    fn picture_label(slot:u64,text:[u8],remote:bool) = "fullbleed_picture_label"
-    fn local_picture(slot:u64,path:[u8]) -> bool = "fullbleed_local_picture"
     fn editor_page(payload:[u8]) -> bool = "fullbleed_editor_page"
     fn editor_reveal() = "fullbleed_editor_reveal"
     fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
@@ -27,10 +24,8 @@ priv extern service Mac {
     fn find_read(mut spans:[u64]) = "fullbleed_find_read"
     fn find_show(spans:[u64],stride:u64,index:u64,marks:bool,preview:bool) = "fullbleed_find_show"
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
-    fn cli_connect(path:[u8]) -> i32 = "fullbleed_cli_connect"
-    fn cli_open(files:[u8]) -> bool = "fullbleed_cli_open"
-    fn agent_input(serial:u64) -> u64 = "fullbleed_agent_input"
-    fn agent_reply(serial:u64,result:[u8]) = "fullbleed_agent_reply"
+    fn agent_listener() -> i32 = "fullbleed_agent_listener"
+    fn agent_epoch() -> u64 = "fullbleed_agent_epoch"
     fn agent_selection(id:u64,body:[u8]) -> u64 = "fullbleed_agent_selection"
     fn agent_apply(plan:[u8]) -> u64 = "fullbleed_agent_apply"
     fn theme_snapshot() -> u64 = "fullbleed_theme_snapshot"
@@ -331,10 +326,6 @@ priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
         configure(mut s)
         s.serial=std.num.max(s.serial,s.doc.generation)
         display(mut s)
-    } else if e.op=="agent" {
-        if !s.ready || s.waiting {Mac.agent_reply(e.line,problem("Editor busy. Try again."));return}
-        s.waiting=true
-        send("flush:agent","",e.line)
     } else if e.op=="prefs" {
         if s.prefs.editor!=e.prefs.editor {
             s.editor=e.prefs.editor.clone()
@@ -418,7 +409,7 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
+priv fn run() -> u8 needs {Mac,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     Mac.prepare()
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
@@ -431,7 +422,7 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
     let chooser=ui.Scene.new<Action>(328.0,354.0)
     let panel=ui.Window.headless(.Dark)
     let form=ui.Scene.new<Action>(784.0,560.0)
-    defer {if picker.is_open() {Mac.picker_host(0);picker.close()};if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
+    defer {close_client(mut s.channel);if picker.is_open() {Mac.picker_host(0);picker.close()};if panel.is_open() {Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
     let shown=false
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
@@ -467,6 +458,7 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
             redraw=true
             if s.quit {return 0}
         }
+        poll_agent(mut s)
         if s.themes.len()<2 {return 2}
         if redraw {
             if s.starting && s.logo.is_none() {s.logo=ui.ImageId {raw:Mac.logo(win.host_handle()).to_u32()}}
@@ -501,14 +493,14 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
         if s.languages.open || picker.is_open() {
             language_frame(mut s,mut picker,mut chooser,mut events.slice_mut(0,48))
         }
-        let wait:u64=if (s.languages.open && chooser.wants_frame_now()) || scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.languages.open || s.settings_open || pane.is_open() {12} else {75}
+        let wait:u64=if (s.languages.open && chooser.wants_frame_now()) || scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.channel.client>=0 {5} else if s.languages.open || s.settings_open || pane.is_open() {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {return 0}
     }
 }
 
 pub fn main() -> u8 {
-    provide {Mac,std.sys.Host,std.os.Libc} {
+    provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live} {run()}
+    provide {Mac,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
 }

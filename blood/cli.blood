@@ -45,12 +45,23 @@ priv fn problem(message:str) -> str {
     "{\"error\":${quote_json(message)}}"
 }
 
+priv fn cli_ready(fd:std.os.Fd,events:i16) -> bool needs {std.os.Libc} fails {std.os.Errno} {
+    let batch=std.os.poll_batch(fd.borrow().raw_fd(),events)
+    std.os.Libc.poll(mut batch,std.ffi.CNfds.from_u64(1),10000)?>0
+}
 priv fn exchange(fd:std.os.Fd,request:str) -> str needs {std.os.Libc} fails {std.os.Errno} {
-    std.os.send_all(fd,request)?
+    let sent=0u64
+    while sent<request.len() {
+        if !cli_ready(fd,std.os.POLLOUT)? {return ""}
+        let size=send_from(fd,request,sent)?
+        if size==0 {return ""}
+        sent+=size
+    }
     std.os.shutdown_write(fd)?
     let bytes=std.bytes.Bytes.new()
     let chunk:Vec<u8> =Vec.filled(16384,0)
     loop {
+        if !cli_ready(fd,std.os.POLLIN)? {return ""}
         let size=std.os.recv(fd,mut chunk.slice_mut(0,16384))?
         if size==0 {break}
         bytes.push_bytes(chunk[0..size])
@@ -84,11 +95,10 @@ priv fn cli_call(tool:Tool,args:std.json.Value) -> str needs {Mac,std.os.Libc,st
     if request.len()>4194304 {return problem("Maximum request size is 4 MiB.")}
     let home=std.sys.Env.var("HOME") ?? ""
     let path=std.sys.Env.var("FULLBLEED_SOCKET") ?? "$home/Library/Caches/app.fullbleed/agent.sock"
-    let raw=Mac.cli_connect(path)
-    if raw<0 {return problem("Open FullBleed and enable CLI and MCP access in Settings → General.")}
-    let fd=std.os.from_raw(raw)
+    let fd=std.os.unix_connect_nonblocking(path) ?? return problem("Open FullBleed and enable CLI and MCP access in Settings → General.")
+    defer std.os.close_quiet(move fd)
+    if !same_user(fd) {return problem("Cannot verify FullBleed socket owner.")}
     let response=exchange(fd,request) ?? ""
-    std.os.close_quiet(move fd)
     if response.is_empty() {return problem("No response from FullBleed.")}
     response
 }
@@ -114,7 +124,26 @@ priv fn cli_usage(t:Tool) -> str {
     }
     s
 }
-priv fn cli(args:Vec<str>) -> u8 needs {Mac,std.os.Libc,std.sys.Env,std.sys.Stdio} {
+priv extern service Launcher {
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool:u64) = "objc_autoreleasePoolPop"
+    @objc_class("NSTask") fn task_class() -> Cocoa
+    @objc_class("NSMutableArray") fn array_class() -> Cocoa
+    @objc_class("NSURL") fn url_class() -> Cocoa
+    @objc_class("NSBundle") fn bundle_class() -> Cocoa
+    @objc("mainBundle") fn bundle(cls:Cocoa) -> Cocoa
+    @objc("bundlePath") fn path(bundle:Cocoa) -> Cocoa
+    @objc("fileURLWithPath:") fn file(cls:Cocoa,path:Cocoa) -> Cocoa
+    @objc("URLByResolvingSymlinksInPath") fn resolve(url:Cocoa) -> Cocoa
+    @objc("path") fn file_path(url:Cocoa) -> Cocoa
+    @objc("array") fn array(cls:Cocoa) -> Cocoa
+    @objc("addObject:") fn add(array:Cocoa,item:Cocoa)
+    @objc("launchedTaskWithExecutableURL:arguments:error:terminationHandler:") fn launch(cls:Cocoa,exe:Cocoa,args:Cocoa,error:u64,handler:u64) -> Option<Cocoa>
+    @objc("waitUntilExit") fn wait(task:Cocoa)
+    @objc("terminationStatus") fn status(task:Cocoa) -> i32
+}
+
+priv fn cli(args:Vec<str>) -> u8 needs {Mac,std.os.Libc,std.sys.Env,std.sys.Stdio,std.sys.Fs,Launcher,Foundation} {
     if args.is_empty() || args[0]=="--help" || args[0]=="-h" {
         let _=print_line("FullBleed · Enable CLI and MCP access in Settings → General.\n  open FILE...\n  mcp [--edit]")
         for t in tools() {let _=print_line("  ${cli_usage(t)}")}
@@ -128,12 +157,25 @@ priv fn cli(args:Vec<str>) -> u8 needs {Mac,std.os.Libc,std.sys.Env,std.sys.Stdi
     }
     if op=="open" {
         if args.len()<2 {return cli_fail("Expected Markdown files.")}
+        let pool=Launcher.pool()
+        defer Launcher.drain(pool)
+        let open=Launcher.array(Launcher.array_class())
+        Launcher.add(open,ns("-a"))
+        Launcher.add(open,Launcher.path(Launcher.bundle(Launcher.bundle_class())))
         for i in 1..args.len() {
             let path=std.text.ascii_lower_str(args[i])
             if !path.ends_with(".md") && !path.ends_with(".markdown") && !path.ends_with(".mdown") && !path.ends_with(".mkd") {return cli_fail("Expected Markdown files.")}
+            let url=Launcher.file(Launcher.url_class(),ns(args[i]))
+            let file=Launcher.file_path(Launcher.resolve(url))
+            let info=std.sys.Fs.stat(cocoa_text(file)) ?? return cli_fail("Could not open Markdown files.")
+            if !(info.kind is .File) {return cli_fail("Expected Markdown files.")}
+            Launcher.add(open,file)
         }
-        if Mac.cli_open(std.json.encode(args.slice(1,args.len()))) {return 0}
-        return cli_fail("Could not open Markdown files.")
+        let executable=Launcher.file(Launcher.url_class(),ns("/usr/bin/open"))
+        let task=Launcher.launch(Launcher.task_class(),executable,open,0,0) ?? return cli_fail("Could not open Markdown files.")
+        Launcher.wait(task)
+        if Launcher.status(task)!=0 {return cli_fail("Could not open Markdown files.")}
+        return 0
     }
     let .Some(tool)=tool_for(op,true) else {return cli_fail("Unknown command. Use fullbleed --help.")}
     let obj=std.json.object()

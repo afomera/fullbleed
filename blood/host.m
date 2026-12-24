@@ -395,7 +395,6 @@ void fullbleed_send(STR(payload)) {
         return;
     }
     if ([op hasPrefix:@"flush:"]) {
-        if ([op isEqual:@"flush:agent"] && !currentAgent([cmd[@"index"] unsignedIntegerValue])) {enqueue(@{@"op":@"cancel"});return;}
         enqueue(@{@"op":@"flushed",@"text":[op substringFromIndex:6],@"path":cmd[@"text"],@"line":cmd[@"index"],@"column":@(agentAccess)});
     }
 }

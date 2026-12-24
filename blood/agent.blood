@@ -45,13 +45,16 @@ priv fn request_error(req:std.json.Value,access:u64) -> str {
 }
 
 priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,std.sys.Fs,std.sys.Random} {
-    let n=Mac.agent_input(index)
-    if n==0 {return}
-    let req=std.json.decode<std.json.Value>(read(n)) ?? std.json.Value.Null
+    if s.channel.client<0 || s.channel.serial!=index || !s.channel.waiting {return}
+    if s.channel.epoch!=Mac.agent_epoch() {
+        agent_reply(mut s.channel,problem("Access changed."))
+        return
+    }
+    let input=s.channel.input.to_str() ?? ""
+    let req=std.json.decode<std.json.Value>(input) ?? std.json.Value.Null
     let error=request_error(req,access)
-    if !error.is_empty() {Mac.agent_reply(index,problem(error));return}
-    let result=agent_dispatch(mut s,req)
-    Mac.agent_reply(index,result)
+    let result=if error.is_empty() {agent_dispatch(mut s,req)} else {problem(error)}
+    agent_reply(mut s.channel,move result)
 }
 
 priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std.sys.Random} {

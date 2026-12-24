@@ -158,6 +158,7 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    channel:AgentChannel=AgentChannel {}
     resizing:str=""
     preview_drop:str=""
     locations:Locations=Locations {}

@@ -6,12 +6,11 @@ priv const image_bytes:u64=24*1024*1024
 priv const image_slots:u64=6
 
 @export("fullbleed_image_limits")
-pub fn picture_limits(mut out:[u64]) {
-    if out.len()!=4 {return}
-    out[0]=image_bytes
-    out[1]=4096
-    out[2]=96*1024*1024
-    out[3]=80
+pub fn picture_limits(cache:Cocoa) {
+    provide {Pictures} {
+        Pictures.cost_limit(cache,96*1024*1024)
+        Pictures.count_limit(cache,80)
+    }
 }
 
 @export("fullbleed_image_response")
@@ -24,8 +23,7 @@ pub fn image_chunk(received:u64,incoming:u64) -> bool {
     received<=image_bytes && incoming<=image_bytes-received
 }
 
-@export("fullbleed_image_type")
-pub fn image_type(raw:[u8]) -> bool {
+priv fn image_type(raw:[u8]) -> bool {
     let uti=std.text.from_utf8_slice(raw) ?? return false
     match uti {
         "public.png" | "public.jpeg" | "org.webmproject.webp" | "public.webp" |
@@ -37,8 +35,7 @@ pub fn image_type(raw:[u8]) -> bool {
 
 // Use the same URL components that the platform transport will use. Check
 // redirects again before following them, including embedded credentials.
-@export("fullbleed_image_scheme")
-pub fn image_scheme(raw:[u8],host:[u8],credentials:bool) -> u64 {
+priv fn image_scheme(raw:[u8],host:[u8],credentials:bool) -> u64 {
     if credentials {return 0}
     let scheme=std.text.from_utf8_slice(raw) ?? return 0
     if scheme.is_empty() && host.len()==0 {return 1}
@@ -77,27 +74,150 @@ priv fn remote_picture(host:str,alt:str,auto_load:bool,clicked:bool,pending:bool
     PicturePlan {fetch,label:"$alt · $status ($host)"}
 }
 
-// Only called for visible runs. The native cache can evict entries at any
-// time, so a cache miss is resolved anew on both redraw and explicit retry.
-// The native slot only lives for this call. A network request retains its
-// own URL and cache key, never the slot or a borrowed slice.
+priv extern service Pictures {
+    fn label(slot:u64,text:[u8],remote:bool) = "fullbleed_picture_label"
+    fn options(size:u64) -> Cocoa = "fullbleed_thumbnail_options"
+    fn source(data:Cocoa,opts:u64) -> u64 = "CGImageSourceCreateWithData"
+    fn uti(source:u64) -> u64 = "CGImageSourceGetType"
+    fn thumbnail(source:u64,index:u64,opts:Cocoa) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
+    fn release(ref:u64) = "CFRelease"
+    @objc_class("NSImage") fn image_class() -> Cocoa
+    @objc("alloc") fn alloc(cls:Cocoa) -> Cocoa
+    @objc("initWithCGImage:size:") fn image(receiver:Cocoa,cg:Cocoa,move size:CocoaSize) -> Option<Cocoa>
+    @objc("autorelease") fn autorelease(obj:Cocoa) -> Cocoa
+    @objc_class("NSData") fn data_class() -> Cocoa
+    @objc("dataWithBytes:length:") fn data(cls:Cocoa,@ptr bytes:[u8],len:u64) -> Cocoa
+    @objc("length") fn length(data:Cocoa) -> u64
+    @objc_class("NSMutableData") fn mutable_data_class() -> Cocoa
+    @objc("data") fn buffer(cls:Cocoa) -> Cocoa
+    @objc_class("ImageRequest") fn receiver_class() -> Cocoa
+    @objc("new") fn create(cls:Cocoa) -> Cocoa
+    @objc("setKey:") fn set_key(obj:Cocoa,key:Cocoa)
+    @objc("setBytes:") fn set_bytes(obj:Cocoa,data:Cocoa)
+    @objc("setTotalCostLimit:") fn cost_limit(cache:Cocoa,n:u64)
+    @objc("setCountLimit:") fn count_limit(cache:Cocoa,n:u64)
+    @objc("setObject:forKey:cost:") fn store(cache:Cocoa,image:Cocoa,key:Cocoa,cost:u64)
+    @objc("size") fn size(image:Cocoa) -> CocoaSize
+    @objc_class("NSURL") fn url_class() -> Cocoa
+    @objc("URLWithString:") fn parse(cls:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("scheme") fn scheme(url:Cocoa) -> Option<Cocoa>
+    @objc("host") fn host(url:Cocoa) -> Option<Cocoa>
+    @objc("user") fn user(url:Cocoa) -> Option<Cocoa>
+    @objc("password") fn password(url:Cocoa) -> Option<Cocoa>
+    @objc("path") fn path(url:Cocoa) -> Option<Cocoa>
+    @objc("stringByRemovingPercentEncoding") fn unescape(key:Cocoa) -> Option<Cocoa>
+    @objc("stringByStandardizingPath") fn standardize(key:Cocoa) -> Cocoa
+    @objc("objectForKey:") fn lookup(cache:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("containsObject:") fn has(set:Cocoa,key:Cocoa) -> bool
+    @objc("count") fn count(set:Cocoa) -> u64
+    @objc("addObject:") fn add(set:Cocoa,key:Cocoa)
+    @objc("removeObject:") fn remove(set:Cocoa,key:Cocoa)
+    @objc_class("NSURLSessionConfiguration") fn config_class() -> Cocoa
+    @objc("ephemeralSessionConfiguration") fn ephemeral(cls:Cocoa) -> Cocoa
+    @objc("setHTTPShouldSetCookies:") fn accept_cookies(cfg:Cocoa,value:bool)
+    @objc("setHTTPCookieStorage:") fn cookies(cfg:Cocoa,storage:Option<Cocoa>)
+    @objc("setURLCredentialStorage:") fn creds(cfg:Cocoa,storage:Option<Cocoa>)
+    @objc("setURLCache:") fn cache(cfg:Cocoa,storage:Option<Cocoa>)
+    @objc("setTimeoutIntervalForResource:") fn timeout(cfg:Cocoa,seconds:f64)
+    @objc_class("NSURLSession") fn session_class() -> Cocoa
+    @objc("sessionWithConfiguration:delegate:delegateQueue:") fn session(cls:Cocoa,cfg:Cocoa,delegate:Cocoa,queue:Option<Cocoa>) -> Cocoa
+    @objc("dataTaskWithURL:") fn request(session:Cocoa,url:Cocoa) -> Cocoa
+    @objc("resume") fn resume(task:Cocoa)
+}
+
+priv fn decode_image(data:Cocoa) -> Cocoa needs {Pictures,Foundation} {
+    if data.raw==0 {return Cocoa {}}
+    let count=Pictures.length(data)
+    if count==0 || count>image_bytes {return Cocoa {}}
+    let source=Pictures.source(data,0)
+    if source==0 {return Cocoa {}}
+    defer Pictures.release(source)
+    if !image_type(cocoa_text(Cocoa {raw:Pictures.uti(source)})) {return Cocoa {}}
+    let cg=Pictures.thumbnail(source,0,Pictures.options(4096))
+    if cg==0 {return Cocoa {}}
+    defer Pictures.release(cg)
+    let image=Pictures.image(Pictures.alloc(Pictures.image_class()),Cocoa {raw:cg},CocoaSize {}) ?? return Cocoa {}
+    Pictures.autorelease(image)
+}
+
+@export("fullbleed_decode_picture")
+pub fn decode_picture(data:Cocoa) -> u64 {
+    provide {Pictures,Foundation} {decode_image(data).raw}
+}
+
+priv fn download_picture(url:Cocoa,key:Cocoa) needs {Pictures} {
+    let config=Pictures.ephemeral(Pictures.config_class())
+    Pictures.accept_cookies(config,false)
+    Pictures.cookies(config,.None)
+    Pictures.creds(config,.None)
+    Pictures.cache(config,.None)
+    Pictures.timeout(config,25.0)
+    let receiver=Pictures.autorelease(Pictures.create(Pictures.receiver_class()))
+    Pictures.set_key(receiver,key)
+    Pictures.set_bytes(receiver,Pictures.buffer(Pictures.mutable_data_class()))
+    let session=Pictures.session(Pictures.session_class(),config,receiver,.None)
+    Pictures.resume(Pictures.request(session,url))
+}
+
+priv fn picture_protocol(url:Cocoa) -> u64 needs {Pictures,Foundation} {
+    if url.raw==0 {return 0}
+    let credentials=Pictures.user(url).is_some() || Pictures.password(url).is_some()
+    image_scheme(cocoa_text(Pictures.scheme(url) ?? Cocoa {}),cocoa_text(Pictures.host(url) ?? Cocoa {}),credentials)
+}
+
+@export("fullbleed_image_redirect")
+pub fn allowed_redirect(url:Cocoa) -> bool {
+    provide {Pictures,Foundation} {picture_protocol(url)==3}
+}
+
+priv fn disk_picture(cache:Cocoa,path:str) -> Cocoa needs {Pictures,Foundation,std.sys.Fs} {
+    if path.is_empty() {return Cocoa {}}
+    let file=cocoa_text(Pictures.standardize(ns(path)))
+    let info=std.sys.Fs.lstat(file) ?? return Cocoa {}
+    if !(info.kind is .File) || info.len>image_bytes {return Cocoa {}}
+    let key=ns("local:${info.inode}:${info.modified.ns}:${info.len}:$file")
+    if Pictures.lookup(cache,key) is .Some(hit) {return hit}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(file,image_bytes) ?? return Cocoa {}
+    let image=decode_image(Pictures.data(Pictures.data_class(),bytes.view_of(),bytes.len()))
+    if image.raw!=0 {
+        let size=Pictures.size(image)
+        Pictures.store(cache,image,key,(size.w*size.h*4.0).to_u64())
+    }
+    image
+}
+
+// The slot is borrowed for one synchronous TextKit run. The asynchronous
+// request only retains its source string and URL.
 @export("fullbleed_image_plan")
-pub fn image_plan(slot:u64,path:[u8],document:[u8],host:[u8],title:[u8],auto_load:bool,clicked:bool,
-    pending:bool,failed:bool,count:u64) {
-    let name=std.text.from_utf8_slice(title) ?? ""
-    let alt=if name.is_empty() {"Image"} else {move name}
-    let domain=std.text.from_utf8_slice(host) ?? ""
-    provide {Mac} {
-        if !domain.is_empty() {
-            let plan=remote_picture(domain,alt,auto_load,clicked,pending,failed,count)
-            if plan.fetch {Mac.fetch_picture(slot,25)}
-            if !clicked {Mac.picture_label(slot,plan.label,true)}
-        } else if !clicked {
-            let local=image_path(std.text.from_utf8_slice(path) ?? "",std.text.from_utf8_slice(document) ?? "")
-            if local.is_empty() || !Mac.local_picture(slot,local) {
-                Mac.picture_label(slot,"$alt · Image unavailable",false)
+pub fn image_plan(slot:u64,key:Cocoa,title:Cocoa,document:u64,auto_load:bool,clicked:bool,
+    cache:Cocoa,pending:Cocoa,failed:Cocoa) -> u64 {
+    provide {Pictures,Foundation,std.sys.SystemFs} {
+        let name=cocoa_text(title)
+        let alt=if name.is_empty() {"Image"} else {move name}
+        let url=Pictures.parse(Pictures.url_class(),key) ?? Cocoa {}
+        let scheme=picture_protocol(url)
+        if scheme==3 {
+            if Pictures.lookup(cache,key) is .Some(hit) {return hit.raw}
+            let host=cocoa_text(Pictures.host(url) ?? Cocoa {})
+            let plan=remote_picture(host,alt,auto_load,clicked,Pictures.has(pending,key),
+                Pictures.has(failed,key),Pictures.count(pending))
+            if plan.fetch {
+                Pictures.add(pending,key)
+                Pictures.remove(failed,key)
+                download_picture(url,key)
             }
+            if !clicked {Pictures.label(slot,plan.label,true)}
+        } else if !clicked {
+            let path=if scheme==2 {cocoa_text(Pictures.path(url) ?? Cocoa {})}
+                else if scheme==1 {
+                    cocoa_text(Pictures.unescape(key) ?? key)
+                } else {""}
+            let local=image_path(path,cocoa_text(Cocoa {raw:document}))
+            let image=disk_picture(cache,local)
+            if image.raw==0 {Pictures.label(slot,"$alt · Image unavailable",false)}
+            return image.raw
         }
+        0
     }
 }
 
@@ -154,4 +274,18 @@ test "reject unsupported image content and oversized transfers even after redire
     assert image_chunk(image_bytes-1,1) && !image_chunk(image_bytes-1,2)
     assert !image_chunk(image_bytes+1,0)
     assert image_type("public.jpeg") && !image_type("com.adobe.pdf")
+}
+
+test "ImageIO decodes a PNG and rejects malformed data through the Cocoa bridge" {
+    provide {Pictures,Foundation} {
+        let image=std.enc.base64_decode_vec("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",.Standard) ?? {assert false;return}
+        let decoded=decode_image(Pictures.data(Pictures.data_class(),image,image.len()))
+        assert decoded.raw!=0
+        assert Pictures.size(decoded).w==1.0
+        assert decode_image(Pictures.data(Pictures.data_class(),"bad",3)).raw==0
+        let remote=Pictures.parse(Pictures.url_class(),ns("https://example.org/asset.png")) ?? Cocoa {}
+        assert picture_protocol(remote)==3
+        let local=Pictures.parse(Pictures.url_class(),ns("asset.png")) ?? Cocoa {}
+        assert picture_protocol(local)==1
+    }
 }
