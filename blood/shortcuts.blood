@@ -10,15 +10,23 @@ priv const shortcut_command:u64=0x100000
 @derive(std.Eq)
 priv struct Chord {key:str,flags:u64}
 
+// AppKit supplies uppercase equivalents for shifted letters. Normalize
+// them and discard unrelated flags such as Caps Lock and Numeric Pad.
+priv fn shortcut_chord(key:str,flags:u64) -> Chord {
+    if key.is_empty() {return Chord {key:"",flags:0}}
+    let lower=shortcut_lower(key)
+    let mask=shortcut_shift | shortcut_control | shortcut_option | shortcut_command
+    let bits=(flags & mask) | if lower!=key {shortcut_shift} else {0}
+    Chord {key:move lower,flags:bits}
+}
+
 priv fn chord(pair:std.json.Value) -> Option<Chord> {
     if pair.len()!=2 {return .None}
     let raw=pair.at(0) ?? return .None
     let mods=pair.at(1) ?? return .None
     let key=raw.as_str() ?? return .None
     let flags=mods.as_u64() ?? return .None
-    let mask=shortcut_shift | shortcut_control | shortcut_option | shortcut_command
-    let bits=if key.is_empty() {0} else {flags & mask}
-    .Some(Chord {key:move key,flags:bits})
+    .Some(shortcut_chord(key,flags))
 }
 
 priv fn shortcut_label(pair:Chord) -> str {
@@ -41,7 +49,25 @@ priv fn shortcut_label(pair:Chord) -> str {
 @derive(std.Json)
 priv struct ShortcutRow {id:str,name:str,group:str,key:str,flags:u64,label:str,custom:bool}
 @derive(std.Json)
-priv struct ShortcutPlan {rows:Vec<ShortcutRow> = [],keys:Vec<str> = ["","",""],error:str=""}
+priv struct ShortcutPlan {
+    rows:Vec<ShortcutRow> = []
+    keys:Vec<str> = ["","",""]
+    error:str=""
+    recording:str=""
+    confirm:bool=false
+    apply:bool=false
+    save:bool=false
+}
+
+@derive(std.Json)
+priv struct ShortcutAction {
+    op:str=""
+    index:u64=0
+    code:u64=0
+    key:str=""
+    flags:u64=0
+    repeated:bool=false
+}
 
 priv fn shortcut_issue(pair:Chord) -> str {
     if pair.key.is_empty() {return ""}
@@ -55,10 +81,8 @@ priv fn shortcut_issue(pair:Chord) -> str {
 
 // The native menu snapshot includes system commands (e.g. Copy, Quit)
 // with no editable ID. These participate only in collision checks.
-priv fn shortcut_plan(items:std.json.Value,stored:std.json.Value,edit:std.json.Value) -> ShortcutPlan {
+priv fn shortcut_plan(items:std.json.Value,stored:std.json.Value,target:str,proposed:Chord) -> ShortcutPlan {
     let plan=ShortcutPlan {}
-    let target=field_text(edit,"id")
-    let proposed=chord(edit.get("pair") ?? std.json.Value.Null) ?? Chord {key:"",flags:0}
     let issue=shortcut_issue(proposed)
     if !issue.is_empty() {return ShortcutPlan {error:move issue}}
     for i in 0..items.len() {
@@ -90,10 +114,51 @@ priv fn shortcut_plan(items:std.json.Value,stored:std.json.Value,edit:std.json.V
     move plan
 }
 
+priv fn shortcut_dispatch(items:std.json.Value,stored:std.json.Value,event:ShortcutAction) -> ShortcutPlan {
+    let empty=Chord {key:"",flags:0}
+    if event.op=="shortcutConfirm" {
+        let defaults=shortcut_plan(items,std.json.Value.Null,"",empty)
+        defaults.apply=true
+        defaults.save=true
+        return move defaults
+    }
+    let current=shortcut_plan(items,stored,"",empty)
+    current.apply=event.op=="load"
+    current.confirm=event.op=="shortcutRestore"
+    if event.index>=current.rows.len() {return move current}
+    let id=current.rows[event.index].id.clone()
+    let pair=Chord {key:"",flags:0}
+    if event.op=="shortcutRecord" {
+        current.recording=move id
+        return move current
+    } else if event.op=="shortcutReset" {
+        let original=shortcut_plan(items,std.json.Value.Null,"",empty)
+        let row=original.rows[event.index]
+        pair=Chord {key:row.key.clone(),flags:row.flags}
+    } else if event.op=="capture" {
+        if !event.repeated && event.code==53 {return move current} // Escape
+        current.recording=id.clone()
+        let clear=event.code==51 || event.code==117 // Delete or forward delete
+        if event.repeated || (!clear && event.key.is_empty()) {return move current}
+        if !clear {pair=shortcut_chord(event.key,event.flags)}
+    } else {return move current}
+    let next=shortcut_plan(items,stored,id,pair)
+    if !next.error.is_empty() {
+        current.error=next.error.clone()
+        return move current
+    }
+    next.apply=true
+    next.save=true
+    move next
+}
+
+@derive(std.Json)
+priv struct ShortcutRequest {items:std.json.Value,stored:std.json.Value,event:ShortcutAction}
+
 @export("fullbleed_shortcuts")
 pub fn shortcut_settings(input:[u8]) -> u64 {
-    let req=std.json.decode_bytes<std.json.Value>(input) ?? return 0
-    let plan=shortcut_plan(req.get("items") ?? return 0,req.get("stored") ?? return 0,req.get("edit") ?? std.json.Value.Null)
+    let req=std.json.decode_bytes<ShortcutRequest>(input) ?? return 0
+    let plan=shortcut_dispatch(req.items,req.stored,req.event)
     provide {Mac} {Mac.copy_json(std.json.encode(plan))}
 }
 
@@ -108,13 +173,13 @@ test "shortcut labels preserve modifiers, Unicode, and special keys" {
 test "shortcut changes preserve independent alternates and reserved system actions" {
     let items=std.json.decode<std.json.Value>("[{\"op\":\"new\",\"name\":\"New\",\"pair\":[\"n\",1048576]},{\"op\":\"new\",\"name\":\"New\",\"alternate\":true,\"pair\":[\"\\t\",262144]},{\"name\":\"Quit\",\"pair\":[\"q\",1048576]}]") ?? std.json.Value.Null
     let prefs=std.json.decode<std.json.Value>("{\"new\":[\"j\",1048576],\"new.alternate\":[false,0]}") ?? std.json.Value.Null
-    let loaded=shortcut_plan(items,prefs,std.json.Value.Null)
+    let loaded=shortcut_dispatch(items,prefs,ShortcutAction {op:"load"})
     assert loaded.rows.len()==2 && loaded.keys[0]=="⌘J"
     assert shortcut_matches(loaded.rows,"NEW ⌘j").len()==1
     assert loaded.rows[0].custom && !loaded.rows[1].custom
     assert loaded.rows[1].id=="new.alternate" && loaded.rows[1].label=="⌃⇥"
-    let conflict=std.json.decode<std.json.Value>("{\"id\":\"new\",\"pair\":[\"q\",1048576]}") ?? std.json.Value.Null
-    assert shortcut_plan(items,prefs,conflict).error.contains("Quit")
+    let conflict=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",key:"q",flags:shortcut_command})
+    assert conflict.error.contains("Quit") && !conflict.apply && conflict.recording=="new"
     let app=State {}
     app.shortcuts.query="new"
     shortcut_update(mut app,std.json.encode(loaded))
@@ -122,13 +187,29 @@ test "shortcut changes preserve independent alternates and reserved system actio
     assert shortcuts_height(app,460.0)==58.0+44.0+2.0*shortcut_row_height
     app.shortcuts.query="not a command"
     assert shortcut_matches(app.shortcuts.rows,app.shortcuts.query).is_empty()
-    let typed=std.json.decode<std.json.Value>("{\"id\":\"new\",\"pair\":[\"n\",0]}") ?? std.json.Value.Null
-    assert shortcut_plan(items,prefs,typed).error.contains("typing")
-    let clear=std.json.decode<std.json.Value>("{\"id\":\"new\",\"pair\":[\"\",0]}") ?? std.json.Value.Null
-    let cleared=shortcut_plan(items,prefs,clear)
-    assert cleared.keys[0]=="" && cleared.rows[0].custom
-    let reset=std.json.decode<std.json.Value>("{\"id\":\"new\",\"pair\":[\"n\",1048576]}") ?? std.json.Value.Null
-    assert !shortcut_plan(items,prefs,reset).rows[0].custom
+    let typed=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",key:"n"})
+    assert typed.error.contains("typing") && !typed.save
+    for code in [51u64,117u64] {
+        let cleared=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",code,flags:shortcut_command})
+        assert cleared.keys[0]=="" && cleared.rows[0].custom && cleared.save
+    }
+    let reset=shortcut_dispatch(items,prefs,ShortcutAction {op:"shortcutReset"})
+    assert !reset.rows[0].custom && reset.keys[0]=="⌘N"
+    let record=shortcut_dispatch(items,prefs,ShortcutAction {op:"shortcutRecord",index:1})
+    assert record.recording=="new.alternate" && !record.save
+    let escaped=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",code:53})
+    assert escaped.recording.is_empty() && !escaped.save
+    let repeated=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",code:51,repeated:true})
+    assert repeated.recording=="new" && !repeated.save
+    let shift=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",key:"P",flags:0x110000})
+    assert shift.rows[0].key=="p" && shift.keys[0]=="⇧⌘P" && shift.save && shift.apply
+    let taken=std.json.decode<std.json.Value>("{\"new\":[\"j\",1048576],\"new.alternate\":[\"n\",1048576]}") ?? std.json.Value.Null
+    let blocked=shortcut_dispatch(items,taken,ShortcutAction {op:"shortcutReset"})
+    assert !blocked.save && blocked.error.contains("alternate") && blocked.keys[0]=="⌘J"
+    let function_key=shortcut_dispatch(items,prefs,ShortcutAction {op:"capture",index:1,key:std.text.from_scalar(0xf704)})
+    assert function_key.rows[1].label=="F1" && function_key.save
+    assert shortcut_dispatch(items,prefs,ShortcutAction {op:"shortcutRestore"}).confirm
+    assert shortcut_dispatch(items,prefs,ShortcutAction {op:"shortcutConfirm"}).keys[0]=="⌘N"
 }
 
 // The host intercepts key equivalents before macOS dispatches them to
