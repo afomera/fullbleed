@@ -24,11 +24,13 @@ h1 span{color:var(--red)}
 .intro h1{font-size:min(7.4vw,96px);font-weight:780;letter-spacing:-.072em}
 .intro h1 em{display:block;font-size:1.08em;line-height:1;letter-spacing:-.06em}
 .intro p{margin:25px 0 32px;max-width:39ch;font:420 clamp(16px,1.44vw,19px)/1.55 Mono,monospace;letter-spacing:-.03em;color:#ded9d6}
-mark{color:var(--paper);background:none;position:relative;white-space:nowrap;font-weight:660}
-mark:before{content:"";position:absolute;inset:2% -3px 3%;background:var(--red);transform:rotate(-1.2deg);z-index:-1;clip-path:polygon(0 0,99% 1%,100% 95%,1% 100%)}
+mark,.download{color:#fff}
+mark:before,.download{background:#d81f3c}
+mark{background:none;position:relative;white-space:nowrap;font-weight:660}
+mark:before{content:"";position:absolute;inset:-4% -4px;transform:rotate(-1.2deg);z-index:-1;clip-path:polygon(0 0,99% 1%,100% 95%,1% 100%)}
 .art{position:absolute;right:-2.7%;top:50%;transform:translateY(-50%);width:51%;height:auto}
 .actions{gap:22px}
-.download{background:#d81f3c;color:#fff;width:fit-content;gap:10px;padding:14px 22px;border-radius:7px;font:700 17px/1.45 Atlas,sans-serif;letter-spacing:-.02em}
+.download{width:fit-content;gap:10px;padding:14px 22px;border-radius:7px;font:700 17px/1.45 Atlas,sans-serif;letter-spacing:-.02em}
 .download:hover{background:#bc1431;color:#fff}
 .download svg{margin-top:-2px}
 small,footer,.hint{font:460 12px/1.6 Mono,monospace;color:var(--muted)}
@@ -161,7 +163,7 @@ footer{padding:32px 0 40px}
 [data-theme=light] .moon{display:block}
 :root[data-theme=light]{color-scheme:light;--paper:#faf8f3;--ink:#1a1417;--muted:#655e61;--rule:#d9d4ce;--red:#c91939}
 [data-theme=light] nav,[data-theme=light] .intro p{color:#322a2c}
-[data-theme=light] .download{background:var(--red)}
+[data-theme=light] mark:before,[data-theme=light] .download{background:var(--red)}
 [data-theme=light] .download:hover{color:white;background:#ad1432}
 [data-theme=light] .screen{outline-color:#30162526;box-shadow:0 24px 61px #4122271c}
 [data-theme=light] article p,[data-theme=light] details p{color:#514b4e}
