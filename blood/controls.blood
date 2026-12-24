@@ -49,12 +49,11 @@ priv extern service TextControls {
 }
 
 priv extern service Anchors {
+    fn badge_bounds(host:Cocoa,card:Cocoa) -> CocoaRect = "fullbleed_badge_bounds"
     @objc("cards") fn cards(view:Cocoa) -> Option<Cocoa>
     @objc("objectForKey:") fn get(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
     @objc("unsignedIntegerValue") fn number(obj:Cocoa) -> u64
     @objc("rangeValue") fn range(obj:Cocoa) -> CocoaRange
-    @objc("cardBounds:") fn box(view:Cocoa,card:Cocoa) -> CocoaRect
-    @objc("badgeRect:box:") fn badge(view:Cocoa,card:Cocoa,move box:CocoaRect) -> CocoaRect
     @objc("visibleRect") fn visible(view:Cocoa) -> CocoaRect
     @objc("convertRect:toView:") fn convert(view:Cocoa,move box:CocoaRect,other:u64) -> CocoaRect
     @objc("convertRect:fromView:") fn from(view:Cocoa,move box:CocoaRect,other:u64) -> CocoaRect
@@ -83,13 +82,43 @@ priv extern service Anchors {
 priv extern service SearchControls {
     @objc("conformsToProtocol:") fn conforms(view:Cocoa,protocol:Cocoa) -> bool
     fn visibility(open:bool) = "fullbleed_find_visibility"
-    fn seed(value:Cocoa) -> u64 = "fullbleed_find_seed"
-    fn snapshot(valid:bool) = "fullbleed_find_snapshot"
+    @objc_class("NSRegularExpression") fn regex() -> Cocoa
+    @objc("regularExpressionWithPattern:options:error:") fn pattern(cls:Cocoa,query:Cocoa,flags:u64,error:u64) -> Option<Cocoa>
+    @objc("numberOfCaptureGroups") fn captures(pattern:Cocoa) -> u64
+    @objc_class("NSMutableData") fn buffers() -> Cocoa
+    @objc("data") fn buffer(cls:Cocoa) -> Cocoa
+    @objc("length") fn size(data:Cocoa) -> u64
+    @objc("getBytes:length:") fn read(data:Cocoa,@ptr mut output:[u64],size:u64)
+    fn time() -> f64 = "CACurrentMediaTime"
+    fn enumerate(pattern:Cocoa,body:Cocoa,rows:Cocoa,limit:u64,deadline:f64) -> bool = "fullbleed_enumerate"
+}
+
+// The regex engine and TextKit both index in UTF-16. Keep literal searches
+// on the fast path in Blood unless the input needs Foundation cancellation.
+priv fn pattern_matches(mut f:FindBar,text:Cocoa) needs {SearchControls,Foundation} {
+    let deadline=SearchControls.time()+0.15
+    let options=16u64 // NSRegularExpressionAnchorsMatchLines
+    if !f.exact {options+=1} // CaseInsensitive
+    if !f.regex {options+=4} // IgnoreMetacharacters
+    let .Some(pattern)=SearchControls.pattern(SearchControls.regex(),ns(f.query),options,0) else {
+        f.state.status="Invalid regex"
+        return
+    }
+    let rows=SearchControls.buffer(SearchControls.buffers())
+    if !SearchControls.enumerate(pattern,text,rows,find_limit,deadline) {
+        f.state.status="Refine query"
+        return
+    }
+    f.stride=2*(SearchControls.captures(pattern)+1)
+    let size=SearchControls.size(rows)
+    f.length=size/8
+    f.spans=Vec.filled(f.length,0u64)
+    if size>0 {SearchControls.read(rows,mut f.spans.slice_mut(0,f.length),size)}
 }
 
 @export("fullbleed_find_focus")
 pub fn find_input(open:bool) -> u64 {
-    provide {Controls,TextControls,SearchControls,PickerHost} {
+    provide {Controls,TextControls,SearchControls,PickerHost,Foundation} {
         SearchControls.visibility(open)
         let c=PickerHost.context()
         if !open {
@@ -107,7 +136,7 @@ pub fn find_input(open:bool) -> u64 {
         }
         let range=TextControls.selection(c.source)
         if range.length==0 || range.length>=256 {return 0}
-        SearchControls.seed(TextControls.substring(TextControls.string(c.source),range))
+        TextControls.substring(TextControls.string(c.source),range).raw
     }
 }
 
@@ -118,20 +147,16 @@ priv fn remove_highlights(source:Cocoa,page:Cocoa,key:Cocoa) needs {TextControls
     }
 }
 
-@export("fullbleed_find_begin")
-pub fn find_cursor(body:[u8]) -> u64 {
-    provide {TextControls,Foundation,SearchControls,PickerHost} {
-        let c=PickerHost.context()
-        remove_highlights(c.source,c.page,c.background)
-        let valid=!TextControls.composing(c.source) && TextControls.equal(TextControls.string(c.source),Foundation.string(body))
-        SearchControls.snapshot(valid)
-        if valid {TextControls.selection(c.source).start} else {std.u64.MAX}
-    }
+priv fn find_cursor(mut f:FindBar,body:str) -> u64 needs {TextControls,Foundation,PickerHost} {
+    let c=PickerHost.context()
+    remove_highlights(c.source,c.page,c.background)
+    f.revision=""
+    if TextControls.composing(c.source) || !TextControls.equal(TextControls.string(c.source),ns(body)) {return std.u64.MAX}
+    f.revision=cocoa_text(Cocoa {raw:c.revision})
+    TextControls.selection(c.source).start
 }
 
-@export("fullbleed_find_apply")
-pub fn apply_result(plan:[u8]) {
-    provide {Mac,PickerHost,Foundation} {
-        if Mac.find_current() && cocoa_text(PickerHost.context().mode)!="read" {PickerHost.change(plan)}
-    }
+priv fn matches_current(f:FindBar) -> bool needs {TextControls,Foundation,PickerHost} {
+    let c=PickerHost.context()
+    !f.revision.is_empty() && !TextControls.composing(c.source) && f.revision==cocoa_text(Cocoa {raw:c.revision})
 }

@@ -33,7 +33,7 @@ priv fn capture_position(mut d:Document) needs {Mac} {
 
 priv fn present_editor(mut d:Document) needs {Mac} {
     let pos=d.position
-    Mac.load_editor(d.generation,d.source,d.path,pos.start,pos.length)
+    Mac.load_editor(d.generation,d.source,d.path,CocoaRange {start:pos.start,length:pos.length})
     // Drawing must establish the final TextKit geometry before scrolling.
     paint_document(mut d,true)
     let e=Mac.views()
@@ -77,14 +77,30 @@ priv fn html_name(path:str) -> str {
 priv fn editor_action(mut s:State,op:str,index:u64) needs {Mac,Foundation} {
     if op=="jump" {Mac.editor_jump(index);return}
     if op=="export" {Mac.export_page(html_name(s.doc.path));return}
-    if op=="print" {Mac.print_page();return}
+    if op=="print" {Mac.print_view(Mac.views().preview,0);return}
     if s.mode=="read" {
         s.mode="split"
         configure(mut s)
     }
-    if op=="undo" || op=="redo" {Mac.editor_history(op=="redo")}
-    else if op=="fence" {Mac.editor_language()}
-    else {Mac.editor_format(op)}
+    let e=Mac.views()
+    if op=="undo" || op=="redo" {
+        if e.history.raw==0 {return}
+        if op=="undo" {Mac.undo(e.history)} else {Mac.redo(e.history)}
+        return
+    }
+    if op=="fence" {Mac.picker_choose(Mac.selection(e.source).start);return}
+    Mac.editor_format(op)
+}
+
+@export("fullbleed_editor_format")
+pub fn format_active(command:[u8]) {
+    let op=std.text.from_utf8_slice(command) ?? return
+    provide {Foundation,EditorKit,Mac} {
+        let e=Mac.views()
+        let r=Mac.selection(e.source)
+        let body=cocoa_text(EditorKit.string(e.source))
+        if format_edit(body,r.start,r.length,op,"",false,0,0) is .Some(plan) {editor_apply(plan)}
+    }
 }
 
 test "HTML export follows the active document name" {

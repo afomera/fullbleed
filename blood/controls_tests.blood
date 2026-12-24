@@ -3,7 +3,7 @@ namespace fullbleed
 test "borrowed control handles and range arguments cross the Cocoa ABI" {
     provide {Foundation,PickerHost,TextControls,Anchors,LocationControls,Finder} {
         let c=PickerHost.context()
-        assert c.panel==0 && c.anchor==0 && c.quick==0
+        assert c.panel==0 && c.target==0 && c.quick==0
         assert c.input.raw!=0 && c.background.raw!=0
         assert cocoa_text(c.mode)=="split"
         let text=ns("🙂\n/t")
@@ -26,5 +26,24 @@ test "AppKit drawing rectangles use the native geometry layout" {
         let path=ScrollPaint.rounded(ScrollPaint.paths(),box,6.0,6.0)
         let r=ScrollPaint.bounds(path)
         assert r.x==box.x && r.y==box.y && r.w==box.w && r.h==box.h
+    }
+}
+
+test "Foundation fallback preserves UTF-16 captures, anchors and literal metacharacters" {
+    provide {SearchControls,Foundation} {
+        let text=ns("🎯\nRelease-12\nrelease-99")
+        let hits=FindBar {query:"^release-([0-9]+)",regex:true}
+        pattern_matches(mut hits,text)
+        assert hits.stride==4 && hits.length==8
+        assert hits.spans[0]==3 && hits.spans[1]==10 && hits.spans[2]==11 && hits.spans[3]==2
+        hits=FindBar {query:"^release-([0-9]+)",regex:true,exact:true}
+        pattern_matches(mut hits,text)
+        assert hits.length==4 && hits.spans[0]==14
+        hits=FindBar {query:"[Ä]"}
+        pattern_matches(mut hits,ns("abc [ä]"))
+        assert hits.length==2 && hits.spans[0]==4 && hits.spans[1]==3
+        hits=FindBar {query:"(",regex:true}
+        pattern_matches(mut hits,text)
+        assert hits.state.status=="Invalid regex"
     }
 }

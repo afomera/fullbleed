@@ -49,12 +49,10 @@ priv extern service Canvas {
     @objc("isEqual:") fn same(a:Cocoa,b:Cocoa) -> bool
     fn start(lines:Cocoa,index:u64) -> u64 = "fullbleed_start_line"
     fn find(lines:Cocoa,pos:u64) -> u64 = "fullbleed_find_line"
-    fn card_action(card:Cocoa,kind:Cocoa) -> Cocoa = "fullbleed_card_action"
-    fn glyph_action(view:Cocoa,i:u64) -> u64 = "fullbleed_glyph_action"
+    @objc("attribute:atIndex:effectiveRange:") fn attribute(text:Cocoa,key:Cocoa,i:u64,range:u64) -> Option<Cocoa>
+    @objc("image") fn attachment_image(attachment:Cocoa) -> Option<Cocoa>
     fn tone(name:Cocoa) -> Cocoa = "fullbleed_ink"
-    fn label(size:f64,mono:bool,ink:Cocoa,kern:f64) -> Cocoa = "fullbleed_label"
-    fn mono(size:f64) -> Cocoa = "fullbleed_mono"
-    fn symbol(name:Cocoa,title:Cocoa) -> Cocoa = "fullbleed_symbol"
+
 }
 
 priv fn paint_rect(x:f64,y:f64,w:f64,h:f64) -> CocoaRect {CocoaRect {x,y,w,h}}
@@ -83,7 +81,7 @@ priv fn paint_icon(icon:Cocoa,rect:CocoaRect) needs {Canvas,Foundation} {
 
 // A single index and baseline calculation serves both gutters. A newline
 // glyph (or the extra trailing fragment) uses the editor's standard font.
-priv fn paint_gutter(view:Cocoa,lines:Cocoa,visible:CocoaRange,body:CocoaRange,x:f64,z:f64,numbers:bool,highlight:bool,source:bool) needs {Canvas,Foundation} {
+priv fn paint_gutter(view:Cocoa,lines:Cocoa,visible:CocoaRange,body:CocoaRange,x:f64,z:f64,numbers:bool,highlight:bool,source:bool) needs {Canvas,Foundation,Typesetter} {
     if no_object(lines) || (!numbers && !highlight) {return}
     let text=Canvas.string(view)
     let length=Canvas.length(text)
@@ -94,10 +92,10 @@ priv fn paint_gutter(view:Cocoa,lines:Cocoa,visible:CocoaRange,body:CocoaRange,x
     let first=Canvas.find(lines,std.num.max(visible.start,body.start)-body.start)
     let current=if source {Canvas.find(lines,Canvas.selection(view).start)} else {std.u64.MAX}
     let end=std.num.min(visible.start+visible.length,body.start+body.length)
-    let offset=Canvas.baseline(layout,Canvas.mono(14.0))
-    let number_offset=Canvas.baseline(layout,Canvas.mono(12.0))
-    let normal=Canvas.label(12.0*z,true,tone("muted"),0.0)
-    let active=Canvas.label(12.0*z,true,tone("accent"),0.0)
+    let offset=Canvas.baseline(layout,text_font(14.0*z,0.0,true,false))
+    let number_offset=Canvas.baseline(layout,text_font(12.0*z,0.0,true,false))
+    let normal=label_attrs(12.0*z,true,tone("muted"),0.0)
+    let active=label_attrs(12.0*z,true,tone("accent"),0.0)
     for i in first..Canvas.length(lines)/8 {
         let pos=body.start+Canvas.start(lines,i)
         if pos>=end && !(source && (i==first || pos==length)) {break}
@@ -128,7 +126,7 @@ priv fn first_card(cards:Cocoa,count:u64,pos:u64) -> u64 needs {Canvas,Foundatio
     lo
 }
 
-priv fn paint_header(card:Cocoa,box:CocoaRect,buttons:[f64],copied:Cocoa,z:f64) needs {Canvas,Foundation} {
+priv fn paint_header(card:Cocoa,box:CocoaRect,buttons:[f64],copied:Cocoa,z:f64) needs {Canvas,Foundation,Typesetter,Gallery} {
     let shape=panel(box,12.0,tone("code"),tone("line"))
     if !flag_value(card,"opening") {
         Canvas.save(Canvas.context())
@@ -137,9 +135,9 @@ priv fn paint_header(card:Cocoa,box:CocoaRect,buttons:[f64],copied:Cocoa,z:f64) 
         Canvas.restore(Canvas.context())
         let badge=paint_rect(buttons[0],buttons[1],buttons[2],buttons[3])
         let _=panel(badge,7.0,tone("hover"),Canvas.alpha(tone("muted"),0.26))
-        let attrs=Canvas.label(12.0*z,false,tone("muted"),0.0)
+        let attrs=label_attrs(12.0*z,false,tone("muted"),0.0)
         if buttons[6]>0.0 {
-            let icon=Canvas.symbol(ns("doc.on.doc"),ns("Copy"))
+            let icon=text_symbol(ns("doc.on.doc"),ns("Copy"),"muted")
             paint_icon(icon,paint_rect(buttons[4]+2.0*z,buttons[5]+4.0*z,14.0*z,14.0*z))
             let title=if !no_object(copied) && Canvas.same(copied,value(card,"copy")) {"Copied"} else {"Copy"}
             Canvas.text(ns(title),CocoaPoint {x:buttons[4]+20.0*z,y:buttons[5]+3.0*z},attrs)
@@ -188,14 +186,11 @@ priv fn controls(view:Cocoa,card:Cocoa,box:CocoaRect,z:f64,visual:bool) -> Vec<f
     move buttons
 }
 
-@export("fullbleed_card_bounds")
-pub fn picker_card(view:Cocoa,card:Cocoa,z:f64) -> CocoaRect {
-    provide {Canvas,Foundation} {card_bounds(view,card,z)}
-}
-
-@export("fullbleed_badge_box")
-pub fn picker_badge(view:Cocoa,card:Cocoa,box:CocoaRect,z:f64) -> CocoaRect {
-    provide {Canvas,Foundation} {
+@export("fullbleed_badge_bounds")
+pub fn badge_bounds(view:Cocoa,card:Cocoa) -> CocoaRect {
+    provide {Canvas,Foundation,Mac} {
+        let z=Mac.views().zoom
+        let box=card_bounds(view,card,z)
         let buttons=controls(view,card,box,z,false)
         paint_rect(buttons[0],buttons[1],buttons[2],buttons[3])
     }
@@ -213,7 +208,7 @@ priv fn contains_point(box:CocoaRect,x:f64,y:f64) -> bool {
     x>=box.x && y>=box.y && x<box.x+box.w && y<box.y+box.h
 }
 
-priv fn glyph_hit(view:Cocoa,x:f64,y:f64) -> u64 needs {Canvas} {
+priv fn glyph_hit(view:Cocoa,x:f64,y:f64) -> u64 needs {Canvas,Foundation,Typesetter} {
     let origin=Canvas.origin(view)
     let pt=CocoaPoint {x:x-origin.x,y:y-origin.y}
     let layout=Canvas.layout(view)
@@ -224,10 +219,20 @@ priv fn glyph_hit(view:Cocoa,x:f64,y:f64) -> u64 needs {Canvas} {
     if i>=Canvas.length(Canvas.string(view)) {return 0}
     let box=Canvas.box(layout,CocoaRange {start:glyph,length:1},container)
     if !contains_point(box,pt.x,pt.y) {return 0}
-    Canvas.glyph_action(view,i)
+    let storage=Typesetter.storage(view)
+    let action=Canvas.attribute(storage,ns("FBAction"),i,0) ?? return 0
+    let title=Canvas.get(action,ns("zoom")) ?? return action.raw
+    if Canvas.length(title)==0 {return action.raw}
+    let attachment=Canvas.attribute(storage,Typesetter.keys().attachment,i,0) ?? return action.raw
+    let image=Canvas.attachment_image(attachment) ?? return action.raw
+    let enlarged=Foundation.dict(Foundation.dict_class())
+    Foundation.put(enlarged,ns("enlarge"),ns("kind"))
+    Foundation.put(enlarged,image,ns("image"))
+    Foundation.put(enlarged,title,ns("title"))
+    enlarged.raw
 }
 
-priv fn paint_card(view:Cocoa,card:Cocoa,box:CocoaRect,visible:CocoaRange,visual:bool,numbers:bool,copied:Cocoa,dark:bool,z:f64) needs {Canvas,Foundation} {
+priv fn paint_card(view:Cocoa,card:Cocoa,box:CocoaRect,visible:CocoaRange,visual:bool,numbers:bool,copied:Cocoa,dark:bool,z:f64) needs {Canvas,Foundation,Typesetter,Gallery} {
     let ink=Canvas.tone(value(card,"tone"))
     if !no_object(value(card,"alert")) {
         let rect=paint_rect(box.x+0.5,box.y+0.5,box.w-1.0,box.h-1.0)
@@ -244,7 +249,7 @@ priv fn paint_card(view:Cocoa,card:Cocoa,box:CocoaRect,visible:CocoaRange,visual
     }
 }
 
-priv fn walk_cards(view:Cocoa,rect:CocoaRect,z:f64,visual:bool,numbers:bool,copied:Cocoa,dark:bool,hit:Option<CocoaPoint>) -> u64 needs {Canvas,Foundation} {
+priv fn walk_cards(view:Cocoa,rect:CocoaRect,z:f64,visual:bool,numbers:bool,copied:Cocoa,dark:bool,hit:Option<CocoaPoint>) -> u64 needs {Canvas,Foundation,Typesetter,Gallery} {
     let cards=Canvas.cards(view) ?? return 0
     let count=Canvas.count(cards)
     let visible=characters(view,rect,z)
@@ -261,7 +266,12 @@ priv fn walk_cards(view:Cocoa,rect:CocoaRect,z:f64,visual:bool,numbers:bool,copi
             for j in 0..3 {
                 let n=j*4
                 let button=paint_rect(buttons[n],buttons[n+1],buttons[n+2],buttons[n+3])
-                if contains_point(button,pt.x,pt.y) {return Canvas.card_action(card,ns(kinds[j])).raw}
+                if contains_point(button,pt.x,pt.y) {
+                    let action=Foundation.dict(Foundation.dict_class())
+                    Foundation.put(action,ns(kinds[j]),ns("kind"))
+                    Foundation.put(action,card,ns("card"))
+                    return action.raw
+                }
             }
         } else {paint_card(view,card,box,visible,visual,numbers,copied,dark,z)}
     }
@@ -272,7 +282,7 @@ priv fn walk_cards(view:Cocoa,rect:CocoaRect,z:f64,visual:bool,numbers:bool,copi
 pub fn background(view:Cocoa,rect:CocoaRect,source:bool,starts:u64,visual:bool,pref_id:u64,copy_id:u64,dark:bool,z:f64) {
     if pref_id==0 {return}
     let prefs=Cocoa {raw:pref_id}
-    provide {Canvas,Foundation} {
+    provide {Canvas,Foundation,Typesetter,Gallery} {
         if source {
             let visible=characters(view,Canvas.visible(view),z)
             let body=CocoaRange {length:Canvas.length(Canvas.string(view))}
@@ -286,7 +296,7 @@ pub fn background(view:Cocoa,rect:CocoaRect,source:bool,starts:u64,visual:bool,p
 
 @export("fullbleed_hit")
 pub fn hit_test(view:Cocoa,x:f64,y:f64,z:f64,visual:bool) -> u64 {
-    provide {Canvas,Foundation} {
+    provide {Canvas,Foundation,Typesetter,Gallery} {
         if Canvas.length(Canvas.string(view))==0 {return 0}
         let rect=paint_rect(0.0,y,Canvas.bounds(view).w,1.0)
         let hit=walk_cards(view,rect,z,visual,false,Cocoa {},false,.Some(CocoaPoint {x,y}))

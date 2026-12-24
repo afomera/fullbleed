@@ -9,7 +9,15 @@ priv struct EditorSurfaces {
     editor:Cocoa
     reader:Cocoa
     window:Cocoa
+    history:Cocoa
+    managers:Cocoa
+    cache:Cocoa
+    panel:Cocoa
+    prefs:Cocoa
     tab:u64
+    zoom:f64
+    visual:bool
+    start:bool
 }
 
 priv extern service Editor {
@@ -77,43 +85,40 @@ priv fn scrolling(scroll:Cocoa,horizontal:bool) needs {Editor} {
     Editor.auto_hide(scroll,true)
 }
 
-@export("fullbleed_setup_text")
-pub fn setup_text(scroll:Cocoa,text:Cocoa,scroller:Cocoa,delegate:Cocoa,source:bool) {
-    provide {Editor,Canvas} {
-        Editor.layered(scroll,true)
-        Editor.auto_insets(scroll,false)
-        Editor.scroller(scroll,scroller)
-        scrolling(scroll,false)
-        Editor.border(scroll,0)
-        Editor.draws(scroll,true)
-        let size=Editor.size(scroll)
-        Editor.resize(text,size)
-        Editor.source(text,source)
-        Editor.delegate(text,delegate)
-        Editor.resize_y(text,true)
-        Editor.resize_x(text,false)
-        Editor.minimum(text,CocoaSize {h:size.h})
-        Editor.maximum(text,CocoaSize {w:text_extent,h:text_extent})
-        Editor.autoresize(text,width_sizable)
-        let container=Canvas.container(text)
-        Editor.container_size(container,CocoaSize {w:size.w,h:text_extent})
-        Editor.track(container,true)
-        Editor.padding(container,0.0)
-        // The Markdown editor owns replacements and undo in both panes.
-        Editor.rich(text,false)
-        Editor.graphics(text,false)
-        Editor.undo(text,false)
-        Editor.quotes(text,false)
-        Editor.dashes(text,false)
-        Editor.replacements(text,false)
-        Editor.corrections(text,false)
-        Editor.links(text,false)
-        Editor.find_bar(text,true)
-        Editor.font_panel(text,false)
-        Editor.draws(text,true)
-        Editor.document(scroll,text)
-        Editor.observe(Editor.content(scroll),true)
-    }
+priv fn setup_text(scroll:Cocoa,text:Cocoa,scroller:Cocoa,delegate:Cocoa,source:bool) needs {Editor,Canvas} {
+    Editor.layered(scroll,true)
+    Editor.auto_insets(scroll,false)
+    Editor.scroller(scroll,scroller)
+    scrolling(scroll,false)
+    Editor.border(scroll,0)
+    Editor.draws(scroll,true)
+    let size=Editor.size(scroll)
+    Editor.resize(text,size)
+    Editor.source(text,source)
+    Editor.delegate(text,delegate)
+    Editor.resize_y(text,true)
+    Editor.resize_x(text,false)
+    Editor.minimum(text,CocoaSize {h:size.h})
+    Editor.maximum(text,CocoaSize {w:text_extent,h:text_extent})
+    Editor.autoresize(text,width_sizable)
+    let container=Canvas.container(text)
+    Editor.container_size(container,CocoaSize {w:size.w,h:text_extent})
+    Editor.track(container,true)
+    Editor.padding(container,0.0)
+    // The Markdown editor owns replacements and undo in both panes.
+    Editor.rich(text,false)
+    Editor.graphics(text,false)
+    Editor.undo(text,false)
+    Editor.quotes(text,false)
+    Editor.dashes(text,false)
+    Editor.replacements(text,false)
+    Editor.corrections(text,false)
+    Editor.links(text,false)
+    Editor.find_bar(text,true)
+    Editor.font_panel(text,false)
+    Editor.draws(text,true)
+    Editor.document(scroll,text)
+    Editor.observe(Editor.content(scroll),true)
 }
 
 priv fn clip_bounds(scroll:Cocoa) -> CocoaRect needs {Canvas,Editor} {
@@ -157,25 +162,22 @@ pub fn configure_views(prefs:Cocoa,detached:Cocoa,entering:bool,visual:bool,gutt
     }
 }
 
-@export("fullbleed_zoom_view")
-pub fn zoom_view(panel:Cocoa,scroll:Cocoa,image:Cocoa,title:Cocoa) {
-    provide {Canvas,Typesetter,Editor,Foundation} {
-        Editor.title(panel,title)
-        Editor.background(scroll,tone("code"))
-        scrolling(scroll,true)
-        let size=Typesetter.size(image)
-        let viewport=Editor.size(scroll)
-        let fit:Vec<f64> =Vec.filled(5,0.0)
-        fit_picture(mut fit,size.w,size.h,viewport.w,viewport.h)
-        Editor.magnify(scroll,true)
-        Editor.min_zoom(scroll,fit[2])
-        Editor.max_zoom(scroll,fit[3])
-        let view=Editor.image(Editor.image_view(),image)
-        Editor.resize(view,CocoaSize {w:fit[0],h:fit[1]})
-        Editor.scale(view,3)
-        Editor.document(scroll,view)
-        Editor.set_content(panel,scroll)
-        Editor.zoom(scroll,fit[4])
-        Editor.show(panel,0)
-    }
+priv fn zoom_view(panel:Cocoa,scroll:Cocoa,image:Cocoa,title:Cocoa) needs {Canvas,Typesetter,Editor,Foundation} {
+    Editor.title(panel,title)
+    Editor.background(scroll,tone("code"))
+    scrolling(scroll,true)
+    let size=Typesetter.size(image)
+    let viewport=Editor.size(scroll)
+    let fit:Vec<f64> =Vec.filled(5,0.0)
+    fit_picture(mut fit,size.w,size.h,viewport.w,viewport.h)
+    Editor.magnify(scroll,true)
+    Editor.min_zoom(scroll,fit[2])
+    Editor.max_zoom(scroll,fit[3])
+    let view=Editor.image(Editor.image_view(),image)
+    Editor.resize(view,CocoaSize {w:fit[0],h:fit[1]})
+    Editor.scale(view,3)
+    Editor.document(scroll,view)
+    Editor.set_content(panel,scroll)
+    Editor.zoom(scroll,fit[4])
+    Editor.show(panel,0)
 }

@@ -1,0 +1,201 @@
+namespace fullbleed
+
+// Cocoa retains the live windows, views and per-tab undo managers. Every
+// direct call below borrows them only for the current main-thread event.
+priv extern service EditorHost {
+    fn views() -> EditorSurfaces = "fullbleed_views"
+    fn syntax(lang:[u8],text:[u8]) -> u64 = "fb_syntax"
+    @objc("length") fn units(s:Cocoa) -> u64
+    @objc_class("NSScrollView") fn scrolls() -> Cocoa
+    @objc_class("NativeText") fn texts() -> Cocoa
+    @objc_class("EditorScroller") fn bars() -> Cocoa
+    @objc("initWithFrame:") fn frame(obj:Cocoa,move rect:CocoaRect) -> Cocoa
+    @objc("makeFirstResponder:") fn focus(window:Cocoa,view:u64) -> bool
+    @objc("setString:") fn replace(view:Cocoa,body:Cocoa)
+    @objc_class("NSUndoManager") fn managers() -> Cocoa
+    @objc("setGroupsByEvent:") fn group(manager:Cocoa,yes:bool)
+    @objc("setLevelsOfUndo:") fn depth(manager:Cocoa,n:u64)
+    @objc_class("NSPanel") fn panels() -> Cocoa
+    @objc("initWithContentRect:styleMask:backing:defer:") fn panel(obj:Cocoa,move rect:CocoaRect,mask:u64,backing:u64,wait:bool) -> Cocoa
+    @objc("setReleasedWhenClosed:") fn release_on_close(window:Cocoa,yes:bool)
+    @objc("center") fn center(window:Cocoa)
+    @objc("setAppearance:") fn appearance(window:Cocoa,style:u64)
+    @objc_class("NSMutableArray") fn arrays() -> Cocoa
+    @objc_class("NSString") fn strings() -> Cocoa
+    @objc("initWithBytesNoCopy:length:encoding:freeWhenDone:") fn string(obj:Cocoa,bytes:u64,n:u64,encoding:u64,free:bool) -> Option<Cocoa>
+    @objc("setObject:forKey:cost:") fn cache(cache:Cocoa,value:Cocoa,key:Cocoa,cost:u64)
+    fn length(bytes:u64) -> u64 = "strlen"
+    fn keep_panel(panel:Cocoa) = "fullbleed_keep_panel"
+    fn write_html(url:Cocoa) = "fullbleed_write_html"
+    fn begin(tab:Cocoa,path:Cocoa,manager:Cocoa) = "fullbleed_begin_tab"
+}
+
+priv fn framed(cls:Cocoa,r:CocoaRect) -> Cocoa needs {Foundation,EditorHost} {
+    Foundation.pool(EditorHost.frame(Foundation.alloc(cls),r))
+}
+
+@export("fullbleed_make_editor")
+pub fn make_editor(delegate:Cocoa,source:bool) -> Cocoa {
+    provide {Canvas,EditorHost,Foundation,Editor} {
+        let scroll=framed(EditorHost.scrolls(),CocoaRect {w:600.0,h:700.0})
+        let text=framed(EditorHost.texts(),Canvas.bounds(scroll))
+        let bar=framed(EditorHost.bars(),CocoaRect {w:15.0,h:200.0})
+        setup_text(scroll,text,bar,delegate,source)
+        scroll
+    }
+}
+
+@export("focusEditor")
+pub fn focus_editor() {
+    provide {Mac,Editor,EditorKit,EditorHost} {
+        let e=Mac.views()
+        if e.start {
+            let _=EditorHost.focus(e.window,0)
+            return
+        }
+        let text=if Editor.hidden(e.editor) {e.preview} else {e.source}
+        if EditorKit.window(text) is .Some(window) {
+            let _=EditorHost.focus(window,text.raw)
+        }
+    }
+}
+
+priv fn index_source(view:Cocoa,manager:Cocoa,previous:u64) -> Cocoa needs {EditorKit,Foundation} {
+    // NSTextView.string may mutate on the next edit. Snapshot before
+    // comparing UTF-16 boundaries and publishing a new revision to agents.
+    let body=Foundation.pool(EditorKit.snapshot(EditorKit.string(view)))
+    EditorKit.index(view,EditorKit.index_lines(body,previous,manager.raw))
+    EditorKit.commit_source(body)
+    body
+}
+
+priv fn cursor_position(view:Cocoa,pos:u64) -> CocoaRange needs {EditorKit} {
+    let lines=EditorKit.starts(view) ?? return CocoaRange {}
+    let line=EditorKit.find(lines,pos)
+    CocoaRange {start:line,length:pos-EditorKit.start(lines,line)}
+}
+
+@export("gutterWidth")
+pub fn gutter_width() -> f64 {
+    provide {Mac,EditorKit,Canvas,Foundation} {
+        let e=Mac.views()
+        if !flag_value(e.prefs,"numbers") {return 20.0*e.zoom}
+        let count=if EditorKit.starts(e.source) is .Some(lines) {Canvas.length(lines)/8} else {0u64}
+        let digits=std.num.max(2u64,"$count".len())
+        (34.0+7.0*digits.to_f64())*e.zoom
+    }
+}
+
+@export("fullbleed_load_editor")
+pub fn load_editor(tab:u64,body:[u8],path:[u8],move selection:CocoaRange) {
+    provide {Foundation,EditorHost,EditorKit,Mac} {
+        let e=Mac.views()
+        let key=Foundation.number(Foundation.number_class(),tab)
+        let manager=Foundation.get(e.managers,key) ?? {
+            let fresh=temporary(EditorHost.managers())
+            EditorHost.group(fresh,false)
+            EditorHost.depth(fresh,250)
+            Foundation.put(e.managers,fresh,key)
+            fresh
+        }
+        Mac.picker_close()
+        EditorHost.begin(key,Foundation.string(path),manager)
+        EditorHost.replace(e.source,Foundation.string(body))
+        let current=index_source(e.source,manager,0)
+        EditorKit.select(e.source,clipped_range(selection,EditorKit.length(current)))
+        EditorKit.invalidate(e.source,true)
+        Mac.updating(false)
+        Mac.focus_editor()
+    }
+}
+
+@export("fullbleed_editor_forget")
+pub fn forget_editor(tab:u64) {
+    provide {Foundation,Mac} {
+        let e=Mac.views()
+        Foundation.remove(e.managers,Foundation.number(Foundation.number_class(),tab))
+        if tab==e.tab {Mac.clear_generation()}
+    }
+}
+
+priv fn editor_apply(change:Change) needs {Mac,Foundation} {
+    Mac.editor_event(ns("edit"),CocoaRange {start:change.start,length:change.length},
+        ns(change.text).raw,CocoaRange {start:change.caret,length:change.selected})
+}
+
+priv fn editor_select(range:CocoaRange,reveal:bool) needs {Mac,Foundation} {
+    Mac.editor_event(ns(if reveal {"reveal"} else {"select"}),range,0,CocoaRange {})
+}
+
+priv fn reveal_preview() needs {Mac} {
+    let preview=Mac.views().preview
+    Mac.reveal_view(preview,Mac.selection(preview))
+}
+
+@export("fullbleed_editor_jump")
+pub fn editor_jump(line:u64) {
+    provide {Canvas,EditorKit,Typesetter,Mac,Foundation} {
+        let e=Mac.views()
+        let lines=EditorKit.starts(e.source) ?? return
+        let i=std.num.min(Canvas.length(lines)/8,std.num.max(1u64,line))
+        if i==0 {return}
+        let r=CocoaRange {start:Canvas.start(lines,i-1)}
+        editor_select(r,true)
+        let total=Canvas.length(Canvas.string(e.preview))
+        Mac.reveal_view(e.preview,clipped_range(Typesetter.preview_range(r),total))
+    }
+}
+
+@export("fullbleed_export_page")
+pub fn export_page(name:[u8]) {
+    provide {Foundation,EditorHost} {
+        let panel=Foundation.save(Foundation.save_class())
+        Foundation.name(panel,Foundation.string(name))
+        if Foundation.modal(panel)==1 && Foundation.location(panel) is .Some(url) {
+            EditorHost.write_html(url)
+        }
+    }
+}
+
+priv fn preview_hit(view:Cocoa,point:CocoaPoint) -> u64 needs {Mac} {
+    let e=Mac.views()
+    Mac.hit(view,point.x,point.y,e.zoom,e.visual)
+}
+
+priv fn show_image(image:Cocoa,title:Cocoa) needs {Editor,EditorHost,Foundation,Canvas,Mac,Typesetter} {
+    let e=Mac.views()
+    let panel=e.panel
+    if panel.raw==0 {
+        // Titled, closable and resizable. Reuse this panel after closing.
+        let frame=CocoaRect {w:840.0,h:540.0}
+        panel=Foundation.pool(EditorHost.panel(Foundation.alloc(EditorHost.panels()),frame,11,2,false))
+        EditorHost.release_on_close(panel,false)
+        Editor.minimum(panel,CocoaSize {w:300.0,h:240.0})
+        EditorHost.center(panel)
+        EditorHost.keep_panel(panel)
+    }
+    let style=Foundation.style_of(e.window) ?? Cocoa {}
+    EditorHost.appearance(panel,style.raw)
+    let scroll=framed(EditorHost.scrolls(),Canvas.bounds(Editor.content(panel)))
+    zoom_view(panel,scroll,image,title)
+}
+
+@export("syntaxRuns")
+pub fn exported_syntax_runs(lang:Cocoa,text:Cocoa) -> Cocoa {
+    provide {EditorHost,Foundation} {syntax_runs(lang,text)}
+}
+
+priv fn syntax_runs(lang:Cocoa,text:Cocoa) -> Cocoa needs {EditorHost,Foundation} {
+    let cache=EditorHost.views().cache
+    let key=temporary(EditorHost.arrays())
+    Foundation.append(key,lang)
+    Foundation.append(key,text)
+    if Foundation.get(cache,key) is .Some(runs) {return runs}
+    let raw=EditorHost.syntax(cocoa_text(lang),cocoa_text(text))
+    if raw==0 {return Cocoa {}}
+    // The grammar engine transfers malloc-owned UTF-8 to NSString.
+    let obj=Foundation.alloc(EditorHost.strings())
+    let value=Foundation.pool(EditorHost.string(obj,raw,EditorHost.length(raw),4,true) ?? return Cocoa {})
+    EditorHost.cache(cache,value,key,(EditorHost.units(text)+EditorHost.units(value))*2)
+    value
+}

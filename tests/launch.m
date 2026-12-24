@@ -98,7 +98,7 @@ static BOOL filmLanguages(int step){
     NSString *key=keys[index],*s=sourceText.string;
     BOOL selecting=n && n<=key.length+1;
     if(step%2){
-        if(selecting && (!picker.anchor || ![languageSnapshot[@"choice"] length])){fprintf(stderr,"TEST FAIL empty filter\n");return YES;}
+        if(selecting && (!picker[@"anchor"] || ![languageSnapshot[@"choice"] length])){fprintf(stderr,"TEST FAIL empty filter\n");return YES;}
         if(!selecting && n && ![s containsString:[@"```" stringByAppendingString:key]]){
             fprintf(stderr,"TEST FAIL missing language %s\n",key.UTF8String);return YES;
         }

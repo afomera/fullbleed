@@ -169,7 +169,7 @@ priv struct State {
     settings_raise:bool=false
     settings_search:bool=false
     settings_down:bool=false
-    settings_status:str=""
+    copied_until:u64=0
     handler:u64=0
     access:u64=0
     settings_actions:Vec<Action> = []

@@ -21,6 +21,7 @@ priv extern service EditorKit {
     @objc("beginUndoGrouping") fn begin(manager:Cocoa)
     @objc("endUndoGrouping") fn end(manager:Cocoa)
     @objc("objectForKey:") fn lookup(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
+    @objc("rangeValue") fn range(obj:Cocoa) -> CocoaRange
     @objc("unsignedIntegerValue") fn number(obj:Cocoa) -> u64
     @objc_class("NSMutableDictionary") fn dict_class() -> Cocoa
     @objc("dictionary") fn dict(cls:Cocoa) -> Cocoa
@@ -30,12 +31,16 @@ priv extern service EditorKit {
     @objc("setNeedsDisplay:") fn invalidate(view:Cocoa,dirty:bool)
     fn register(move range:CocoaRange,old:Cocoa,move selection:CocoaRange) = "fullbleed_register_edit"
     fn updating(value:bool) = "fullbleed_updating"
-    fn reindex(undo:bool) -> Cocoa = "fullbleed_reindex"
-    fn cursor(pos:u64) -> CocoaRange = "fullbleed_line_column"
-    fn quick() = "fullbleed_update_quick"
+    fn index_lines(body:Cocoa,previous:u64,manager:u64) -> Cocoa = "fullbleed_index_lines"
+    fn start(lines:Cocoa,index:u64) -> u64 = "fullbleed_start_line"
+    fn find(lines:Cocoa,pos:u64) -> u64 = "fullbleed_find_line"
+    fn choose(pos:u64) = "fullbleed_picker_choose"
+    fn commit_source(text:Cocoa) = "fullbleed_commit_source"
+    @objc("starts") fn starts(view:Cocoa) -> Option<Cocoa>
+    @objc("setStarts:") fn index(view:Cocoa,starts:Cocoa)
+    @objc("copy") fn snapshot(obj:Cocoa) -> Cocoa
+    fn quick() = "updateQuick"
     fn draw() = "fullbleed_redraw"
-    fn click_image(key:Cocoa) = "fullbleed_click_image"
-    fn language(start:u64) = "fullbleed_choose_language"
     fn link(url:Cocoa) = "fullbleed_open_link"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
 }
@@ -46,6 +51,7 @@ priv struct EditorViews {
     page:Cocoa
     history:Cocoa
     generation:Cocoa
+    previous:u64
     visible:bool
     visual:bool
     fresh:bool
@@ -76,8 +82,8 @@ priv fn post_editor(v:EditorViews,op:str,text:Cocoa,line:u64,column:u64) needs {
 }
 
 priv fn editor_notice(v:EditorViews,changed:bool,undo:bool) needs {EditorKit,Foundation} {
-    let text=if changed {EditorKit.reindex(undo)} else {Cocoa {}}
-    let pos=EditorKit.cursor(EditorKit.selected(v.source).start)
+    let text=if changed {index_source(v.source,v.history,if undo {v.previous} else {0})} else {Cocoa {}}
+    let pos=cursor_position(v.source,EditorKit.selected(v.source).start)
     EditorKit.invalidate(v.source,true)
     post_editor(v,if changed {"change"} else {"cursor"},text,pos.start+1,pos.length+1)
 }
@@ -164,19 +170,19 @@ priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans
     edit_text(v,raw,input,CocoaRange {start:raw.start+length},mut draft)
 }
 
-priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation,Pictures,std.sys.Fs} {
     let kind=cocoa_text(EditorKit.lookup(action,ns("kind")) ?? Cocoa {})
     let arg=EditorKit.lookup(action,ns("arg")) ?? ns("")
     let start=if EditorKit.lookup(action,ns("start")) is .Some(n) {EditorKit.number(n)} else {0u64}
     match kind {
-        "image" => {EditorKit.click_image(arg);EditorKit.draw()}
+        "image" => {let _=document_picture(arg,Cocoa {},true);EditorKit.draw()}
         "details" => post_editor(v,"disclosure",Cocoa {},start,0)
         "task" => {
             if v.fresh && start<EditorKit.length(EditorKit.string(v.source)) {
                 edit_text(v,CocoaRange {start,length:1},arg,EditorKit.selected(v.source),mut draft)
             }
         }
-        "language" => EditorKit.language(start)
+        "language" => EditorKit.choose(start)
         "anchor" => post_editor(v,"anchor",arg,0,0)
         "link" => EditorKit.link(arg)
         _ => {
@@ -190,18 +196,26 @@ priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences
 pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange,source:Cocoa,shown:Cocoa,
     manager:u64,previous:u64,generation:Cocoa,visible:bool,visual:bool,fresh:bool,mut draft:[u64],spans:[u64],fences:[u64]) {
     if draft.len()!=3 {return}
-    let v=EditorViews {source,page:shown,history:Cocoa {raw:manager},generation,visible,visual,fresh}
+    let v=EditorViews {source,page:shown,history:Cocoa {raw:manager},generation,previous,visible,visual,fresh}
     let arg=Cocoa {raw:payload}
-    provide {EditorKit,Foundation} {
+    provide {EditorKit,Foundation,Pictures,std.sys.SystemFs} {
         let name=cocoa_text(op)
         match name {
+            "write" | "writePreview" => {
+                let target=if name=="writePreview" {translated_range(r,spans,fences,true)} else {r}
+                select_text(v,target,true,spans,fences)
+                post_editor(v,"write",Cocoa {},0,0)
+            }
             "reveal" | "select" => select_text(v,r,name=="reveal",spans,fences)
             "edit" => edit_text(v,r,arg,after,mut draft)
             "input" => type_visual(v,r,arg,mut draft,spans,fences)
             "hit" => {if payload!=0 {editor_hit(v,arg,mut draft,spans,fences)}}
             "exit" => {
                 let source=cocoa_text(EditorKit.string(v.source))
-                if exit_fence(source,r.start+r.length,after.start) is .Some(change) {
+                let range=EditorKit.lookup(arg,ns("source")) ?? return
+                let body=EditorKit.range(range)
+                let fence=EditorKit.lookup(arg,ns("fence")) ?? return
+                if exit_fence(source,body.start+body.length,EditorKit.number(fence)) is .Some(change) {
                     draft[diagram_slot]=no_fence
                     apply_visual(v,change,change.text.is_empty(),true,mut draft,spans,fences)
                 }

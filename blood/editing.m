@@ -1,40 +1,22 @@
 extern void fullbleed_editor_event(NSString *,NSRange,id,NSRange,NSTextView *,NSTextView *,NSUndoManager *,
     NSString *,NSNumber *,bool,bool,bool,Key *,size_t,const Key *,size_t,const Key *,size_t);
-static void editorEvent(NSString *op,NSRange r,id value,NSRange after){
+void editorEvent(NSString *op,NSRange r,id value,NSRange after){
     if(updating || !generation)return;
     fullbleed_editor_event(op,r,value,after,sourceText,pageText,history,lastSource,generation,
         !sourceScroll.hidden,visual(),page!=nil,visualDraft,DraftCount,DISPLAY_SPANS);
 }
 static const NSRange caret={0,0};
-static void selectSource(NSRange r,BOOL reveal){editorEvent(reveal?@"reveal":@"select",r,nil,caret);}
-static void edit(NSRange r,NSString *text,NSRange selected){editorEvent(@"edit",r,text,selected);}
-static void insertAt(NSRange r,NSString *text){edit(r,text,NSMakeRange(r.location+text.length,0));}
-static void exitBlock(NSDictionary *card){
-    editorEvent(@"exit",[card[@"source"] rangeValue],nil,NSMakeRange([card[@"fence"] unsignedIntegerValue],0));
-}
-static void hit(NSDictionary *action){editorEvent(@"hit",caret,action,caret);}
 void fullbleed_register_edit(NSRange r,NSString *old,NSRange selection){
-    [history registerUndoWithTarget:sourceText handler:^(NativeText *target){edit(r,old,selection);}];
+    [history registerUndoWithTarget:sourceText handler:^(NativeText *target){editorEvent(@"edit",r,old,selection);}];
 }
 void fullbleed_updating(bool value){updating=value;}
-NSString *fullbleed_reindex(bool undo){
-    indexLines(undo);
+void fullbleed_commit_source(NSString *text){
+    lastSource=text;
     revision=NSUUID.UUID.UUIDString;
     page=nil;
-    return lastSource;
 }
-void fullbleed_update_quick(void){updateQuick();}
 void fullbleed_redraw(void){drawPage();}
-void fullbleed_choose_language(Key start){chooseLanguage(start);}
 void fullbleed_open_link(NSString *url){external([NSURL URLWithString:url]);}
-void fullbleed_click_image(NSString *url){
-    FBPictureSlot result={0};
-    documentPicture(&result,url,@"",YES);
-}
-NSRange fullbleed_line_column(Key pos){
-    Key line=lineAt(pos);
-    return NSMakeRange(line,pos-startOfLine(sourceText.starts,line));
-}
 @interface EditorDelegate:NSObject<NSTextViewDelegate>
 @end
 static EditorDelegate *editorDelegate;
@@ -60,7 +42,3 @@ static EditorDelegate *editorDelegate;
 @end
 
 #include "picker.m"
-
-void fullbleed_editor_history(bool redo){if(redo)[history redo];else [history undo];}
-void fullbleed_editor_language(void){chooseLanguage(sourceText.selectedRange.location);}
-void fullbleed_editor_format(STR(op)){formatSelection(sourceText.selectedRange,READ(op),@"",NO,0,0);}

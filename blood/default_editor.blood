@@ -1,0 +1,50 @@
+namespace fullbleed
+
+// Resolve the declared Markdown type even when the extension currently
+// maps to a dynamic identifier. Launch Services completes asynchronously.
+priv extern service DefaultEditor {
+    @objc("isDynamic") fn dynamic(kind:Cocoa) -> bool
+    @objc("identifier") fn identifier(kind:Cocoa) -> Cocoa
+    @objc("typeWithIdentifier:") fn named(cls:Cocoa,name:Cocoa) -> Option<Cocoa>
+    @objc("URLForApplicationToOpenContentType:") fn handler(ws:Cocoa,kind:Cocoa) -> Option<Cocoa>
+    @objc("URLByResolvingSymlinksInPath") fn resolve(url:Cocoa) -> Cocoa
+    @objc_class("NSBundle") fn bundles() -> Cocoa
+    @objc("mainBundle") fn bundle(cls:Cocoa) -> Cocoa
+    @objc("bundleURL") fn url(bundle:Cocoa) -> Cocoa
+    fn set(kind:Cocoa,app:Cocoa) = "fullbleed_make_default"
+}
+
+priv fn markdown_type() -> Option<Cocoa> needs {DefaultEditor,Finder,Foundation} {
+    let cls=Finder.uniform_type()
+    let name=ns("net.daringfireball.markdown")
+    if Finder.file_type(cls,ns("md")) is .Some(kind) {
+        if !DefaultEditor.dynamic(kind) && Foundation.equal(DefaultEditor.identifier(kind),name) {return .Some(kind)}
+    }
+    DefaultEditor.named(cls,name)
+}
+
+priv fn app_url() -> Cocoa needs {DefaultEditor} {
+    DefaultEditor.url(DefaultEditor.bundle(DefaultEditor.bundles()))
+}
+
+priv fn default_status() -> u64 needs {DefaultEditor,Finder,Foundation} {
+    let kind=markdown_type() ?? return 0
+    let app=DefaultEditor.handler(Foundation.workspace(Foundation.workspace_class()),kind) ?? return 1
+    if Foundation.equal(DefaultEditor.resolve(app),DefaultEditor.resolve(app_url())) {2} else {1}
+}
+
+@export("fullbleed_settings_access")
+pub fn settings_access() {
+    provide {Mac,Foundation,DefaultEditor,Finder} {
+        let event=Foundation.dict(Foundation.dict_class())
+        Foundation.put(event,ns("settingsAccess"),ns("op"))
+        put_number(event,"line",Mac.access_level())
+        put_number(event,"column",default_status())
+        Mac.enqueue(event)
+    }
+}
+
+priv fn make_default() needs {Mac,Foundation,DefaultEditor,Finder} {
+    if Mac.testing() {return}
+    if markdown_type() is .Some(kind) {DefaultEditor.set(kind,app_url())}
+}

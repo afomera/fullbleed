@@ -105,3 +105,7 @@ pub fn probe_bindings(state:Cocoa,window:Cocoa,op:Cocoa) {
         if !error.is_empty() {std.sys.Stdio.eprintln("TEST FAIL $error")}
     }
 }
+
+priv fn settings_host_probe(host:u64) needs {Mac} {
+    Mac.snapshot("{\"op\":\"settingsHost\",\"host\":$host}")
+}

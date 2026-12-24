@@ -4,15 +4,21 @@ priv extern service Mac {
     fn quick_pointer(x:f64,y:f64,grid:bool,commit:bool) = "fullbleed_quick_pointer"
     fn folder_command(op:[u8],path:[u8]) = "fullbleed_folder_command"
     fn editor_page(tab:u64,payload:[u8]) -> bool = "fullbleed_editor_page"
-    fn editor_reveal() = "fullbleed_editor_reveal"
     fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"
-    fn editor_forget(id:u64) = "fullbleed_editor_forget"
+    fn editor_event(op:Cocoa,move range:CocoaRange,payload:u64,move after:CocoaRange) = "editorEvent"
+    fn load_editor(tab:u64,body:[u8],path:[u8],move selection:CocoaRange) = "fullbleed_load_editor"
+    fn editor_forget(tab:u64) = "fullbleed_editor_forget"
     fn editor_jump(line:u64) = "fullbleed_editor_jump"
-    fn editor_history(redo:bool) = "fullbleed_editor_history"
-    fn editor_format(op:[u8]) = "fullbleed_editor_format"
-    fn editor_language() = "fullbleed_editor_language"
     fn export_page(name:[u8]) = "fullbleed_export_page"
-    fn print_page() = "fullbleed_print_page"
+    fn editor_format(op:[u8]) = "fullbleed_editor_format"
+    fn picker_close() = "fullbleed_picker_close"
+    fn picker_choose(pos:u64) = "fullbleed_picker_choose"
+    fn hit(view:Cocoa,x:f64,y:f64,z:f64,visual:bool) -> u64 = "fullbleed_hit"
+    fn clear_generation() = "fullbleed_clear_generation"
+    @objc("undo") fn undo(manager:Cocoa)
+    @objc("redo") fn redo(manager:Cocoa)
+    @objc("print:") fn print_view(view:Cocoa,sender:u64)
+    @objc("scrollRangeToVisible:") fn reveal_view(view:Cocoa,move range:CocoaRange)
     fn views() -> EditorSurfaces = "fullbleed_views"
     fn updating(value:bool) = "fullbleed_updating"
     @objc("selectedRange") fn selection(view:Cocoa) -> CocoaRange
@@ -23,20 +29,12 @@ priv extern service Mac {
     @objc("layoutManager") fn manager(view:Cocoa) -> Cocoa
     @objc("textContainer") fn container(view:Cocoa) -> Cocoa
     @objc("scrollToPoint:") fn scroll(clip:Cocoa,move pt:CocoaPoint)
-    fn load_editor(id:u64,body:[u8],path:[u8],start:u64,length:u64) = "fullbleed_load_editor"
     fn find_focus(open:bool) -> u64 = "fullbleed_find_focus"
-    fn find_begin(body:[u8]) -> u64 = "fullbleed_find_begin"
-    fn find_current() -> bool = "fullbleed_find_current"
-    fn find_apply(plan:[u8]) = "fullbleed_find_apply"
-    fn find_pattern(query:[u8],exact:bool,regex:bool) -> u64 = "fullbleed_find_pattern"
-    fn find_size() -> u64 = "fullbleed_find_size"
-    fn find_read(mut spans:[u64]) = "fullbleed_find_read"
     fn find_show(spans:[u64],stride:u64,index:u64,marks:bool,preview:bool) = "fullbleed_find_show"
     fn copy_json(bytes:[u8]) -> u64 = "fullbleed_copy_json"
     fn agent_listener() -> i32 = "fullbleed_agent_listener"
     fn agent_epoch() -> u64 = "fullbleed_agent_epoch"
     fn agent_draft() -> AgentDraft = "fullbleed_agent_draft"
-    fn agent_apply(move range:CocoaRange,text:Cocoa,move selected:CocoaRange) = "fullbleed_agent_apply"
     fn local_themes() -> Cocoa = "fullbleed_local_themes"
     fn gallery() -> u64 = "fullbleed_gallery"
     fn dark() -> bool = "fullbleed_is_dark"
@@ -45,30 +43,25 @@ priv extern service Mac {
     fn theme_folder() -> Cocoa = "fullbleed_theme_folder"
     fn prepare(bridge:Cocoa,testing:bool) -> Cocoa = "fullbleed_prepare"
     fn start(host:u64,setup:Cocoa,folder:Cocoa) -> Cocoa = "fullbleed_start"
-    fn picker_catalog() -> u64 = "fullbleed_picker_catalog"
-    fn picker_icon(host:u64,alias:[u8]) -> u64 = "fullbleed_picker_icon"
     fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
     fn picker_host(host:u64) = "fullbleed_picker_host"
     fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) -> u64 = "fullbleed_settings_host"
     fn shown() = "fullbleed_shown"
     fn queue() -> Cocoa = "fullbleed_queue"
-    fn read(mut data:[u8]) = "fullbleed_read"
     fn desktop() -> Desktop = "fullbleed_desktop"
-    fn access_level() -> u64 = "fullbleed_access_level"
     fn begin_menu(menu:Cocoa) = "fullbleed_begin_menu"
     fn context_choice() -> u64 = "fullbleed_context_choice"
     fn preferences(prefs:Cocoa) = "fullbleed_preferences"
     fn redraw() = "fullbleed_redraw"
     fn configure(payload:Cocoa) = "fullbleed_configure"
     fn focus_editor() = "fullbleed_focus_editor"
-    fn settings_access() = "fullbleed_settings_access"
     fn testing() -> bool = "fullbleed_testing"
     fn shortcut(op:[u8],index:u64) = "fullbleed_shortcut"
-    fn access(level:u64) -> bool = "fullbleed_access"
-    fn make_default() = "fullbleed_make_default"
+    fn settings_access() = "fullbleed_settings_access"
+    fn access(level:u64) -> bool = "fullbleed_set_agent_access"
+    fn access_level() -> u64 = "fullbleed_access_level"
     fn resources() -> Cocoa = "fullbleed_resources"
-    fn tool_copied() = "fullbleed_tool_copied"
     fn load_theme(name:[u8]) = "fullbleed_load_theme"
     fn snapshot(payload:[u8]) = "fullbleed_snapshot"
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
@@ -79,11 +72,6 @@ priv extern service Mac {
     fn finish() = "fullbleed_finish"
 }
 
-priv fn read(n:u64) -> str needs {Mac} {
-    let b:Vec<u8> =Vec.filled(n,0)
-    Mac.read(mut b.slice_mut(0,n))
-    std.text.from_utf8_slice(b) ?? ""
-}
 
 @derive(std.Json)
 priv struct EditorConfiguration {
@@ -110,7 +98,7 @@ priv fn enter_editor(mut s:State) needs {Mac,Foundation} {
 priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
     let page=document_page(d)
     let visual=Mac.editor_page(d.generation,std.json.encode(page))
-    if visual && !refresh {Mac.editor_reveal()}
+    if visual && !refresh {reveal_preview()}
     d.headings=move page.headings
 }
 
@@ -223,7 +211,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac,Foundation,std.sys.F
     display(mut s)
 }
 
-priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation} {
+priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation,SearchControls,PickerHost,TextControls} {
     if (op=="open" || op=="openTab") && !path.is_empty() && (!s.ready || s.waiting) {
         s.pending.push(path.clone())
         return
@@ -305,7 +293,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation} {
     configure(mut s)
 }
 
-priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
+priv fn handle(mut s:State,move e:Event) needs {Mac,Foundation,EditorKit,SearchControls,PickerHost,TextControls,std.sys.Fs,std.sys.Random} {
     if e.op=="popover" {s.popup=move e.popup;return}
     if e.op=="pickerOpen" {s.languages.open=true;s.languages.raise=true;return}
     if e.op=="pickerClose" {s.languages.open=false;return}
@@ -421,7 +409,7 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,Foundation,Lifecycle,Bitmap,EditorKit,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+priv fn run() -> u8 needs {Mac,Foundation,Lifecycle,Bitmap,LanguageAssets,Typesetter,Canvas,Gallery,EditorHost,Pictures,EditorKit,DefaultEditor,Finder,SearchControls,PickerHost,TextControls,ui.WindowHost,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     let pool=Lifecycle.pool()
     defer {Lifecycle.drain(pool)}
     let files=prepare_application()
@@ -516,5 +504,5 @@ pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,Foundation,Lifecycle,Bitmap,EditorKit,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
+    provide {Mac,Foundation,Lifecycle,Bitmap,LanguageAssets,Typesetter,Canvas,Gallery,EditorHost,Pictures,EditorKit,DefaultEditor,Finder,SearchControls,PickerHost,TextControls,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live,std.os.Libc,std.sys.Clock.Live} {run()}
 }

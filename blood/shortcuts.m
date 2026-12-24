@@ -3,10 +3,8 @@ static NSDictionary *shortcutState;
 extern NSDictionary *fullbleed_install_shortcuts(id,id,bool);
 extern bool fullbleed_shortcut_command(id,id,id,Key,id);
 static void installShortcuts(void){shortcutState=fullbleed_install_shortcuts(bridge,defaults,testing);}
-static void shortcutCommand(NSWindow *win,NSString *op,NSUInteger index){
-    fullbleed_shortcut_command(shortcutState,win,op,index,nil);
-}
-static void shortcutStop(void){if(shortcutState[@"hooks"])shortcutCommand(nil,@"shortcutCancel",0);}
+static void shortcutStop(void){if(shortcutState[@"hooks"])fullbleed_shortcut_command(shortcutState,nil,@"shortcutCancel",0,nil);}
+void fullbleed_shortcut(STR(op),Key index){fullbleed_shortcut_command(shortcutState,settingsWindow,READ(op),index,nil);}
 NSDictionary *fullbleed_shortcut_monitor(NSWindow *win,Key index){
     id observer=[NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
         object:win queue:nil usingBlock:^(NSNotification *note){shortcutStop();}];
@@ -14,8 +12,3 @@ NSDictionary *fullbleed_shortcut_monitor(NSWindow *win,Key index){
         handler:^NSEvent *(NSEvent *key){return fullbleed_shortcut_command(shortcutState,win,@"capture",index,key)?nil:key;}];
     return @{@"observer":observer,@"monitor":monitor};
 }
-#ifdef FULLBLEED_UI_TESTS
-#define shortcutRows ((NSArray *)shortcutState[@"rows"])
-extern void fullbleed_test_bindings(id,id,id);
-static void testBindings(NSString *op){fullbleed_test_bindings(shortcutState,NSApp.keyWindow?:window,op);}
-#endif

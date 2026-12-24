@@ -4,6 +4,7 @@ namespace fullbleed
 // across openings. All indices in the snapshot are UTF-16 TextKit offsets.
 priv struct FindBar {
     open:bool=false
+    revision:str=""
     focus:bool=false
     regex:bool=false
     exact:bool=false
@@ -24,18 +25,19 @@ priv fn dismiss_find(mut f:FindBar) needs {Mac} {
     f.spans=[]
     f.length=0
     f.state=FindState {}
+    f.revision=""
     let _=Mac.find_focus(false)
 }
 
-priv fn show_match(mut f:FindBar,pos:u64,step:i64,readonly:bool) needs {Mac} {
+priv fn show_match(mut f:FindBar,pos:u64,step:i64,readonly:bool) needs {Mac,Foundation,SearchControls,PickerHost,TextControls} {
     f.state=find_state(f.spans[0..f.length],f.stride,pos,step,readonly)
-    if f.length>0 {
+    if f.length>0 && matches_current(f) {
         Mac.find_show(f.spans[0..f.length],f.stride,f.state.index,step==0 && f.state.source,f.state.preview)
     }
 }
 
-priv fn refresh_find(mut f:FindBar,body:str,readonly:bool) needs {Mac} {
-    let pos=Mac.find_begin(body)
+priv fn refresh_find(mut f:FindBar,body:str,readonly:bool) needs {Mac,Foundation,SearchControls,PickerHost,TextControls} {
+    let pos=find_cursor(mut f,body)
     f.state=FindState {}
     f.spans=[]
     f.length=0
@@ -49,12 +51,8 @@ priv fn refresh_find(mut f:FindBar,body:str,readonly:bool) needs {Mac} {
         count=literal_hits(body,f.query,f.exact,mut f.spans.slice_mut(0,capacity))
     }
     if count==std.u64.MAX {
-        f.stride=Mac.find_pattern(f.query,f.exact,f.regex)
-        if f.stride==0 {f.state.status="Invalid regex";return}
-        if f.stride==std.u64.MAX {f.state.status="Refine query";return}
-        f.length=Mac.find_size()
-        f.spans=Vec.filled(f.length,0u64)
-        Mac.find_read(mut f.spans.slice_mut(0,f.length))
+        pattern_matches(mut f,TextControls.string(PickerHost.context().source))
+        if !f.state.status.is_empty() {return}
     } else {
         if count>find_limit {f.state.status="Refine query";return}
         f.stride=2
@@ -63,10 +61,10 @@ priv fn refresh_find(mut f:FindBar,body:str,readonly:bool) needs {Mac} {
     show_match(mut f,pos,0,readonly)
 }
 
-priv fn find_action(mut f:FindBar,op:str,body:str,readonly:bool) needs {Mac} {
+priv fn find_action(mut f:FindBar,op:str,body:str,readonly:bool) needs {Mac,Foundation,SearchControls,PickerHost,TextControls} {
     if op=="find" {
-        let n=Mac.find_focus(true)
-        if f.query.is_empty() && n>0 {f.query=read(n)}
+        let seed=Cocoa {raw:Mac.find_focus(true)}
+        if f.query.is_empty() {f.query=cocoa_text(seed)}
         f.open=true
         f.focus=true
     }
@@ -76,16 +74,16 @@ priv fn find_action(mut f:FindBar,op:str,body:str,readonly:bool) needs {Mac} {
     if op=="find:case" {f.exact=!f.exact}
     if op=="find:all" || op=="find:replace" {
         if readonly || f.length==0 || f.replaced {return}
-        if Mac.find_current() {
+        if matches_current(f) {
             let .Some(plan)=replace_hits(body,f.replacement,f.spans[0..f.length],f.stride,
                 f.state.index,op=="find:all",f.regex) else {return}
             f.replaced=true
-            Mac.find_apply(std.json.encode(plan))
+            if cocoa_text(PickerHost.context().mode)!="read" {editor_apply(plan)}
             return
         }
     } else if op=="find:prev" || op=="find:next" {
         if f.length==0 {return}
-        if Mac.find_current() {
+        if matches_current(f) {
             show_match(mut f,f.state.index,if op=="find:prev" {-1} else {1},readonly)
             return
         }

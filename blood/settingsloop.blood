@@ -26,12 +26,11 @@ priv fn settings_event(mut s:State,move e:Event) {
     if e.op=="settingsClose" {s.settings_open=false}
     else if e.op=="settingsSearch" {s.settings_search=true}
     else if e.op=="settingsAccess" {s.access=e.line;s.handler=e.column}
-    else if e.op=="settingsMessage" {s.settings_status=move e.text}
     else if e.op=="shortcutUpdate" {shortcut_update(mut s,e.text)}
     else if e.op=="settingsAction" {s.settings_actions.push(Action {op:move e.text,text:move e.path,index:e.line,target:e.column})}
 }
 
-priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {Mac,Foundation,EditorKit,std.sys.Fs,std.sys.Random} {
+priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {Mac,Foundation,EditorKit,DefaultEditor,Finder,SearchControls,PickerHost,TextControls,std.sys.Fs,std.sys.Random,std.sys.Clock} {
     s.menu=Action {op:""}
     if !a.options.is_empty() {
         let .Some(anchor)=scene.rect_of(a.anchor) else {return}
@@ -51,14 +50,18 @@ priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
     } else if op=="copy" {
         let tool=Foundation.path(Foundation.child(Mac.resources(),ns("fullbleed")))
         let content=if a.index==0 {tool} else {ns(mcp_config(cocoa_text(tool),s.access))}
-        if copy_plain_text(content) {Mac.tool_copied()}
+        if copy_plain_text(content) {s.copied_until=std.sys.Clock.now()+1_000_000_000}
     }
     else if op=="shortcutQuery" {s.shortcuts.query=a.text.clone()}
     else if op=="access" {
-        if a.index<=2 && !Mac.access(a.index) {
+        if a.index>2 {return}
+        if !Mac.access(a.index) {
             report_error("Couldn’t start local access. Check whether another copy of FullBleed is running.")
+        } else if !Mac.testing() {
+            put_number(Foundation.standard(Foundation.defaults_class()),"AgentAccess",a.index)
         }
-    } else if op=="default" {Mac.make_default()}
+        Mac.settings_access()
+    } else if op=="default" {make_default()}
     else if op.starts_with("shortcut") {Mac.shortcut(op,a.index)}
     else if op.starts_with("appearance:") {appearance_action(mut s,a)}
     else if op=="scrollDown" {s.settings_down=true}
@@ -75,9 +78,10 @@ priv fn settings_respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) ->
     move cmds
 }
 
-priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,Foundation,ui.WindowHost} {
+priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,Foundation,ui.WindowHost,std.sys.Clock} {
     if !s.settings_open {
         let _=Mac.settings_host(0)
+        s.copied_until=0
         panel.close()
         s.menu=Action {op:""}
         s.builder=AppearanceState {}
@@ -91,6 +95,10 @@ priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
         if !panel.is_open() {s.settings_open=false;return}
         scene=ui.Scene.new<Action>(784.0,560.0)
     }
+    if s.copied_until!=0 && std.sys.Clock.now()>=s.copied_until {
+        s.copied_until=0
+        scene.invalidate()
+    }
     if redraw {
         let _=panel.set_theme(if night {.Dark} else {.Light})
         scene.invalidate()
@@ -100,6 +108,7 @@ priv fn settings_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
     if s.settings_raise {
         let view=Cocoa {raw:Mac.settings_host(panel.host_handle())}
         if opening {
+            settings_host_probe(panel.host_handle())
             if Mac.testing() {Foundation.origin(view,CocoaPoint {x:-5000.0,y:-3000.0})}
             else {let _=Foundation.autosave(view,ns("FullBleedSettingsWindow"))}
         }

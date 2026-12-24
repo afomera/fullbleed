@@ -53,12 +53,61 @@ priv struct LanguageIndex {
     titles:std.json.Value
 }
 
-@export("fullbleed_language_catalog")
-pub fn language_catalog(input:[u8]) -> u64 {
-    let source=std.json.decode_bytes<std.json.Value>(input) ?? return 0
+priv extern service LanguageAssets {
+    @objc_class("NSPropertyListSerialization") fn plist_class() -> Cocoa
+    @objc("propertyListWithData:options:format:error:") fn unpack(cls:Cocoa,data:Cocoa,options:u64,format:u64,error:u64) -> Option<Cocoa>
+    @objc("lowercaseString") fn lower(text:Cocoa) -> Cocoa
+}
+
+// The editor and the language menu share one lazily loaded catalog. SVGs
+// stay compressed on disk and become NSImages only as their rows appear.
+priv fn language_assets() -> Cocoa needs {Typesetter,LanguageAssets,Gallery,Foundation,Mac,EditorHost,Pictures} {
+    let artwork=Pictures.context().assets
+    let key=ns("languages")
+    if Foundation.get(artwork,key) is .Some(hit) {return hit}
+    let text=syntax_runs(ns(":languages"),ns(""))
+    let source=std.json.decode<std.json.Value>(cocoa_text(text)) ?? std.json.Value.Null
     let rows=language_rows(source)
     let titles=language_titles(rows)
-    provide {Mac} {Mac.copy_json(std.json.encode(LanguageIndex {rows:move rows,titles:move titles}))}
+    let index=LanguageIndex {rows:move rows,titles:move titles}
+    let assets=Foundation.pool(Typesetter.mutable_copy(Foundation.json_value(std.json.encode(index))))
+    Foundation.put(artwork,assets,key)
+    let file=Gallery.child(Mac.resources(),ns("Languages.xz"))
+    let packed=Gallery.load(Gallery.data_class(),file) ?? return assets
+    let lzma=2i64
+    let data=Gallery.expand(packed,lzma,0) ?? return assets
+    let icons=LanguageAssets.unpack(LanguageAssets.plist_class(),data,0,0,0) ?? return assets
+    Foundation.put(assets,icons,ns("icons"))
+    assets
+}
+
+priv fn picker_rows(index:Cocoa) -> Vec<Vec<str>> needs {Foundation} {
+    let rows=Foundation.get(index,ns("rows")) ?? return []
+    std.json.decode<Vec<Vec<str>>>(cocoa_text(Foundation.json_text(rows))) ?? []
+}
+
+priv fn language_title(index:Cocoa,key:Cocoa) -> Cocoa needs {LanguageAssets,Typesetter,Foundation} {
+    let titles=Foundation.get(index,ns("titles")) ?? return Typesetter.capitalized(key)
+    Foundation.get(titles,LanguageAssets.lower(key)) ?? Typesetter.capitalized(key)
+}
+
+priv fn language_badge(index:Cocoa,key:str) -> Cocoa needs {Foundation,Typesetter,Canvas,Gallery} {
+    let name=std.text.ascii_lower_str(key)
+    if name=="text" || name=="txt" || name=="plaintext" {
+        return text_symbol(ns("text.alignleft"),ns("Plain Text"),"muted")
+    }
+    if name=="blood" {return text_symbol(ns("drop.fill"),ns("Blood"),"accent")}
+    let alias=ns(name)
+    if Foundation.get(index,ns("icons")) is .Some(icons) {
+        if Foundation.get(icons,alias) is .Some(svg) {
+            let icon=svg_image(svg)
+            if !no_object(icon) {return icon}
+        }
+    }
+    if name=="mermaid" {
+        return text_symbol(ns("point.3.connected.trianglepath.dotted"),ns("Mermaid"),"accent")
+    }
+    text_symbol(ns("chevron.left.forwardslash.chevron.right"),alias,"muted")
 }
 
 priv fn language_titles(rows:Vec<Vec<str>>) -> std.json.Value {
@@ -122,4 +171,16 @@ test "language picker preserves fenced code and distinguishes slash insertion fr
     assert slash.start==2 && slash.length==5 && slash.text=="```php\ncode\n```"
     let .Some(wrap)=language_edit("one","ruby",0,0,0,3) else {assert false;return}
     assert wrap.text=="```ruby\none\n```\n"
+}
+
+test "TextKit reads catalog names through case-insensitive aliases" {
+    provide {LanguageAssets,Typesetter,Foundation} {
+        let rows:Vec<Vec<str>> =[["TSX","tsx"],["YAML","yaml","yml"],["GraphQL","graphql"]]
+        let titles=language_titles(rows)
+        let assets=Foundation.json_value(std.json.encode(LanguageIndex {rows:move rows,titles:move titles}))
+        assert cocoa_text(language_title(assets,ns("TsX")))=="TSX"
+        assert cocoa_text(language_title(assets,ns("yml")))=="YAML"
+        assert cocoa_text(language_title(assets,ns("graphql")))=="GraphQL"
+        assert cocoa_text(language_title(assets,ns("unknown")))=="Unknown"
+    }
 }

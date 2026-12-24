@@ -53,7 +53,7 @@ priv fn render_settings(s:State,mut v:ui.View<Action>) {
             }
         }
         label(mut v,"title",page,side+88.0,0.0,area-180.0,54.0,17.0,t.ink,ui.FACE_BOLD)
-        label(mut v,"status",s.settings_status,w-88.0,0.0,78.0,54.0,12.0,t.muted,ui.FACE_MEDIUM)
+        label(mut v,"status",if s.copied_until==0 {""} else {"Copied"},w-88.0,0.0,78.0,54.0,12.0,t.muted,ui.FACE_MEDIUM)
         if page=="Shortcuts" {v.key(.Char {ch:'f'},ui.Mods {cmd:true},Action {op:"focusSearch"})}
         v.stack("detail",at(side,53.0,area,h-53.0)) {mut v =>
             v.scroll(page,ui.Box.fill()) {mut v =>

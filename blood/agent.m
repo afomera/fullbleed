@@ -11,4 +11,3 @@ int fullbleed_agent_listener(void){return agentSockets[0];}
 Key fullbleed_agent_epoch(void){return accessEpoch;}
 typedef struct {Key tab; __unsafe_unretained id source,shown,version;} FBAgentDraft;
 FBAgentDraft fullbleed_agent_draft(void){return (FBAgentDraft){generation.unsignedLongLongValue,sourceText,pageText,revision};}
-void fullbleed_agent_apply(NSRange range,NSString *text,NSRange selected){edit(range,text,selected);}

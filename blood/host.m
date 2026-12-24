@@ -17,7 +17,6 @@ static Key contextChoice;
 static NSString *testContextChoice;
 #endif
 static NSMutableArray *queue;
-static NSData *buffer;
 static NSMutableArray<NSString *> *launchPaths;
 static NSURL *resources, *themeFolder;
 static NSString *appearance;
@@ -175,7 +174,7 @@ id fullbleed_start(Key host,NSDictionary *setup,NSURL *folder){
     }];
     launchPaths=nil;
     startEditor();
-    return locations;
+    return locations();
 }
 NSMutableArray *fullbleed_queue(void){return queue;}
 // Blood focuses its Metal view when showing the window. Return keyboard
@@ -189,7 +188,6 @@ void fullbleed_shown(void) {
     if (testing && getenv("FULLBLEED_SMOKE")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{smoke(0);});
 #endif
 }
-void fullbleed_read(void *dst,size_t len) {if (len==buffer.length && len) memcpy(dst,buffer.bytes,len);}
 void fullbleed_place(double x,double y,double bottom,double right,double splitRatio) {
     if(ratio==splitRatio && leftInset==x && rightInset==right && topInset==y && bottomInset==bottom && !NSEqualRects(slot,NSZeroRect))return;
     ratio=splitRatio;leftInset=x;rightInset=right;topInset=y;bottomInset=bottom;
@@ -202,7 +200,7 @@ bool fullbleed_write(STR(file),STR(text)) {
     NSError *err=nil;
     NSData *bytes=[NSData dataWithBytes:text length:textLen];
     if (![bytes writeToFile:READ(file) options:NSDataWritingAtomic error:&err]) {fullbleed_report_error(err.localizedDescription);return false;}
-    if(locations.count)refreshFolder(NO);
+    if(locations().count)refreshFolder(NO);
     return true;
 }
 void fullbleed_preferences(NSDictionary *prefs){preferences=prefs;}

@@ -99,7 +99,7 @@ priv fn language_respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) ->
     move cmds
 }
 
-priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent]) needs {Mac,ui.WindowHost} {
+priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent]) needs {Mac,Foundation,Bitmap,LanguageAssets,Typesetter,Canvas,Gallery,EditorHost,Pictures,ui.WindowHost} {
     if !s.languages.open {
         Mac.picker_host(0)
         panel.close()
@@ -113,7 +113,7 @@ priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
             if !panel.is_open() {Mac.picker_host(0);s.languages=LanguageMenu {};return}
         }
         scene=ui.Scene.new<Action>(328.0,354.0)
-        let rows=std.json.decode<Vec<Vec<str>>>(read(Mac.picker_catalog())) ?? []
+        let rows=picker_rows(language_assets())
         let matches=language_matches(rows,"")
         let icons=Vec.filled(rows.len(),ui.ImageId.none())
         s.languages=LanguageMenu {open:true,raise:true,rows:move rows,icons:move icons,matches:move matches}
@@ -133,7 +133,7 @@ priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
     for i in first..std.num.min(n,first+2+(h/29.0).to_u64()) {
         let index=s.languages.matches[i]
         if s.languages.icons[index].is_none() {
-            let raw=Mac.picker_icon(panel.host_handle(),s.languages.rows[index][2]).to_u32()
+            let raw=upload_image(panel.host_handle(),language_badge(language_assets(),s.languages.rows[index][2]),36).to_u32()
             s.languages.icons[index]=ui.ImageId {raw}
             scene.invalidate()
         }
@@ -164,7 +164,7 @@ priv fn visible_badge(host:Cocoa,pos:u64) -> Option<CocoaRect> needs {Anchors,Fo
         let card=TextControls.at(cards,i)
         let fence=Anchors.get(card,key) ?? continue
         if fence.raw==0 || Anchors.number(fence)!=pos {continue}
-        let r=Anchors.badge(host,card,Anchors.box(host,card))
+        let r=Anchors.badge_bounds(host,card)
         let b=Anchors.visible(host)
         if r.w>0.0 && r.h>0.0 && b.x<r.x+r.w && r.x<b.x+b.w && b.y<r.y+r.h && r.y<b.y+b.h {return .Some(r)}
         break
@@ -220,23 +220,22 @@ pub fn picker_bounds(move anchor:CocoaRect,move screen:CocoaRect) -> CocoaRect {
 @repr(C) @derive(Copy)
 priv struct EditorControls {
     source:Cocoa,page:Cocoa,source_scroll:Cocoa,page_scroll:Cocoa
-    panel:u64,anchor:u64,window:Cocoa,revision:u64,quick:u64,mode:Cocoa,floating:u64,background:Cocoa,input:Cocoa
-    query:CocoaRange
-    block:bool,current:bool,testing:bool
+    panel:u64,target:u64,window:Cocoa,revision:u64,quick:u64,mode:Cocoa,floating:u64,background:Cocoa,input:Cocoa
+    testing:bool
 }
 priv extern service PickerHost {
     fn context() -> EditorControls = "fullbleed_control_context"
-    fn target(anchor:u64,pos:u64,length:u64,block:bool) = "fullbleed_picker_target"
+    fn target(choice:u64) = "fullbleed_picker_target"
     fn watch(host:u64) = "fullbleed_watch_picker"
-    fn change(plan:[u8]) = "fullbleed_picker_change"
     @objc("removeChildWindow:") fn detach(parent:Cocoa,panel:Cocoa)
     @objc("orderOut:") fn hide(panel:Cocoa,sender:u64)
     @objc("makeKeyAndOrderFront:") fn front(panel:Cocoa,sender:u64)
 }
 
-priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors} {
-    if c.anchor==0 {return}
-    PickerHost.target(0,0,0,false)
+priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors,Foundation,Mac} {
+    if c.target==0 {return}
+    PickerHost.target(0)
+    Mac.enqueue(Foundation.json_value("{\"op\":\"pickerClose\"}"))
     if c.panel==0 {return}
     let panel=Cocoa {raw:c.panel}
     if Anchors.parent(panel) is .Some(parent) {PickerHost.detach(parent,panel)}
@@ -245,68 +244,87 @@ priv fn close_chooser(c:EditorControls) needs {PickerHost,Anchors} {
 
 @export("fullbleed_picker_close")
 pub fn close_language_menu() {
-    provide {PickerHost,Anchors} {close_chooser(PickerHost.context())}
+    provide {PickerHost,Anchors,Foundation,Mac} {close_chooser(PickerHost.context())}
 }
 
 @export("fullbleed_picker_choose")
 pub fn choose_language(pos:u64) {
-    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {select_language_at(pos,0)}
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {select_language_at(pos,0)}
 }
 
-priv fn select_language_at(pos:u64,length:u64) needs {PickerHost,Anchors,Controls,Foundation,TextControls} {
+priv fn select_language_at(pos:u64,length:u64) needs {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
     let c=PickerHost.context()
     close_chooser(c)
+    if c.revision==0 {return}
     let block=!Controls.hidden(c.page_scroll) && visible_badge(c.page,pos).is_some()
     let editor=if block || Controls.hidden(c.source_scroll) {c.page} else {c.source}
-    PickerHost.target(editor.raw,pos,length,block)
+    let choice=Foundation.dict(Foundation.dict_class())
+    Foundation.put(choice,editor,ns("anchor"))
+    Foundation.put(choice,Cocoa {raw:c.revision},ns("revision"))
+    put_number(choice,"start",pos)
+    put_number(choice,"length",length)
+    put_flag(choice,"block",block)
+    PickerHost.target(choice.raw)
+    Mac.enqueue(Foundation.json_value("{\"op\":\"pickerOpen\"}"))
 }
 
-@export("fullbleed_picker_update")
+// AppKit can send scroll notifications synchronously during a move. Mark
+// only the active target so a replacement picker can position immediately.
+priv fn pin_chooser(c:EditorControls,opening:bool) needs {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
+    if c.panel==0 || c.target==0 {return}
+    let panel=Cocoa {raw:c.panel}
+    let choice=Cocoa {raw:c.target}
+    let key=ns("placing")
+    if Foundation.get(choice,key) is .Some(_) {return}
+    if !opening && Anchors.parent(panel).is_none() {return}
+    let anchor=Foundation.get(choice,ns("anchor")) ?? return
+    let version=Foundation.get(choice,ns("revision")) ?? return
+    let pos=defaults_number(choice,"start")
+    let block=defaults_number(choice,"block")!=0
+    Foundation.put(choice,key,key)
+    if opening {attach_picker(anchor,panel)}
+    let pinned=version.raw==c.revision && repin(anchor,panel,pos,block,c.testing)
+    if PickerHost.context().target!=c.target {return}
+    Foundation.remove(choice,key)
+    if !pinned {close_chooser(c);return}
+    if opening {PickerHost.front(panel,0)}
+}
+
+@export("updatePickerAnchor")
 pub fn update_chooser() {
-    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {
-        let c=PickerHost.context()
-        if c.panel==0 || c.anchor==0 {return}
-        let panel=Cocoa {raw:c.panel}
-        if Anchors.parent(panel).is_none() {return}
-        if !c.current || !repin(Cocoa {raw:c.anchor},panel,c.query.start,c.block,c.testing) {close_chooser(c)}
-    }
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {pin_chooser(PickerHost.context(),false)}
 }
 
 @export("fullbleed_picker_host")
 pub fn host_chooser(host:u64) {
-    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {
-        if host==0 {
-            close_chooser(PickerHost.context())
-            PickerHost.watch(0)
-            return
-        }
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
+        if host==0 {close_chooser(PickerHost.context())}
         PickerHost.watch(host)
-        let c=PickerHost.context()
-        if c.anchor==0 || c.panel==0 {return}
-        let panel=Cocoa {raw:c.panel}
-        let anchor=Cocoa {raw:c.anchor}
-        attach_picker(anchor,panel)
-        if !c.current || !repin(anchor,panel,c.query.start,c.block,c.testing) {close_chooser(c);return}
-        PickerHost.front(panel,0)
+        if host!=0 {pin_chooser(PickerHost.context(),true)}
     }
 }
 
 @export("fullbleed_picker_apply")
 pub fn apply_language(bytes:[u8]) {
-    provide {PickerHost,Anchors,Controls,Foundation,TextControls} {
+    provide {PickerHost,Anchors,Controls,Foundation,TextControls,Mac} {
         let c=PickerHost.context()
-        if c.anchor==0 {return}
-        let editor=Cocoa {raw:c.anchor}
+        if c.target==0 {return}
+        let choice=Cocoa {raw:c.target}
+        let editor=Foundation.get(choice,ns("anchor")) ?? return
+        let start=defaults_number(choice,"start")
+        let length=defaults_number(choice,"length")
+        let version=Foundation.get(choice,ns("revision")) ?? return
+        let current=version.raw==c.revision
         close_chooser(c)
         if Controls.window(editor) is .Some(window) {
             TextControls.activate(window)
             let _=TextControls.focus(window,editor)
         }
-        if !c.current || bytes.len()==0 {return}
+        if !current || bytes.len()==0 || c.revision!=PickerHost.context().revision {return}
         let language=std.text.from_utf8_slice(bytes) ?? return
         let r=TextControls.selection(c.source)
         let body=cocoa_text(TextControls.string(c.source))
-        let edit=language_edit(body,language,c.query.start,c.query.length,r.start,r.length) ?? return
-        PickerHost.change(std.json.encode(edit))
+        let edit=language_edit(body,language,start,length,r.start,r.length) ?? return
+        editor_apply(edit)
     }
 }

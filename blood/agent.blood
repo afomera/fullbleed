@@ -46,8 +46,7 @@ priv fn agent_selection(d:Document) -> Option<AgentSelection> needs {Mac,Foundat
 }
 
 priv fn agent_change(change:Change) -> str needs {Mac,Foundation} {
-    Mac.agent_apply(CocoaRange {start:change.start,length:change.length},ns(change.text),
-        CocoaRange {start:change.caret,length:change.selected})
+    editor_apply(change)
     cocoa_text(Mac.agent_draft().version)
 }
 

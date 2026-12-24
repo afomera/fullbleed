@@ -5,7 +5,6 @@ namespace fullbleed
 priv extern service PointerControls {
     @objc("locationInWindow") fn location(event:Cocoa) -> CocoaPoint
     @objc("convertPoint:fromView:") fn local(view:Cocoa,move point:CocoaPoint,other:u64) -> CocoaPoint
-    @objc("actionAt:") fn action(view:Cocoa,move point:CocoaPoint) -> Option<Cocoa>
     @objc("clickCount") fn clicks(event:Cocoa) -> i64
     @objc("characterIndexForInsertionAtPoint:") fn insertion(view:Cocoa,move point:CocoaPoint) -> u64
     @objc("objectForKey:") fn item(dict:Cocoa,key:Cocoa) -> Option<Cocoa>
@@ -17,18 +16,15 @@ priv extern service PointerControls {
     @objc("IBeamCursor") fn beam(cls:Cocoa) -> Cocoa
     @objc("set") fn cursor(obj:Cocoa)
     fn copied(view:Cocoa,value:Cocoa) = "fullbleed_copied"
-    fn write(move range:CocoaRange,preview:bool) = "fullbleed_pointer_write"
-    fn exit_card(card:Cocoa) = "fullbleed_pointer_exit"
-    fn enlarge(image:Cocoa,title:Cocoa) = "fullbleed_pointer_image"
-    fn hit(action:Cocoa) = "fullbleed_pointer_hit"
-    fn language(pos:u64) = "fullbleed_picker_choose"
+
 }
 
 @export("fullbleed_pointer")
 pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
-    provide {PointerControls,Foundation} {
+    provide {PointerControls,Foundation,Editor,EditorHost,Canvas,Mac,Typesetter} {
         let point=PointerControls.local(view,PointerControls.location(event),0)
-        let hit=PointerControls.action(view,point)
+        let raw=preview_hit(view,point)
+        let hit:Option<Cocoa> =if raw==0 {.None} else {.Some(Cocoa {raw})}
         if cursor {
             let cls=PointerControls.cursors()
             PointerControls.cursor(if hit.is_some() {PointerControls.hand(cls)} else {PointerControls.beam(cls)})
@@ -38,19 +34,19 @@ pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
             if !edit || PointerControls.clicks(event)!=2 {return false}
             let pos=PointerControls.insertion(view,point)
             if pos>=std.i64.MAX.to_u64() {return false}
-            PointerControls.write(CocoaRange {start:pos},true)
+            Mac.editor_event(ns("writePreview"),CocoaRange {start:pos},0,CocoaRange {})
             return true
         }
         let kind=cocoa_text(PointerControls.item(action,ns("kind")) ?? return false)
         if kind=="enlarge" {
             let image=PointerControls.item(action,ns("image")) ?? return false
             let title=PointerControls.item(action,ns("title")) ?? return false
-            PointerControls.enlarge(image,title)
+            show_image(image,title)
         } else if kind=="picker" || kind=="copy" || kind=="editBlock" {
             let card=PointerControls.item(action,ns("card")) ?? return false
             if kind=="picker" {
                 let fence=PointerControls.item(card,ns("fence")) ?? return false
-                PointerControls.language(PointerControls.number(fence))
+                Mac.picker_choose(PointerControls.number(fence))
             } else if kind=="copy" {
                 let text=PointerControls.item(card,ns("copy")) ?? return false
                 if copy_plain_text(text) {PointerControls.copied(view,text)}
@@ -58,10 +54,10 @@ pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
                 let diagram=PointerControls.item(card,ns("diagram")) ?? Cocoa {}
                 if diagram.raw!=0 && PointerControls.flag(diagram) {
                     let range=PointerControls.item(card,ns("source")) ?? return false
-                    PointerControls.write(PointerControls.range(range),false)
-                } else {PointerControls.exit_card(card)}
+                    Mac.editor_event(ns("write"),PointerControls.range(range),0,CocoaRange {})
+                } else {Mac.editor_event(ns("exit"),CocoaRange {},card.raw,CocoaRange {})}
             }
-        } else {PointerControls.hit(action)}
+        } else {Mac.editor_event(ns("hit"),CocoaRange {},action.raw,CocoaRange {})}
         true
     }
 }

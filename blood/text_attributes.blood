@@ -2,7 +2,7 @@ namespace fullbleed
 
 // Borrow AppKit's exported attribute keys. Never depend on the private
 // spelling of the underlying NSString constants.
-@repr(C) @derive(Copy)
+@repr(C)
 priv struct AttributeKeys {
     font:Cocoa
     foreground:Cocoa
@@ -12,6 +12,9 @@ priv struct AttributeKeys {
     underline:Cocoa
     strike:Cocoa
     script:Cocoa
+    cursor:Cocoa
+    attachment:Cocoa
+    kern:Cocoa
 }
 
 priv fn text_attrs(font:Cocoa,ink:Cocoa,background:Cocoa,style:Cocoa,tip:Cocoa,under:bool,strike:bool,script:i64) -> Cocoa needs {Typesetter} {
@@ -28,13 +31,14 @@ priv fn text_attrs(font:Cocoa,ink:Cocoa,background:Cocoa,style:Cocoa,tip:Cocoa,u
     attrs
 }
 
-priv fn syntax_span(target:Cocoa,r:CocoaRange,lang:str) needs {Typesetter,Canvas,Foundation} {
+priv fn syntax_span(target:Cocoa,r:CocoaRange,lang:str) needs {Typesetter,Canvas,Foundation,EditorHost,Gallery} {
     if r.length==0 || r.length>250000 || lang.starts_with(":") {return}
     let tag=std.text.ascii_lower_str(lang)
     let diff=tag=="diff" || tag=="patch" || tag=="git-diff"
     let text=Typesetter.substring(Canvas.string(target),r)
-    let tokens=Cocoa {raw:Typesetter.tokens(ns(lang),text)}
-    if no_object(tokens) {return}
+    let runs=syntax_runs(ns(lang),text)
+    if no_object(runs) {return}
+    let tokens=syntax_tokens(runs) ?? return
     let keys=Typesetter.keys()
     let green=ns("green")
     let accent=ns("accent")
@@ -59,14 +63,15 @@ priv fn cell_style(table:Cocoa,cell:TableCell,z:f64) -> Cocoa needs {Typesetter,
         Typesetter.collapse(table,true)
         Typesetter.width(table,100.0,1)
     }
-    let block=Typesetter.block(table,cell.row,cell.col)
+    let block=Foundation.pool(Typesetter.block(Foundation.alloc(Typesetter.table_blocks()),
+        table,cell.row.to_i64(),1,cell.col.to_i64(),1))
     let padding:i64=-1
     let border:i64=0
     Typesetter.layer(block,8.0*z,0,padding)
     Typesetter.layer(block,1.0,0,border)
     Typesetter.border_color(block,tone("line"))
     Typesetter.fill_color(block,tone(cell.tone))
-    let style=Typesetter.paragraph()
+    let style=new_style()
     Typesetter.blocks(style,Typesetter.singleton(Typesetter.arrays(),block))
     style
 }
@@ -75,14 +80,14 @@ priv fn object_range(r:CocoaRange) -> Cocoa needs {Typesetter} {
     Typesetter.range(Typesetter.values(),r)
 }
 
-priv fn install_card(cards:Cocoa,record:BlockCard,range:CocoaRange,source:CocoaRange,body:CocoaRange,code:Cocoa,opening:bool) needs {Typesetter,Foundation,LineIndex,Canvas} {
-    let card=Typesetter.record(std.json.encode(record))
+priv fn install_card(cards:Cocoa,record:BlockCard,range:CocoaRange,source:CocoaRange,body:CocoaRange,code:Cocoa,opening:bool) needs {Typesetter,Foundation,LineIndex,Canvas,Gallery} {
+    let card=Foundation.pool(Typesetter.mutable_copy(Foundation.json_value(std.json.encode(record))))
     Typesetter.set(card,object_range(range),ns("range"))
     if record.alert.is_empty() {
         Typesetter.remove(card,ns("alert"))
     } else {
         let label=Typesetter.capitalized(ns(record.alert))
-        let icon=Cocoa {raw:Typesetter.icon(ns(record.symbol),label,ns(record.tone))}
+        let icon=text_symbol(ns(record.symbol),label,record.tone)
         if !no_object(icon) {Typesetter.set(card,icon,ns("icon"))}
     }
     if record.code {
@@ -93,4 +98,64 @@ priv fn install_card(cards:Cocoa,record:BlockCard,range:CocoaRange,source:CocoaR
         Typesetter.set(card,Typesetter.number(Typesetter.numbers(),if opening {1} else {0}),ns("opening"))
     } else {Typesetter.remove(card,ns("fence"))}
     Typesetter.add(cards,card)
+}
+
+priv fn new_style() -> Cocoa needs {Typesetter,Foundation} {
+    let style=temporary(Typesetter.styles())
+    Typesetter.tabs(style,Foundation.empty_array(Foundation.array_class()))
+    style
+}
+
+priv fn text_font(size:f64,weight:f64,fixed:bool,italic:bool) -> Cocoa needs {Typesetter} {
+    let cls=Typesetter.fonts()
+    let font=if fixed {Typesetter.mono_font(cls,size,weight)} else {Typesetter.system_font(cls,size,weight)}
+    let italic_mask=1u64
+    if italic {Typesetter.trait(Typesetter.manager(Typesetter.managers()),font,italic_mask)} else {font}
+}
+
+priv fn text_color(value:str) -> Cocoa needs {Typesetter} {
+    let rgb=hex(value)
+    Typesetter.srgb(Typesetter.colors(),((rgb>>16)&255).to_f64()/255.0,
+        ((rgb>>8)&255).to_f64()/255.0,(rgb&255).to_f64()/255.0,1.0)
+}
+
+priv fn label_attrs(size:f64,fixed:bool,ink:Cocoa,kern:f64) -> Cocoa needs {Typesetter} {
+    let font=text_font(size,if fixed {0.0} else {0.23},fixed,false)
+    let attrs=text_attrs(font,ink,Cocoa {},Cocoa {},Cocoa {},false,false,0)
+    Typesetter.set(attrs,Typesetter.decimal(Typesetter.numbers(),kern),Typesetter.keys().kern)
+    attrs
+}
+
+priv fn text_symbol(name:Cocoa,label:Cocoa,key:str) -> Cocoa needs {Typesetter,Gallery,Foundation,Canvas} {
+    let image=Typesetter.symbol(Gallery.image_class(),name,label) ?? return Cocoa {}
+    let colors=Typesetter.singleton(Typesetter.arrays(),tone(key))
+    let cfg=Typesetter.palette(Typesetter.symbols(),colors)
+    Typesetter.configure(image,cfg) ?? image
+}
+
+priv fn svg_image(source:Cocoa) -> Cocoa needs {Gallery,Foundation} {
+    let data=Gallery.utf8(source,4) ?? return Cocoa {}
+    let image=Gallery.image(Foundation.alloc(Gallery.image_class()),data) ?? return Cocoa {}
+    Foundation.pool(image)
+}
+
+priv fn syntax_tokens(source:Cocoa) -> Option<Cocoa> needs {Gallery} {
+    let bytes=Gallery.utf8(source,4) ?? return .None
+    Gallery.parse(Gallery.json_class(),bytes,0,0)
+}
+
+priv fn append_text(target:Cocoa,text:Cocoa,attrs:Cocoa) needs {Typesetter,Foundation} {
+    let span=Typesetter.span(Foundation.alloc(Typesetter.strings()),text,attrs)
+    Typesetter.append(target,Foundation.pool(span))
+}
+
+priv fn attach_image(target:Cocoa,image:Cocoa,w:f64,h:f64,y:f64,shortcut:u64) needs {Typesetter,Foundation,Canvas} {
+    let item=temporary(Typesetter.attachments())
+    if !no_object(image) {Typesetter.image(item,image)}
+    Typesetter.bounds(item,CocoaRect {w,h,y})
+    Typesetter.append(target,Typesetter.attachment(Typesetter.strings(),item))
+    if shortcut!=0 {
+        let range=CocoaRange {start:Canvas.length(target)-1,length:1}
+        Typesetter.attribute(target,ns("FBShortcut"),Cocoa {raw:shortcut},range)
+    }
 }

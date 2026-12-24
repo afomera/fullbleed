@@ -1,3 +1,4 @@
+#include "controls.m"
 static void testInactive(void){
     if(NSApp.active){fprintf(stderr,"TEST FAIL offscreen app already active\n");_exit(1);}
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
@@ -6,6 +7,15 @@ static void testInactive(void){
             _exit(1);
         }];
 }
+extern NSString *syntaxRuns(NSString *,NSString *);
+// Drive the same synchronous event route as the native delegate and Blood UI.
+static void edit(NSRange r,NSString *text,NSRange selected){editorEvent(@"edit",r,text,selected);}
+static void insertAt(NSRange r,NSString *text){edit(r,text,NSMakeRange(r.location+text.length,0));}
+static void exitBlock(NSDictionary *card){editorEvent(@"exit",caret,card,caret);}
+static void hit(NSDictionary *action){editorEvent(@"hit",caret,action,caret);}
+extern NSRect fullbleed_badge_bounds(id,id);
+extern NSDictionary *fullbleed_hit(id,double,double,double,bool);
+static NSDictionary *previewAction(NSPoint pt){return fullbleed_hit(pageText,pt.x,pt.y,zoom,visual());}
 static NSDictionary *galleryTheme(NSString *url){return [galleryOffer(url)[@"palettes"] firstObject];}
 static void applyGalleryTheme(NSDictionary *entry){enqueue(@{@"op":@"installThemes",@"themes":@[entry]});}
 static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":fullbleed_local_themes(),@"dark":@(dark())});}
@@ -202,7 +212,7 @@ static void smoke(int step){
             step=259;break;
         }
         case 260:
-            CHECK(picker.anchor==pageText && [languageSnapshot[@"focused"] boolValue],"language panel focus");
+            CHECK(picker[@"anchor"]==pageText && [languageSnapshot[@"focused"] boolValue],"language panel focus");
             languageKey(@"ruby",0);break;
         case 261:
             CHECK([languageSnapshot[@"query"] isEqual:@"ruby"] && [languageSnapshot[@"choice"] isEqual:@"Ruby"],"actual search typing");
@@ -321,23 +331,23 @@ static void smoke(int step){
             NSUInteger glyph=[pageText.layoutManager glyphIndexForCharacterAtIndex:pos];
             NSRect link=[pageText.layoutManager boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:pageText.textContainer];
             NSPoint pt=NSMakePoint(pageText.textContainerOrigin.x+NSMidX(link),pageText.textContainerOrigin.y+NSMidY(link));
-            CHECK([[pageText actionAt:pt][@"kind"] isEqual:@"link"],"link hotspot");
-            pt.x+=280;CHECK(![pageText actionAt:pt],"empty space is text");
+            CHECK([previewAction(pt)[@"kind"] isEqual:@"link"],"link hotspot");
+            pt.x+=280;CHECK(!previewAction(pt),"empty space is text");
             SHOT("native-quotes");break;
         }
         case 58:ACT(@"detachRead");break;
         case 59:{
             NSDictionary *card=pageText.cards.lastObject;
-            NSRect badge=[pageText badgeRect:card box:[pageText cardBounds:card]];
+            NSRect badge=fullbleed_badge_bounds(pageText,card);
             NSPoint p=NSMakePoint(NSMidX(badge),NSMidY(badge));
-            CHECK([[pageText actionAt:p][@"kind"] isEqual:@"picker"],"badge hotspot");
+            CHECK([previewAction(p)[@"kind"] isEqual:@"picker"],"badge hotspot");
             chooseLanguage([card[@"fence"] unsignedIntegerValue]);
             step=270;break;
         }
         case 271:{
             NSDictionary *card=pageText.cards.lastObject;
-            NSRect badge=[pageText badgeRect:card box:[pageText cardBounds:card]];
-            CHECK(picker.anchor==pageText && languagePanel.parentWindow==floating,"picker follows detached preview");
+            NSRect badge=fullbleed_badge_bounds(pageText,card);
+            CHECK(picker[@"anchor"]==pageText && languagePanel.parentWindow==floating,"picker follows detached preview");
             NSRect a=[floating convertRectToScreen:[pageText convertRect:badge toView:nil]];
             CHECK(fabs(NSMinX(languagePanel.frame)-NSMinX(a))<1 && !NSIntersectsRect(a,languagePanel.frame),"picker anchors to button");
             extern NSRect fullbleed_picker_bounds(NSRect,NSRect);
@@ -384,7 +394,8 @@ static void smoke(int step){
             NSRange code=[pageText.cards.firstObject[@"source"] rangeValue];
             CHECK(visualDraft[HeaderOffset]==NSNotFound && code.length==0 && sourceText.selectedRange.location==code.location,"Return enters existing blank line");
             CHECK([pageText.string containsString:@"PHP"],"PHP capitalization");
-            CHECK([languageTitle(@"tsx") isEqual:@"TSX"] && [languageTitle(@"yml") isEqual:@"YAML"] && [languageTitle(@"graphql") isEqual:@"GraphQL"],"catalog names");
+            NSDictionary *names=artwork[@"languages"][@"titles"];
+            CHECK([names[@"tsx"] isEqual:@"TSX"] && [names[@"yml"] isEqual:@"YAML"] && [names[@"graphql"] isEqual:@"GraphQL"],"catalog names");
             SHOT("native-fence-empty");break;
         }
         case 74:[pageText insertText:@"echo 'Hello';" replacementRange:pageText.selectedRange];break;
@@ -440,19 +451,19 @@ static void smoke(int step){
             fprintf(stderr,"TEST PASS\n");return;
         case 95:{
             NSString *root=[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Writing"];
-            folderStyles[[root stringByAppendingPathComponent:@"Notes"]]=@{@"symbol":@"archivebox",@"tint":@"#d8ab21"};
-            folderStyles[[root stringByAppendingPathComponent:@"Projects"]]=@{@"symbol":@"paintbrush",@"tint":@"#9762dc"};
-            folderStyles[[root stringByAppendingPathComponent:@"Research"]]=@{@"symbol":@"graduationcap",@"tint":@"#57b863"};
+            folderState[@"styles"][[root stringByAppendingPathComponent:@"Notes"]]=@{@"symbol":@"archivebox",@"tint":@"#d8ab21"};
+            folderState[@"styles"][[root stringByAppendingPathComponent:@"Projects"]]=@{@"symbol":@"paintbrush",@"tint":@"#9762dc"};
+            folderState[@"styles"][[root stringByAppendingPathComponent:@"Research"]]=@{@"symbol":@"graduationcap",@"tint":@"#57b863"};
             enqueue(@{@"op":@"toggleFolder",@"path":[root stringByAppendingPathComponent:@"Projects"]});
             enqueue(@{@"op":@"toggleFolder",@"path":[root stringByAppendingPathComponent:@"Research"]});
-            browseFolder([NSURL fileURLWithPath:root isDirectory:YES]);
+            enqueue(@{@"op":@"pinFolder",@"path":root});
             ACT(@"outline");ACT(@"visual");break;
         }
         case 96:
             CHECK(leftInset==240 && rightInset==240 && NSWidth(slot)==window.contentView.bounds.size.width-480,"two sidebars");
             sidebarClick(90,145);break;
         case 97:
-            CHECK(expandedFolders.count==4,"expand folder");
+            CHECK([folderState[@"plan"][@"expanded"] count]==4,"expand folder");
             blood_ui_post_event(testHost,4,0,240*16,300*16);
             blood_ui_post_event(testHost,3,0,268*16,300*16);
             blood_ui_post_event(testHost,5,0,268*16,300*16);
@@ -482,8 +493,8 @@ static void smoke(int step){
             sidebarClick(leftInset+5+140,100+107);break;
         }
         case 251:{
-            NSString *path=[locations.firstObject stringByAppendingPathComponent:@"Notes"];
-            CHECK([folderStyles[path][@"symbol"] isEqual:@"star"] && [folderStyles[path][@"tint"] isEqual:@"#548cde"],"Blood color and icon choices");
+            NSString *path=[locations().firstObject stringByAppendingPathComponent:@"Notes"];
+            CHECK([folderState[@"styles"][path][@"symbol"] isEqual:@"star"] && [folderState[@"styles"][path][@"tint"] isEqual:@"#548cde"],"Blood color and icon choices");
             sidebarClick(20,600);break;
         }
         case 252:{
@@ -492,9 +503,9 @@ static void smoke(int step){
         case 272:{
             CHECK([palette[@"dark"] boolValue] && !testContextChoice,"choose theme from menu");
             step=103;
-            NSString *root=locations.firstObject;
+            NSString *root=locations().firstObject;
             extern Key fullbleed_location_rows(STR(plan));
-            NSData *plan=[NSJSONSerialization dataWithJSONObject:@{@"roots":locations,@"expanded":expandedFolders.allObjects} options:0 error:nil];
+            NSData *plan=[NSJSONSerialization dataWithJSONObject:folderState[@"plan"] options:0 error:nil];
             NSArray *rows=bloodJSON(fullbleed_location_rows(plan.bytes,plan.length));
             CHECK([[rows valueForKey:@"path"] containsObject:[root stringByAppendingPathComponent:@"Notes/Reference.txt"]],"non-Markdown files visible");
             testContextChoice=@"Remove from Sidebar";
@@ -502,7 +513,7 @@ static void smoke(int step){
             [window setContentSize:NSMakeSize(840,640)];break;
         }
         case 104:
-            CHECK(!locations.count && [NSFileManager.defaultManager fileExistsAtPath:pathForImages],"unpin preserves the file");
+            CHECK(!locations().count && [NSFileManager.defaultManager fileExistsAtPath:pathForImages],"unpin preserves the file");
             CHECK(NSWidth(slot)>=440 && rightInset>=184 && leftInset>=184,"protect editor width");
             ACT(@"sidebar");ACT(@"outline");break;
         case 105:
@@ -558,7 +569,7 @@ static void smoke(int step){
             ACT(@"undo");step=110;break;
         case 111:
             CHECK([s containsString:@"Release-12, release-18, Release-23"],"undo regex replacement");
-            selectSource([s rangeOfString:@"Friday"],NO);
+            editorEvent(@"select",[s rangeOfString:@"Friday"],nil,caret);
             ACT(@"link");break;
         case 112:
             CHECK([s containsString:@"[Friday](https://)"],"insert Markdown link");ACT(@"undo");break;
@@ -574,7 +585,7 @@ static void smoke(int step){
             NSPoint point=[pageText convertPoint:NSMakePoint(origin.x+NSMinX(rect)+1,origin.y+NSMidY(rect)) toView:nil];
             NSUInteger last=[pageText.string rangeOfString:@"\uFFFC" options:NSBackwardsSearch].location;
             NSRect image=[layout boundingRectForGlyphRange:NSMakeRange([layout glyphIndexForCharacterAtIndex:last],1) inTextContainer:pageText.textContainer];
-            NSDictionary *hitImage=[pageText actionAt:NSMakePoint(origin.x+NSMidX(image),origin.y+NSMidY(image))];
+            NSDictionary *hitImage=previewAction(NSMakePoint(origin.x+NSMidX(image),origin.y+NSMidY(image)));
             CHECK([hitImage[@"kind"] isEqual:@"enlarge"],"zoom image action");
             [pageText mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:2 pressure:1]];
             break;
@@ -593,7 +604,8 @@ static void smoke(int step){
         case 121:ACT(@"read");break;
         case 122:CHECK(siteCapture(@"read",@"site-preview"),"top of preview");step=126;break;
         case 124:{
-            CHECK(languageCatalog().count>=206,"language catalog");
+            NSDictionary *catalog=artwork[@"languages"], *icons=catalog[@"icons"];
+            CHECK([catalog[@"rows"] count]>=206,"language catalog");
             CHECK(icons.count>=1215 && [icons[@"js"] isEqual:icons[@"javascript"]] &&
                   [[NSImage alloc] initWithData:data(icons[@"php"])],"compressed language icons");
             CHECK(![pageText.string containsString:@"private note"],"comment hidden");
@@ -622,7 +634,7 @@ static void smoke(int step){
             CHECK(pink!=NSNotFound && [[pageText.textStorage attribute:NSForegroundColorAttributeName atIndex:pink effectiveRange:nil] isEqual:rgb(@"#ec4899")],"span foreground");
             CHECK([shown containsString:@"fwasfa"] && ![shown containsString:@"fwasfa\nfsafas"] && [shown containsString:@"fsafafaf"],"table width");
             CHECK(![shown containsString:@"folded note"] && [shown containsString:@"Try closing"],"initial disclosure state");
-            CHECK(![shown containsString:@"Load image"] && pendingImages.count==0,"collapsed images stay unloaded");
+            CHECK(![shown containsString:@"Load image"] && [artwork[@"pending"] count]==0,"collapsed images stay unloaded");
             SHOT("html-folded");break;
         }
         case 241:{
@@ -644,7 +656,7 @@ static void smoke(int step){
             break;
         }
         case 243:{
-            if(pendingImages.count){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(243);});return;}
+            if([artwork[@"pending"] count]){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(243);});return;}
             CHECK([pageText.string containsString:@"folded note"] && ![pageText.string containsString:@"nested paragraph"],"nested disclosure");
             CHECK([pageText.string containsString:@"Missing · Retry"],"failed request offers retry");
             CHECK([pageText.string containsString:@"Oversized · Retry"],"oversized request refused");
@@ -668,7 +680,7 @@ static void smoke(int step){
                 NSUInteger glyph=[layout glyphIndexForCharacterAtIndex:r.location];
                 NSRect box=[layout boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:pageText.textContainer];
                 NSPoint inset=pageText.textContainerOrigin;
-                NSDictionary *action=[pageText actionAt:NSMakePoint(inset.x+NSMidX(box),inset.y+NSMidY(box))];
+                NSDictionary *action=previewAction(NSMakePoint(inset.x+NSMidX(box),inset.y+NSMidY(box)));
                 if([action[@"kind"] isEqual:@"enlarge"])zoomable++;
             }];
             CHECK(zoomable==3,"all three nested images support zoom");
@@ -680,7 +692,7 @@ static void smoke(int step){
             step=299;break;
         }
         case 300:{
-            if(pendingImages.count){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(300);});return;}
+            if([artwork[@"pending"] count]){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(300);});return;}
             CHECK(![pageText.string containsString:@"Missing"] && [pageText.string containsString:@"Oversized · Retry"],"retry replaces only the requested image");
             step=244;break;
         }

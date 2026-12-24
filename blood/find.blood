@@ -189,8 +189,12 @@ priv fn displayed_hit(spans:[u64],fences:[u64],r:CocoaRange,limit:u64) -> CocoaR
 @export("fullbleed_find_highlight")
 pub fn highlight_matches(page_raw:u64,gold:Cocoa,words:[u64],stride:u64,index:u64,
     marks:bool,preview:bool,spans:[u64],fences:[u64]) {
-    provide {TextControls,PickerHost} {
+    if stride<2 || index>=words.len()/stride {return}
+    provide {TextControls,PickerHost,Controls,Foundation,Mac} {
         let c=PickerHost.context()
+        let selection=CocoaRange {start:words[index*stride],length:words[index*stride+1]}
+        editor_select(selection,!Controls.hidden(c.source_scroll))
+        Mac.updating(true)
         let source=c.source
         let key=c.background
         let page=Cocoa {raw:page_raw}
@@ -207,7 +211,6 @@ pub fn highlight_matches(page_raw:u64,gold:Cocoa,words:[u64],stride:u64,index:u6
                 }
             }
         }
-        let selection=CocoaRange {start:words[index*stride],length:words[index*stride+1]}
         if length>0 {
             let shown=displayed_hit(spans,fences,selection,length)
             if shown.length!=0 {
@@ -215,5 +218,6 @@ pub fn highlight_matches(page_raw:u64,gold:Cocoa,words:[u64],stride:u64,index:u6
                 TextControls.reveal(page,shown)
             }
         }
+        Mac.updating(false)
     }
 }

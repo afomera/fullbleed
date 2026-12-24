@@ -34,6 +34,3 @@ priv fn app_logo(host:u64) -> u64 needs {Bitmap,Foundation} {
     let app=Foundation.application(Foundation.application_class())
     upload_image(host,Bitmap.icon(app) ?? return 0,224)
 }
-
-@export("fullbleed_upload_badge")
-pub fn upload_badge(host:u64,image:Cocoa) -> u64 {provide {Bitmap,Foundation} {upload_image(host,image,36)}}

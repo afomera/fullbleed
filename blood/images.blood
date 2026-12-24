@@ -5,14 +5,6 @@ namespace fullbleed
 priv const image_bytes:u64=24*1024*1024
 priv const image_slots:u64=6
 
-@export("fullbleed_image_limits")
-pub fn picture_limits(cache:Cocoa) {
-    provide {Pictures} {
-        Pictures.cost_limit(cache,96*1024*1024)
-        Pictures.count_limit(cache,80)
-    }
-}
-
 @export("fullbleed_image_response")
 pub fn image_response(status:u64,declared:i64) -> bool {
     status>=200 && status<300 && declared>=-1 && declared<=image_bytes.to_i64()
@@ -75,7 +67,9 @@ priv fn remote_picture(host:str,alt:str,auto_load:bool,clicked:bool,pending:bool
 }
 
 priv extern service Pictures {
-    fn label(slot:u64,text:[u8],remote:bool) = "fullbleed_picture_label"
+    fn context() -> PictureContext = "fullbleed_picture_context"
+    @objc_class("NSCache") fn caches() -> Cocoa
+    @objc_class("NSMutableSet") fn sets() -> Cocoa
     fn options(size:u64) -> Cocoa = "fullbleed_thumbnail_options"
     fn source(data:Cocoa,opts:u64) -> u64 = "CGImageSourceCreateWithData"
     fn uti(source:u64) -> u64 = "CGImageSourceGetType"
@@ -179,46 +173,89 @@ priv fn disk_picture(cache:Cocoa,path:str) -> Cocoa needs {Pictures,Foundation,s
     if Pictures.lookup(cache,key) is .Some(hit) {return hit}
     let bytes=std.sys.Fs.read_regular_bounded_nofollow(file,image_bytes) ?? return Cocoa {}
     let image=decode_image(Pictures.data(Pictures.data_class(),bytes.view_of(),bytes.len()))
-    if image.raw!=0 {
-        let size=Pictures.size(image)
-        Pictures.store(cache,image,key,(size.w*size.h*4.0).to_u64())
-    }
+    if image.raw!=0 {cache_image(cache,key,image)}
     image
 }
 
-// The slot is borrowed for one synchronous TextKit run. The asynchronous
-// request only retains its source string and URL.
-@export("fullbleed_image_plan")
-pub fn image_plan(slot:u64,key:Cocoa,title:Cocoa,document:u64,auto_load:bool,clicked:bool,
-    cache:Cocoa,pending:Cocoa,failed:Cocoa) -> u64 {
-    provide {Pictures,Foundation,std.sys.SystemFs} {
-        let name=cocoa_text(title)
-        let alt=if name.is_empty() {"Image"} else {move name}
-        let url=Pictures.parse(Pictures.url_class(),key) ?? Cocoa {}
-        let scheme=picture_protocol(url)
-        if scheme==3 {
-            if Pictures.lookup(cache,key) is .Some(hit) {return hit.raw}
-            let host=cocoa_text(Pictures.host(url) ?? Cocoa {})
-            let plan=remote_picture(host,alt,auto_load,clicked,Pictures.has(pending,key),
-                Pictures.has(failed,key),Pictures.count(pending))
-            if plan.fetch {
-                Pictures.add(pending,key)
-                Pictures.remove(failed,key)
-                download_picture(url,key)
-            }
-            if !clicked {Pictures.label(slot,plan.label,true)}
-        } else if !clicked {
-            let path=if scheme==2 {cocoa_text(Pictures.path(url) ?? Cocoa {})}
-                else if scheme==1 {
-                    cocoa_text(Pictures.unescape(key) ?? key)
-                } else {""}
-            let local=image_path(path,cocoa_text(Cocoa {raw:document}))
-            let image=disk_picture(cache,local)
-            if image.raw==0 {Pictures.label(slot,"$alt · Image unavailable",false)}
-            return image.raw
-        }
-        0
+// Only the main thread accesses the retained artwork dictionary. Downloads
+// and ImageIO decoding finish on a URLSession queue before rejoining it.
+@repr(C) @derive(Copy)
+priv struct PictureContext {assets:Cocoa,path:Cocoa,automatic:bool}
+priv struct PictureCache {cache:Cocoa,pending:Cocoa,failed:Cocoa}
+
+priv fn cached_object(assets:Cocoa,key:str,cls:Cocoa) -> Cocoa needs {Foundation} {
+    let name=ns(key)
+    if Foundation.get(assets,name) is .Some(hit) {return hit}
+    let object=temporary(cls)
+    Foundation.put(assets,object,name)
+    object
+}
+
+priv fn picture_cache(assets:Cocoa) -> PictureCache needs {Pictures,Foundation} {
+    let name=ns("pictures")
+    let cache=Foundation.get(assets,name) ?? Cocoa {}
+    if no_object(cache) {
+        cache=temporary(Pictures.caches())
+        Pictures.cost_limit(cache,96*1024*1024)
+        Pictures.count_limit(cache,80)
+        Foundation.put(assets,cache,name)
     }
+    PictureCache {cache,pending:cached_object(assets,"pending",Pictures.sets()),
+        failed:cached_object(assets,"failed",Pictures.sets())}
+}
+
+priv fn cache_image(cache:Cocoa,key:Cocoa,image:Cocoa) needs {Pictures} {
+    let size=Pictures.size(image)
+    Pictures.store(cache,image,key,(size.w*size.h*4.0).to_u64())
+}
+
+@export("fullbleed_image_finished")
+pub fn image_finished(key:Cocoa,image_id:u64) {
+    provide {Pictures,Foundation,EditorKit} {
+        let ctx=picture_cache(Pictures.context().assets)
+        Pictures.remove(ctx.pending,key)
+        if image_id==0 {Pictures.add(ctx.failed,key)}
+        else {cache_image(ctx.cache,key,Cocoa {raw:image_id})}
+        EditorKit.draw()
+    }
+}
+
+priv struct DocumentPicture {image:Cocoa=Cocoa {},label:str="",remote:bool=false}
+
+priv fn photo(target:Cocoa,key:Cocoa,alt:Cocoa,attrs:Cocoa) -> Cocoa needs {Typesetter,Canvas,Foundation,Pictures,std.sys.Fs} {
+    let result=document_picture(key,alt,false)
+    if no_object(result.image) {
+        if result.remote {Typesetter.set(attrs,tone("blue"),Typesetter.keys().foreground)}
+        append_text(target,ns(result.label),attrs)
+    }
+    result.image
+}
+
+priv fn document_picture(key:Cocoa,title:Cocoa,clicked:bool) -> DocumentPicture needs {Pictures,Foundation,std.sys.Fs} {
+    let host=Pictures.context()
+    let ctx=picture_cache(host.assets)
+    let name=cocoa_text(title)
+    let alt=if name.is_empty() {"Image"} else {move name}
+    let url=Pictures.parse(Pictures.url_class(),key) ?? Cocoa {}
+    let scheme=picture_protocol(url)
+    if scheme==3 {
+        if Pictures.lookup(ctx.cache,key) is .Some(hit) {return DocumentPicture {image:hit}}
+        let domain=cocoa_text(Pictures.host(url) ?? Cocoa {})
+        let plan=remote_picture(domain,alt,host.automatic,clicked,Pictures.has(ctx.pending,key),
+            Pictures.has(ctx.failed,key),Pictures.count(ctx.pending))
+        if plan.fetch {
+            Pictures.add(ctx.pending,key)
+            Pictures.remove(ctx.failed,key)
+            download_picture(url,key)
+        }
+        return DocumentPicture {label:plan.label.clone(),remote:true}
+    }
+    if clicked {return DocumentPicture {}}
+    let path=if scheme==2 {cocoa_text(Pictures.path(url) ?? Cocoa {})}
+        else if scheme==1 {cocoa_text(Pictures.unescape(key) ?? key)} else {""}
+    let image=disk_picture(ctx.cache,image_path(path,cocoa_text(host.path)))
+    if no_object(image) {return DocumentPicture {label:"$alt · Image unavailable"}}
+    DocumentPicture {image}
 }
 
 // ScrollView handles gestures. Keep the same initial fit and zoom range for

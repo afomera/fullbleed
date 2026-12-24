@@ -8,12 +8,11 @@ priv const right_alignment:u64=2
 // Resolve each span only after TextKit accepts its text or attachment.
 priv extern service Typesetter {
     fn keys() -> AttributeKeys = "fullbleed_attribute_keys"
-    fn tokens(key:Cocoa,text:Cocoa) -> u64 = "fullbleed_tokens"
-    fn record(payload:[u8]) -> Cocoa = "fullbleed_record"
-    fn icon(name:Cocoa,label:Cocoa,tone:Cocoa) -> u64 = "fullbleed_icon"
     @objc("capitalizedString") fn capitalized(text:Cocoa) -> Cocoa
-    fn table() -> Cocoa = "fullbleed_table"
-    fn block(table:Cocoa,row:u64,column:u64) -> Cocoa = "fullbleed_block"
+    @objc_class("NSTextTable") fn tables() -> Cocoa
+    @objc_class("NSTextTableBlock") fn table_blocks() -> Cocoa
+    @objc("initWithTable:startingRow:rowSpan:startingColumn:columnSpan:")
+    fn block(receiver:Cocoa,table:Cocoa,row:i64,rows:i64,col:i64,cols:i64) -> Cocoa
     @objc("setNumberOfColumns:") fn columns(table:Cocoa,n:u64)
     @objc("setCollapsesBorders:") fn collapse(table:Cocoa,yes:bool)
     @objc("setContentWidth:type:") fn width(table:Cocoa,width:f64,unit:u64)
@@ -62,17 +61,32 @@ priv extern service Typesetter {
     @objc("setParagraphSpacing:") fn after(style:Cocoa,spacing:f64)
     @objc("setLineSpacing:") fn spacing(style:Cocoa,spacing:f64)
     @objc("setDefaultTabInterval:") fn tab(style:Cocoa,width:f64)
-    fn title(alias:Cocoa) -> Cocoa = "fullbleed_language_title"
-    fn badge(alias:Cocoa) -> Cocoa = "fullbleed_badge"
-    fn paragraph() -> Cocoa = "fullbleed_paragraph"
-    fn font(size:f64,weight:f64,fixed:bool,italic:bool) -> Cocoa = "fullbleed_font"
-    fn rgb(color:Cocoa) -> Cocoa = "fullbleed_rgb"
-    fn append(target:Cocoa,text:Cocoa,attrs:Cocoa) = "fullbleed_append"
-    fn attach(target:Cocoa,image:Cocoa,width:f64,height:f64,offset:f64,shortcut:u64) = "fullbleed_attach"
+    @objc_class("NSMutableParagraphStyle") fn styles() -> Cocoa
+    @objc("setTabStops:") fn tabs(style:Cocoa,stops:Cocoa)
+    @objc_class("NSFont") fn fonts() -> Cocoa
+    @objc("systemFontOfSize:weight:") fn system_font(cls:Cocoa,size:f64,weight:f64) -> Cocoa
+    @objc("monospacedSystemFontOfSize:weight:") fn mono_font(cls:Cocoa,size:f64,weight:f64) -> Cocoa
+    @objc_class("NSFontManager") fn managers() -> Cocoa
+    @objc("sharedFontManager") fn manager(cls:Cocoa) -> Cocoa
+    @objc("convertFont:toHaveTrait:") fn trait(manager:Cocoa,font:Cocoa,mask:u64) -> Cocoa
+    @objc_class("NSColor") fn colors() -> Cocoa
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn srgb(cls:Cocoa,r:f64,g:f64,b:f64,a:f64) -> Cocoa
+    @objc("numberWithDouble:") fn decimal(cls:Cocoa,n:f64) -> Cocoa
+    @objc_class("NSImageSymbolConfiguration") fn symbols() -> Cocoa
+    @objc("configurationWithPaletteColors:") fn palette(cls:Cocoa,colors:Cocoa) -> Cocoa
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls:Cocoa,name:Cocoa,title:Cocoa) -> Option<Cocoa>
+    @objc("imageWithSymbolConfiguration:") fn configure(image:Cocoa,config:Cocoa) -> Option<Cocoa>
+    @objc_class("NSAttributedString") fn strings() -> Cocoa
+    @objc("initWithString:attributes:") fn span(receiver:Cocoa,text:Cocoa,attrs:Cocoa) -> Cocoa
+    @objc("appendAttributedString:") fn append(target:Cocoa,span:Cocoa)
+    @objc_class("NSTextAttachment") fn attachments() -> Cocoa
+    @objc("setImage:") fn image(item:Cocoa,image:Cocoa)
+    @objc("setBounds:") fn bounds(item:Cocoa,move rect:CocoaRect)
+    @objc("attributedStringWithAttachment:") fn attachment(cls:Cocoa,item:Cocoa) -> Cocoa
+    @objc("mutableCopy") fn mutable_copy(obj:Cocoa) -> Cocoa
+    @objc_class("NSCursor") fn cursors() -> Cocoa
+    @objc("pointingHandCursor") fn hand(cls:Cocoa) -> Cocoa
     fn keycap(label:Cocoa,attrs:Cocoa,width:f64,y:f64) -> Cocoa = "fullbleed_keycap"
-    fn svg(bytes:[u8]) -> u64 = "fullbleed_svg"
-    fn photo(target:Cocoa,arg:Cocoa,alt:Cocoa,attrs:Cocoa) -> u64 = "fullbleed_photo"
-    fn action(text:Cocoa,move r:CocoaRange,data:[u8]) = "fullbleed_action"
     fn mapping(spans:[u64],fences:[u64]) = "fullbleed_mapping"
 }
 
@@ -89,7 +103,7 @@ pub fn editor_insets(source:Cocoa,preview:Cocoa,gutter:f64,z:f64,first_id:u64) {
     provide {Canvas,Typesetter} {
         let first=Cocoa {raw:first_id}
         if first_id!=0 && Typesetter.font_size(first)>16.0*z {
-            let base=Canvas.mono(14.0)
+            let base=text_font(14.0*z,0.0,true,false)
             let source_gap=Canvas.baseline(Canvas.layout(source),base)-Typesetter.cap_height(base)
             let preview_gap=Canvas.baseline(Canvas.layout(preview),first)-Typesetter.cap_height(first)
             adjusted+=(source_gap-preview_gap).round()
@@ -99,8 +113,8 @@ pub fn editor_insets(source:Cocoa,preview:Cocoa,gutter:f64,z:f64,first_id:u64) {
     }
 }
 
-priv fn paragraph(source:bool,z:f64) -> Cocoa needs {Typesetter} {
-    let style=Typesetter.paragraph()
+priv fn paragraph(source:bool,z:f64) -> Cocoa needs {Typesetter,Foundation} {
+    let style=new_style()
     Typesetter.spacing(style,if source {5.0*z} else {4.0*z})
     Typesetter.after(style,if source {0.0} else {3.0*z})
     Typesetter.tab(style,180.0*z)
@@ -108,10 +122,10 @@ priv fn paragraph(source:bool,z:f64) -> Cocoa needs {Typesetter} {
 }
 
 priv fn run_font(r:Run,z:f64,opening:bool) -> Cocoa needs {Typesetter} {
-    if opening {return Typesetter.font(14.0*z,0.0,true,false)}
+    if opening {return text_font(14.0*z,0.0,true,false)}
     let fixed=r.kind=="code" || r.kind=="inline"
     let weight:f64=if r.kind=="alert" {0.3} else if r.bold && !fixed {0.4} else {0.0}
-    Typesetter.font(r.size.to_f64()*z,weight,fixed,r.italic)
+    text_font(r.size.to_f64()*z,weight,fixed,r.italic)
 }
 
 priv fn task_svg(done:bool,t:Theme) -> str {
@@ -131,8 +145,8 @@ pub fn draw_keycap(label:Cocoa,attrs:Cocoa,width:f64,y:f64) {
     }
 }
 
-priv fn language_label(key:Cocoa) -> Cocoa needs {Typesetter,Canvas,Foundation} {
-    let title=Typesetter.title(key)
+priv fn language_label(assets:Cocoa,key:Cocoa) -> Cocoa needs {Typesetter,Canvas,Foundation,LanguageAssets} {
+    let title=language_title(assets,key)
     if Canvas.length(title)<=22 {return ns("  ${cocoa_text(title)}  ")}
     let end=Typesetter.cluster(title,19).start
     let label=Typesetter.substring(title,CocoaRange {length:end})
@@ -147,12 +161,12 @@ priv struct Sheet {
     zoom:f64
 }
 
-priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,notes:std.json.Value) -> bool needs {Typesetter,Canvas,Foundation} {
+priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,notes:std.json.Value) -> bool needs {Typesetter,Canvas,Foundation,LanguageAssets,Gallery,EditorHost,Pictures,Mac,std.sys.Fs} {
     let z=s.zoom
     let mark=if r.marked {Canvas.alpha(tone("gold"),0.28)} else {Cocoa {}}
     if raw.length>0 && !(r.folded && (r.kind=="image" || r.kind=="diagram")) {
         if r.sourceTone!="ink" || r.bold || r.marked {
-            let face=if r.bold {Typesetter.font(14.0*z,0.3,true,false)} else {Cocoa {}}
+            let face=if r.bold {text_font(14.0*z,0.3,true,false)} else {Cocoa {}}
             let color=if r.sourceTone=="ink" {Cocoa {}} else {tone(r.sourceTone)}
             let attrs=text_attrs(face,color,mark,Cocoa {},Cocoa {},false,false,0)
             Typesetter.attributes(s.source,attrs,raw)
@@ -164,56 +178,56 @@ priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,
     if r.folded {return false}
     if r.kind=="keycap" {
         let label=ns(r.text.replace(" ",""))
-        let attrs=Canvas.label(13.0,false,tone("ink"),1.0)
+        let attrs=label_attrs(13.0,false,tone("ink"),1.0)
         let size=Canvas.measure(label,attrs)
         let width=size.x.ceil()+16.0
         let image=Typesetter.keycap(label,attrs,width,(11.0-size.y/2.0).round())
         Typesetter.describe(image,ns(r.text))
-        Typesetter.attach(s.shown,image,width*z,23.0*z,-5.5*z,ns(r.text).raw)
+        attach_image(s.shown,image,width*z,23.0*z,-5.5*z,ns(r.text).raw)
         return true
     }
     if r.kind=="task" {
         let done=r.arg=="yes"
-        let image=Cocoa {raw:Typesetter.svg(task_svg(done,t))}
+        let image=svg_image(ns(task_svg(done,t)))
         if !no_object(image) {Typesetter.describe(image,ns(if done {"Completed task"} else {"Incomplete task"}))}
-        Typesetter.attach(s.shown,image,27.0*z,18.0*z,-3.5*z,0)
+        attach_image(s.shown,image,27.0*z,18.0*z,-3.5*z,0)
         return true
     }
-    let foreground=if r.foreground.is_empty() {tone(r.tone)} else {Typesetter.rgb(ns(r.foreground))}
+    let foreground=if r.foreground.is_empty() {tone(r.tone)} else {text_color(r.foreground)}
     let background=if r.kind=="inline" {tone("selected")} else {mark}
     let note=if r.kind=="footnote" {field_text(notes,r.arg)} else {""}
     let tip=if note.is_empty() {Cocoa {}} else {ns(note)}
     let script:i64=if r.decoration=="sup" {1} else if r.decoration=="sub" {-1} else {0}
     let attrs=text_attrs(run_font(r,z,opening),foreground,background,s.style,tip,r.decoration=="u",r.strike,script)
     if opening {
-        Typesetter.append(s.shown,Typesetter.substring(Canvas.string(s.source),raw),attrs)
+        append_text(s.shown,Typesetter.substring(Canvas.string(s.source),raw),attrs)
     } else if r.kind=="language" {
-        let key=ns(r.arg)
-        Typesetter.attach(s.shown,Typesetter.badge(key),14.0*z,14.0*z,-2.0*z,0)
-        Typesetter.append(s.shown,language_label(key),attrs)
-        let icon=Canvas.symbol(ns("chevron.up.chevron.down"),ns("Change language"))
-        Typesetter.attach(s.shown,icon,8.0*z,11.0*z,-z,0)
+        let languages=language_assets()
+        attach_image(s.shown,language_badge(languages,r.arg),14.0*z,14.0*z,-2.0*z,0)
+        append_text(s.shown,language_label(languages,ns(r.arg)),attrs)
+        let icon=text_symbol(ns("chevron.up.chevron.down"),ns("Change language"),"muted")
+        attach_image(s.shown,icon,8.0*z,11.0*z,-z,0)
         Typesetter.attribute(s.shown,Typesetter.keys().paragraph,s.style,CocoaRange {start,length:Canvas.length(s.shown)-start})
     } else if r.kind=="image" || r.kind=="diagram" || r.kind=="math" || r.kind=="equation" {
         let diagram=r.kind=="diagram"
         let math=r.kind=="math" || r.kind=="equation"
-        let image=if r.kind=="image" {Cocoa {raw:Typesetter.photo(s.shown,ns(r.arg),ns(r.text),attrs)}}
-            else if !r.rendered.is_empty() {Cocoa {raw:Typesetter.svg(tint_figure(r.rendered,t))}} else {Cocoa {}}
+        let image=if r.kind=="image" {photo(s.shown,ns(r.arg),ns(r.text),attrs)}
+            else if !r.rendered.is_empty() {svg_image(ns(tint_figure(r.rendered,t)))} else {Cocoa {}}
         let size=if no_object(image) {CocoaSize {}} else {Typesetter.size(image)}
         if size.w>0.0 && size.h>0.0 {
             let scale=fit_figure(size.w,size.h,s.width,z,diagram,math)
-            Typesetter.attach(s.shown,image,size.w*scale,size.h*scale,if math {-3.0} else {0.0},0)
+            attach_image(s.shown,image,size.w*scale,size.h*scale,if math {-3.0} else {0.0},0)
             return true
         }
         if diagram {
-            Typesetter.append(s.shown,ns(r.text),Canvas.label(13.0*z,true,tone("ink"),0.0))
+            append_text(s.shown,ns(r.text),label_attrs(13.0*z,true,tone("ink"),0.0))
             syntax_span(s.shown,CocoaRange {start,length:Canvas.length(s.shown)-start},"mermaid")
-        } else if math {Typesetter.append(s.shown,Typesetter.substring(Canvas.string(s.source),raw),attrs)}
+        } else if math {append_text(s.shown,Typesetter.substring(Canvas.string(s.source),raw),attrs)}
     } else {
-        if !r.text.is_empty() {Typesetter.append(s.shown,ns(r.text),attrs)}
+        if !r.text.is_empty() {append_text(s.shown,ns(r.text),attrs)}
         if r.kind=="code" {
             syntax_span(s.shown,CocoaRange {start,length:Canvas.length(s.shown)-start},r.arg)
-            if r.text.is_empty() || r.text.ends_with("\n") {Typesetter.append(s.shown,ns("\u{200b}"),attrs)}
+            if r.text.is_empty() || r.text.ends_with("\n") {append_text(s.shown,ns("\u{200b}"),attrs)}
         }
     }
     false
@@ -231,11 +245,13 @@ priv fn draft_body(cards:Vec<BlockCard>,header:u64,diagram:u64) -> u64 {
     std.u64.MAX
 }
 
-priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bool>,header:u64,draft:u64,numbers:bool) needs {Typesetter,Canvas,Foundation,LineIndex} {
+priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bool>,header:u64,draft:u64,numbers:bool) needs {Typesetter,Canvas,Foundation,LineIndex,Gallery} {
     let z=s.zoom
     for a in p.layout.actions {
         if a.run==draft || (a.kind=="language" && spans[4*a.run]==header) {continue}
-        Typesetter.action(s.shown,displayed(spans,a.run,a.run+1),std.json.encode(a))
+        let range=displayed(spans,a.run,a.run+1)
+        Typesetter.attribute(s.shown,ns("FBAction"),Foundation.json_value(std.json.encode(a)),range)
+        Typesetter.attribute(s.shown,Typesetter.keys().cursor,Typesetter.hand(Typesetter.cursors()),range)
     }
     for item in p.layout.paragraphs {
         let range=displayed(spans,item.first,item.end)
@@ -258,7 +274,7 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
     }
     let table=Cocoa {}
     for cell in p.layout.cells {
-        if cell.row==0 && cell.col==0 {table=Typesetter.table()}
+        if cell.row==0 && cell.col==0 {table=temporary(Typesetter.tables())}
         let style=cell_style(table,cell,z)
         Typesetter.spacing(style,2.0*z)
         Typesetter.align(style,if cell.align=="c" {center_alignment} else if cell.align=="r" {right_alignment} else {0})
@@ -291,7 +307,7 @@ priv fn clamped_range(range:CocoaRange,length:u64) -> CocoaRange {
 pub fn render_sheet(input:[u8],colors:[u8],shown:Cocoa,cards:Cocoa,header:u64,diagram:u64,z:f64,numbers:bool,split:bool,visual:bool) {
     let p=std.json.decode_bytes<Page>(input) ?? return
     let theme=std.json.decode_bytes<Theme>(colors) ?? return
-    provide {Typesetter,Canvas,Foundation,LineIndex,Mac,Editor} {
+    provide {Typesetter,Canvas,Foundation,LineIndex,Mac,Editor,LanguageAssets,Gallery,EditorHost,Pictures,std.sys.SystemFs} {
         let e=Mac.views()
         let source=Typesetter.storage(e.source)
         if p.generation!=e.tab || p.length!=Canvas.length(source) {return}
@@ -304,7 +320,7 @@ pub fn render_sheet(input:[u8],colors:[u8],shown:Cocoa,cards:Cocoa,header:u64,di
             p.runs[draft].size=14
         }
         let s=Sheet {source,shown,style:paragraph(false,z),width,zoom:z}
-        let base=text_attrs(Canvas.mono(14.0),tone("ink"),Cocoa {},paragraph(true,z),Cocoa {},false,false,0)
+        let base=text_attrs(text_font(14.0*z,0.0,true,false),tone("ink"),Cocoa {},paragraph(true,z),Cocoa {},false,false,0)
         Typesetter.begin(source)
         Typesetter.reset(source,base,CocoaRange {length:p.length})
         let spans:Vec<u64> = []
@@ -331,7 +347,7 @@ pub fn render_sheet(input:[u8],colors:[u8],shown:Cocoa,cards:Cocoa,header:u64,di
         Typesetter.select(e.source,clamped_range(selection,p.length))
         if visual {Typesetter.select(e.preview,clamped_range(Typesetter.preview_range(selection),start))}
         Typesetter.typing(e.source,base)
-        Typesetter.typing(e.preview,text_attrs(Typesetter.font(16.0*z,0.0,false,false),tone("ink"),Cocoa {},s.style,Cocoa {},false,false,0))
+        Typesetter.typing(e.preview,text_attrs(text_font(16.0*z,0.0,false,false),tone("ink"),Cocoa {},s.style,Cocoa {},false,false,0))
         if keep_top && clip_bounds(e.reader).y!=0.0 {Editor.scroll(Editor.content(e.reader),CocoaPoint {})}
         Typesetter.redraw(e.source,true)
     }

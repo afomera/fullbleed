@@ -152,67 +152,71 @@ priv fn publish_slash(mut state:SlashSnapshot) needs {SlashHost} {
     SlashHost.present(std.json.encode(state))
 }
 
-@export("fullbleed_slash_open")
-pub fn slash_open(enabled:bool) -> bool {
-    if !enabled {return false}
-    provide {Controls,TextControls,Anchors,Foundation,SlashHost,PickerHost} {
-        let c=PickerHost.context()
-        let visual=cocoa_text(c.mode)=="visual"
-        if !visual && Controls.hidden(c.source_scroll) {return false}
-        let source=c.source
-        let page=c.page
-        let editor=if visual {page} else {source}
-        let open=c.quick!=0
-        let revision=Cocoa {raw:c.revision}
-        let panel=c.floating
-        let cursor=TextControls.selection(source)
-        if cursor.length!=0 || cursor.start==0 || TextControls.composing(source) {return false}
-        let text=TextControls.string(source)
-        if !open && Anchors.char_at(text,cursor.start-1)!=47 {return false}
-        let start=Anchors.line(text,cursor).start
-        let range=CocoaRange {start,length:cursor.start-start}
-        let raw=cocoa_text(TextControls.substring(text,range))
-        let line=quick_query(raw,open) ?? return false
-        let query=line[1..line.len()].clone()
-        let matches=quick_matches(query)
-        if matches.is_empty() {return false}
-        let pos=cursor.start-units(line)
-        if !open {
-            let cards=Anchors.cards(page) ?? Cocoa {}
-            let key=ns("source")
-            let count=if cards.raw==0 {0} else {TextControls.count(cards)}
-            for i in 0..count {
-                let value=Anchors.get(TextControls.at(cards,i),key) ?? continue
-                let body=Anchors.range(value)
-                if pos>=body.start && pos<=body.start+body.length+1 {return false}
-            }
-        }
-        let host=Controls.window(editor) ?? return false
-        let content=Controls.content(host)
-        let b=Controls.bounds(content)
-        let caret=Anchors.caret(editor,TextControls.selection(editor),0)
-        let a=Anchors.from(content,Anchors.local(host,caret),0)
-        let popup=Popover {kind:"slash",query:move query,detached:host.raw==panel}
-        let state=SlashSnapshot {popup:move popup,start:pos,version:cocoa_text(revision),first:matches[0][2].clone(),
-            count:matches.len(),geometry:[a.x,a.y,a.w,a.h,b.x,b.y,b.w,b.h]}
-        publish_slash(mut state)
-        true
+@export("updateQuick")
+pub fn update_quick() {
+    provide {Controls,TextControls,Anchors,Foundation,SlashHost,PickerHost,Mac} {
+        let enabled=defaults_number(Mac.views().prefs,"slash")!=0
+        if (!enabled || !slash_open()) && PickerHost.context().quick!=0 {SlashHost.present("")}
     }
+}
+
+priv fn slash_open() -> bool needs {Controls,TextControls,Anchors,Foundation,SlashHost,PickerHost} {
+    let c=PickerHost.context()
+    let visual=cocoa_text(c.mode)=="visual"
+    if !visual && Controls.hidden(c.source_scroll) {return false}
+    let source=c.source
+    let page=c.page
+    let editor=if visual {page} else {source}
+    let open=c.quick!=0
+    let revision=Cocoa {raw:c.revision}
+    let panel=c.floating
+    let cursor=TextControls.selection(source)
+    if cursor.length!=0 || cursor.start==0 || TextControls.composing(source) {return false}
+    let text=TextControls.string(source)
+    if !open && Anchors.char_at(text,cursor.start-1)!=47 {return false}
+    let start=Anchors.line(text,cursor).start
+    let range=CocoaRange {start,length:cursor.start-start}
+    let raw=cocoa_text(TextControls.substring(text,range))
+    let line=quick_query(raw,open) ?? return false
+    let query=line[1..line.len()].clone()
+    let matches=quick_matches(query)
+    if matches.is_empty() {return false}
+    let pos=cursor.start-units(line)
+    if !open {
+        let cards=Anchors.cards(page) ?? Cocoa {}
+        let key=ns("source")
+        let count=if cards.raw==0 {0} else {TextControls.count(cards)}
+        for i in 0..count {
+            let value=Anchors.get(TextControls.at(cards,i),key) ?? continue
+            let body=Anchors.range(value)
+            if pos>=body.start && pos<=body.start+body.length+1 {return false}
+        }
+    }
+    let host=Controls.window(editor) ?? return false
+    let content=Controls.content(host)
+    let b=Controls.bounds(content)
+    let caret=Anchors.caret(editor,TextControls.selection(editor),0)
+    let a=Anchors.from(content,Anchors.local(host,caret),0)
+    let popup=Popover {kind:"slash",query:move query,detached:host.raw==panel}
+    let state=SlashSnapshot {popup:move popup,start:pos,version:cocoa_text(revision),first:matches[0][2].clone(),
+        count:matches.len(),geometry:[a.x,a.y,a.w,a.h,b.x,b.y,b.w,b.h]}
+    publish_slash(mut state)
+    true
 }
 
 @export("fullbleed_slash_event")
 pub fn slash_event(point:bool,key:u64,x:f64,y:f64) -> bool {
-    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors} {route_slash(point,key,x,y)}
+    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors,Mac} {route_slash(point,key,x,y)}
 }
 
 @export("fullbleed_quick_pointer")
 pub fn slash_pointer(x:f64,y:f64,grid:bool,commit:bool) {
-    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors} {
+    provide {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors,Mac} {
         if route_slash(true,if grid {2} else {1},x,y) && commit {let _=route_slash(false,36,0.0,0.0)}
     }
 }
 
-priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors} {
+priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,SlashHost,PickerHost,TextControls,Controls,Anchors,Mac} {
     let c=PickerHost.context()
     if c.quick==0 {return false}
     let state=std.json.decode<SlashSnapshot>(cocoa_text(Cocoa {raw:c.quick})) ?? return false
@@ -238,7 +242,7 @@ priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,Sl
     else {
         let body=cocoa_text(TextControls.string(c.source))
         let change=format_edit(body,state.start,units(line),step.op,"",true,state.popup.cols,state.popup.rows) ?? return true
-        PickerHost.change(std.json.encode(change))
+        editor_apply(change)
     }
     true
 }
