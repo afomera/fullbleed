@@ -77,14 +77,6 @@ priv fn preview_side(vertical:bool,reverse:bool) -> str {
     else if reverse {"left"} else {"right"}
 }
 
-@export("fullbleed_pane_menu")
-pub fn pane_menu(vertical:bool,reverse:bool) -> u64 {
-    let rows:Vec<Vec<str>> =[[preview_side(vertical,reverse)],
-        ["Preview on Left","left"],["Preview on Right","right"],["Preview Above","top"],["Preview Below","bottom"],
-        [],["Swap Panes","swap"],["Balance Panes","balance"],["Pop Out Preview","detachRead"],["Pop Out Source","detachWrite"]]
-    provide {Mac} {Mac.copy_json(std.json.encode(rows))}
-}
-
 priv fn drop_side(x:f64,y:f64) -> str {
     if x<0.0 || y<0.0 || x>=1.0 || y>=1.0 {return "detachRead"}
     if std.num.min(x,1.0-x)<std.num.min(y,1.0-y) {return preview_side(false,x<0.5)}

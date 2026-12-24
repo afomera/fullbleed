@@ -67,41 +67,13 @@ void fullbleed_scan_locations(STR(snapshot),bool reveal,bool persist){
     refreshFolder(reveal);
 }
 static void browseFolder(NSURL *root){enqueue(@{@"op":@"pinFolder",@"path":root.path});}
-static void removeLocation(NSString *path){enqueue(@{@"op":@"unpinFolder",@"path":path});}
 #include "folderstyle.m"
 
-@interface FolderMenu : NSMenu
-@end
-@implementation FolderMenu
-- (void)chooseItem:(NSMenuItem *)item {
-    NSString *path=item.representedObject;
-    if(item.tag==1)showFolderStyle(path);
-    else if(item.tag==2)removeLocation(path);
-    else [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
-}
-- (void)addChoice:(NSString *)title tag:(NSInteger)tag path:(NSString *)path {
-    NSMenuItem *item=[self addItemWithTitle:title action:@selector(chooseItem:) keyEquivalent:@""];
-    item.tag=tag;item.representedObject=path;item.target=self;
-}
-@end
-static FolderMenu *sidebarMenu(NSString *path,BOOL directory){
-    FolderMenu *menu=[FolderMenu new];
-    if(directory)[menu addChoice:@"Color and Icon…" tag:1 path:path];
-    [menu addChoice:@"Show in Finder" tag:0 path:path];
-    if([locations containsObject:path]){
-        [menu addItem:NSMenuItem.separatorItem];
-        [menu addChoice:@"Remove from Sidebar" tag:2 path:path];
-    }
-    return menu;
-}
-static NSPoint contextPoint;
 static void folderCommand(NSString *op,NSString *path){
     if([op isEqual:@"openFolder"]){
         NSOpenPanel *panel=NSOpenPanel.openPanel;
         panel.canChooseFiles=NO;panel.canChooseDirectories=YES;panel.prompt=@"Add Folder";
         if(panel.runModal==NSModalResponseOK)browseFolder(panel.URL);
-    }else if([op isEqual:@"contextFolder"] || [op isEqual:@"contextFile"]){
-        [sidebarMenu(path,[op isEqual:@"contextFolder"]) popUpMenuPositioningItem:nil atLocation:contextPoint inView:window.contentView];
     }else if([op isEqual:@"revealFile"]){
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
     }else if([op isEqual:@"styleFolder"]){

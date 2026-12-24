@@ -32,7 +32,7 @@ priv extern service Mac {
     fn next() -> u64 = "fullbleed_next"
     fn read(mut data:[u8]) = "fullbleed_read"
     fn send(json:[u8]) = "fullbleed_send"
-    fn menu(json:[u8]) = "fullbleed_menu"
+    fn menu(json:[u8],checked:u64,anchor:[u8]) -> u64 = "fullbleed_menu"
     fn choose(save:bool,name:[u8]) -> u64 = "fullbleed_choose"
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
     fn confirm_replace() -> bool = "fullbleed_confirm_replace"
@@ -261,12 +261,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
         return
     }
     if op=="settings" {send(op,"",0);return}
-    if op=="themes" {
-        let names:Vec<str> =["System"]
-        for t in s.themes {names.push(t.name.clone())}
-        Mac.menu(std.json.encode(names))
-        return
-    }
+    if op=="themes" {theme_menu(s);return}
     if op=="edit" || op=="flipEditor" || op=="top" || op=="bottom" || op=="left" || op=="right" || op=="write" || op=="read" || op=="split" || op=="visual" || op=="vertical" || op=="horizontal" ||
         op=="swap" || op=="balance" || op=="dock" || op=="detachRead" || op=="detachWrite" {
         choose_layout(mut s,op)
@@ -427,7 +422,10 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
         for edit in edits {settings_action(mut s,edit,mut form)}
         let actions=std.mem.take(mut s.clicks)
         for a in actions {
-            if a.op=="paneMenu" {send(a.op,"",0)}
+            if a.op=="paneMenu" {
+                let op=pick_menu(pane_options(),preview_side(s.prefs.vertical,s.prefs.reverse),"pane")
+                if !op.is_empty() {action(mut s,op,0,"")}
+            }
             else if !handle_resize(mut s,a) && !popover_action(mut s,a) {action(mut s,a.op,a.index,"")}
         }
         loop {
@@ -439,10 +437,7 @@ priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
                 let key=ui.key("main").child("navigation").child("files")
                 let y=e.line.to_f32()-99.0+scene.scroll_of(key)
                 let i=(y/31.0).to_u64()
-                if s.sidebar && i<s.entries.len() {
-                    let entry=s.entries[i]
-                    send(if entry.folder {"contextFolder"} else {"contextFile"},entry.path,0)
-                }
+                location_menu(mut s,i)
                 continue
             }
             handle(mut s,move e)

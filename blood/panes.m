@@ -7,20 +7,6 @@ static NSRect paneRect(const double *frames,int index){
     return NSMakeRect(r[0],r[1],r[2],r[3]);
 }
 #include "sidebar.m"
-// The system menu stays native for keyboard navigation and VoiceOver.
-extern Key fullbleed_pane_menu(bool,bool);
-static void paneMenu(void){
-    NSMenu *menu=[NSMenu new];
-    NSArray *rows=bloodJSON(fullbleed_pane_menu(stacked,reverse));
-    for(NSUInteger i=1;i<rows.count;i++){
-        NSArray *pair=rows[i];
-        if(!pair.count){[menu addItem:NSMenuItem.separatorItem];continue;}
-        NSMenuItem *item=[menu addItemWithTitle:pair[0] action:@selector(invoke:) keyEquivalent:@""];
-        item.target=bridge;item.representedObject=pair[1];
-        if([pair[1] isEqual:rows[0][0]])item.state=NSControlStateValueOn;
-    }
-    [menu popUpMenuPositioningItem:nil atLocation:window.mouseLocationOutsideOfEventStream inView:window.contentView];
-}
 static void placePanes(void);
 #include "find.m"
 static void scrollSync(NSScrollView *from){

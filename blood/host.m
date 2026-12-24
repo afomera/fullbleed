@@ -16,6 +16,11 @@ static NSWindow *window;
 static NSWindow *floating;
 static NSString *detached=@"", *mode=@"split";
 static NSRect slot;
+static NSPoint contextPoint;
+static Key contextChoice;
+#ifdef FULLBLEED_UI_TESTS
+static NSString *testContextChoice;
+#endif
 static NSMutableArray *queue;
 static NSData *buffer;
 static NSString *document;
@@ -112,10 +117,7 @@ static BOOL windowShown;
     }
     enqueue(@{@"op":op});
 }
-- (void)theme:(NSMenuItem *)item {
-    if (!item.representedObject) {[NSWorkspace.sharedWorkspace openURL:themeFolder];return;}
-    enqueue(@{@"op":@"theme",@"text":item.representedObject,@"dark":@(dark())});
-}
+- (void)pickContextItem:(NSMenuItem *)item {contextChoice=item.tag;}
 @end
 
 static void menus(NSArray *nodes) {
@@ -142,16 +144,29 @@ static void menus(NSArray *nodes) {
         }
     }
 }
-void fullbleed_menu(STR(names)) {
-    NSMenu *m=[NSMenu new];
-    for (NSString *name in json(data(READ(names)))) {
-        NSMenuItem *item=[m addItemWithTitle:name action:@selector(theme:) keyEquivalent:@""];
-        item.target=bridge;item.representedObject=name;
-        if ([name isEqual:appearance]) item.state=NSControlStateValueOn;
+Key fullbleed_menu(STR(names),Key checked,STR(anchor)) {
+    NSMenu *menu=[NSMenu new];
+    for(NSString *name in json(data(READ(names)))){
+        if(!name.length){[menu addItem:NSMenuItem.separatorItem];continue;}
+        NSMenuItem *item=[menu addItemWithTitle:name action:@selector(pickContextItem:) keyEquivalent:@""];
+        item.target=bridge;item.tag=menu.numberOfItems;
+        if(item.tag==checked)item.state=NSControlStateValueOn;
     }
-    [m addItem:NSMenuItem.separatorItem];
-    [m addItemWithTitle:@"Open Themes Folder…" action:@selector(theme:) keyEquivalent:@""].target=bridge;
-    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(window.contentView.bounds.size.width-165,window.contentView.bounds.size.height-45) inView:window.contentView];
+    contextChoice=0;
+#ifdef FULLBLEED_UI_TESTS
+    if(testContextChoice){
+        NSInteger index=[menu indexOfItemWithTitle:testContextChoice];
+        testContextChoice=nil;
+        if(index>=0)[menu performActionForItemAtIndex:index];
+        return contextChoice;
+    }
+#endif
+    NSString *source=READ(anchor);
+    NSPoint point=[window.contentView convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
+    if([source isEqual:@"sidebar"])point=contextPoint;
+    if([source isEqual:@"themes"])point=NSMakePoint(NSWidth(window.contentView.bounds)-165,NSHeight(window.contentView.bounds)-45);
+    [menu popUpMenuPositioningItem:nil atLocation:point inView:window.contentView];
+    return contextChoice;
 }
 extern Key fullbleed_themes(STR(bundle),STR(library));
 static NSArray *themes(void) {
@@ -380,7 +395,6 @@ void fullbleed_send(STR(payload)) {
     NSDictionary *cmd=json(data(READ(payload)));
     NSString *op=cmd[@"op"];
 
-    if([op isEqual:@"paneMenu"]){paneMenu();return;}
     if([op isEqual:@"storeRatio"]){
         NSMutableDictionary *updated=preferences.mutableCopy;
         updated[@"ratio"]=cmd[@"index"];preferences=updated;
@@ -392,7 +406,6 @@ void fullbleed_send(STR(payload)) {
         drawPage();return;
     }
     if([op isEqual:@"folderAppearance"]){saveFolderAppearance(json(data(cmd[@"text"])));return;}
-    if([op isEqual:@"unpinLocation"]){removeLocation(cmd[@"text"]);return;}
     if([op isEqual:@"quickPick"]){if(quick && !quick.cols)quickEvent(YES,0,NSMakePoint(10,18+29*[cmd[@"index"] integerValue]));return;}
     if([op isEqual:@"gridPick"] || [op isEqual:@"gridHover"]){
         NSInteger i=[cmd[@"index"] integerValue];
@@ -401,7 +414,7 @@ void fullbleed_send(STR(payload)) {
     }
     if([op isEqual:@"focusEditor"]){focusEditor();return;}
     if(settingsCommand(op,cmd))return;
-    if([op hasSuffix:@"Folder"] || [op isEqual:@"revealFile"] || [op isEqual:@"contextFile"]){folderCommand(op,cmd[@"text"]);return;}
+    if([op hasSuffix:@"Folder"] || [op isEqual:@"revealFile"]){folderCommand(op,cmd[@"text"]);return;}
     if ([op isEqual:@"settings"]) {showSettings();return;}
     if ([op isEqual:@"error"]) {error(cmd[@"text"]);return;}
     if ([op isEqual:@"configure"]) {

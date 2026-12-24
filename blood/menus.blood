@@ -127,3 +127,65 @@ test "menu tree retains callouts and alternate tab shortcuts" {
     }
     assert count==5 && alternates==2
 }
+
+// Keep menu contents and command routing on this side of the bridge.
+// AppKit only needs the labels, checkmark and location. Zero means cancel.
+priv struct MenuChoice {label:str="",op:str=""}
+
+priv fn pick_menu(rows:Vec<MenuChoice>,current:str,anchor:str) -> str needs {Mac} {
+    let labels:Vec<str> =[]
+    let checked:u64=0
+    for row in rows {
+        labels.push(row.label.clone())
+        if !current.is_empty() && row.op==current {checked=labels.len()}
+    }
+    let picked=Mac.menu(std.json.encode(labels),checked,anchor)
+    if picked==0 || picked>rows.len() {return ""}
+    rows[picked-1].op.clone()
+}
+
+priv fn pane_options() -> Vec<MenuChoice> {
+    [MenuChoice {label:"Preview on Left",op:"left"},MenuChoice {label:"Preview on Right",op:"right"},
+        MenuChoice {label:"Preview Above",op:"top"},MenuChoice {label:"Preview Below",op:"bottom"},
+        MenuChoice {},MenuChoice {label:"Swap Panes",op:"swap"},MenuChoice {label:"Balance Panes",op:"balance"},
+        MenuChoice {label:"Pop Out Preview",op:"detachRead"},MenuChoice {label:"Pop Out Source",op:"detachWrite"}]
+}
+
+priv fn location_options(directory:bool,pinned:bool) -> Vec<MenuChoice> {
+    let rows:Vec<MenuChoice> =[]
+    if directory {rows.push(MenuChoice {label:"Color and Icon…",op:"styleFolder"})}
+    rows.push(MenuChoice {label:"Show in Finder",op:"revealFile"})
+    if directory && pinned {
+        rows.push(MenuChoice {})
+        rows.push(MenuChoice {label:"Remove from Sidebar",op:"unpinFolder"})
+    }
+    move rows
+}
+
+priv fn location_menu(mut s:State,i:u64) needs {Mac} {
+    if !s.sidebar || i>=s.entries.len() {return}
+    let entry=s.entries[i]
+    let options=location_options(entry.folder,s.locations.roots.contains(entry.path))
+    let op=pick_menu(options,"","sidebar")
+    if op=="unpinFolder" {scan_locations(mut s.locations,op,entry.path)}
+    else if !op.is_empty() {send(op,entry.path,0)}
+}
+
+priv fn theme_menu(s:State) needs {Mac} {
+    let names:Vec<str> =["System"]
+    for t in s.themes {names.push(t.name.clone())}
+    let count=names.len()
+    names.push("")
+    names.push("Open Themes Folder…")
+    let picked=Mac.menu(std.json.encode(names),if s.system {1} else {s.theme+2},"themes")
+    if picked==names.len() {send("themesFolder","",0)}
+    else if picked>0 && picked<=count {send("useTheme",names[picked-1],0)}
+}
+
+test "only pinned directories offer removal and files only reveal in Finder" {
+    let root=location_options(true,true)
+    assert root.len()==4 && root[2].label=="" && root[3].op=="unpinFolder"
+    assert location_options(true,false).len()==2
+    let file=location_options(false,false)
+    assert file.len()==1 && file[0].op=="revealFile"
+}

@@ -128,7 +128,7 @@ priv fn popover_action(mut s:State,a:Action) -> bool needs {Mac} {
     if a.op=="folderChoice" {
         if s.popup.kind!="folder" {return true}
         if a.index==0 {
-            if s.popup.root {send("unpinLocation",s.popup.path,0)}
+            if s.popup.root {scan_locations(mut s.locations,"unpinFolder",s.popup.path)}
             s.popup=Popover {}
         } else {
             folder_style_edit(mut s.popup.style,a.index.to_i64()-2)

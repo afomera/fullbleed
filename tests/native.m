@@ -274,6 +274,16 @@ static void smoke(int step){
         }
         case 265:{
             CHECK(ratio==50 && [preferences[@"ratio"] intValue]==50,"double click to balance");
+            testContextChoice=@"Preview on Left";
+            sidebarClick(NSMidX(slot),NSHeight(window.contentView.bounds)-NSMidY(slot));break;
+        }
+        case 266:{
+            CHECK(reverse && !stacked && !testContextChoice,"choose preview position from grip");
+            testContextChoice=@"Preview on Right";
+            sidebarClick(NSMidX(slot),NSHeight(window.contentView.bounds)-NSMidY(slot));break;
+        }
+        case 267:{
+            CHECK(!reverse && !stacked && !testContextChoice,"restore preview position from grip");
             step=51;
             int x=NSMidX(slot),y=NSHeight(window.contentView.bounds)-NSMidY(slot);
             blood_ui_post_event(testHost,4,0,x*16,y*16);
@@ -461,13 +471,17 @@ static void smoke(int step){
             sidebarClick(20,600);break;
         }
         case 252:{
+            testContextChoice=@"Dark";ACT(@"themes");step=271;break;
+        }
+        case 272:{
+            CHECK([palette[@"dark"] boolValue] && !testContextChoice,"choose theme from menu");
             step=103;
             NSString *root=locations.firstObject;
             NSMutableArray *rows=[NSMutableArray array];
             listFolder([NSURL fileURLWithPath:root],expandedFolders,0,rows);
             CHECK([[rows valueForKey:@"path"] containsObject:[root stringByAppendingPathComponent:@"Notes/Reference.txt"]],"non-Markdown files visible");
-            FolderMenu *menu=sidebarMenu(root,YES);
-            [menu performActionForItemAtIndex:[menu indexOfItemWithTitle:@"Remove from Sidebar"]];
+            testContextChoice=@"Remove from Sidebar";
+            enqueue(@{@"op":@"contextSidebar",@"line":@114});
             [window setContentSize:NSMakeSize(840,640)];break;
         }
         case 104:
