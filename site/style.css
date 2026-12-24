@@ -59,7 +59,12 @@ details[open] summary:after{content:"−"}
 details p{margin:13px 26px 4px 0}
 details a,footer a{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
 .last small{display:block;margin-top:13px}
-footer{padding:28px 0 40px}
+footer{padding:32px 0 40px}
+.maker{display:inline-flex;color:#fff}
+[data-theme=light] .maker{color:#262626}
+.footer-links{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+.footer-links span{border-left:1px solid var(--rule);padding-left:24px}
+@media(max-width:860px){nav{gap:20px}}
 @media(max-width:950px){
  .actions{align-items:start;flex-direction:column;gap:12px}
  .actions br{display:none}
@@ -89,7 +94,9 @@ footer{padding:28px 0 40px}
  .section{padding-block:57px}
  .features{grid-template-columns:1fr;gap:25px;margin-top:32px}
  .last,footer{flex-direction:column;align-items:start;gap:25px}
- footer{gap:12px}
+ footer{align-items:center;gap:22px}
+ .footer-links{justify-content:center;gap:12px 17px}
+ .footer-links span{border:0;padding:0}
  summary{font-size:18px}
 }
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
@@ -118,7 +125,7 @@ footer{padding:28px 0 40px}
 nav [aria-current=page]{color:var(--ink);text-decoration:underline;text-decoration-color:var(--red);text-underline-offset:6px}
 .features a{text-decoration:underline;text-underline-offset:3px}
 @media(max-width:580px){nav a:first-child{display:none}}
-@media(max-width:380px){nav .nav-download{display:none}}
+@media(max-width:460px){nav .nav-download{display:none}}
 
 /* The film folds back into the seam under the navigation. */
 .launch{position:relative;z-index:2}

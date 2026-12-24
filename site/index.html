@@ -10,7 +10,9 @@
 <link rel="preload" href="fonts/AtlasSans-Variable.ttf" as="font" type="font/ttf" crossorigin>
 <script>
   try {
-    if (localStorage.getItem('fullbleed-theme') === 'light') document.documentElement.dataset.theme = 'light'
+    const preview = new URLSearchParams(location.search).get('theme')
+    if (preview === 'light' || preview === 'dark') sessionStorage.setItem('fullbleed-preview', preview)
+    if ((sessionStorage.getItem('fullbleed-preview') || localStorage.getItem('fullbleed-theme')) === 'light') document.documentElement.dataset.theme = 'light'
     if (localStorage.getItem('fullbleed-launch-dismissed')) document.documentElement.dataset.launchFolded = ''
   } catch {}
 </script>
@@ -21,7 +23,7 @@
 <header class="wrap">
   <a class="brand" href="#top"><img src="assets/app.png" width="32" height="32" alt="">FullBleed</a>
   <nav aria-label="Main navigation">
-    <a href="#editor">Editor</a><a href="#features">Features</a><a href="#faq">FAQ</a><a href="themes/">Themes</a>
+    <a href="#editor">Editor</a><a href="#features">Features</a><a href="#faq">FAQ</a><a href="themes/">Themes</a><a href="docs/">Docs</a>
     <button class="theme" type="button" aria-label="Use light mode" title="Use light mode">
       <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" fill="none" aria-hidden="true">
         <g class="sun"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></g>
@@ -147,7 +149,7 @@
       <article><h3>Keep your folders</h3><p>Pin a folder on the left and give it a color and icon. Open the outline on the right to jump between headings. Drag either edge to make room.</p></article>
       <article><h3>Find the right words</h3><p>Press <kbd>⌘F</kbd> to search the Markdown. Match case, use a regular expression, or replace a repeated phrase in one pass.</p></article>
       <article><h3>Make it yours</h3><p>Browse <a href="themes/">editor themes</a>, create a palette, and rebind your shortcuts. Put the preview on a second display or tuck it below your draft.</p></article>
-      <article><h3>Work with agents</h3><p>Give a local tool access to the current draft through the CLI or MCP. Choose read-only or editing access in Settings. Access starts off.</p></article>
+      <article><h3>Work with agents</h3><p>Give a local tool access to the current draft through the CLI or MCP. Access starts off. <a href="docs/">Set up the CLI or MCP ↗</a></p></article>
     </div>
   </section>
 
@@ -166,6 +168,16 @@
     <small>v0.1 preview · <span data-size="app">3.7 MB</span> installed<br>Apple silicon · macOS 15+ · Not notarized</small></div>
   </section>
 </main>
-<footer class="wrap"><span>FullBleed by <a href="https://afomera.dev/">Andrea Fomera ↗</a></span><span>Set in <a href="https://afomera.dev/fonts">Atlas ↗</a></span></footer>
+<footer class="wrap">
+  <a class="maker" href="https://afomera.dev/" aria-label="FullBleed by Andrea Fomera">
+    <svg viewBox="0 0 2051 742" width="134" height="49" aria-hidden="true"><use href="assets/afomera.svg#mountains"/></svg>
+  </a>
+  <div class="footer-links">
+    <a href="docs/#cli">CLI</a>
+    <a href="docs/#mcp">MCP</a>
+    <a href="privacy/">Privacy</a>
+    <span>Set in <a href="https://afomera.dev/fonts">Atlas ↗</a></span>
+  </div>
+</footer>
 </body>
 </html>

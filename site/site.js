@@ -31,7 +31,16 @@ for (const button of buttons) {
 }
 theme.addEventListener('click', () => {
   root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'
-  try { localStorage.setItem('fullbleed-theme', root.dataset.theme) } catch {}
+  try {
+    if (sessionStorage.getItem('fullbleed-preview')) {
+      sessionStorage.setItem('fullbleed-preview', root.dataset.theme)
+      const url = new URL(location.href)
+      if (url.searchParams.has('theme')) {
+        url.searchParams.set('theme', root.dataset.theme)
+        history.replaceState(null, '', url)
+      }
+    } else localStorage.setItem('fullbleed-theme', root.dataset.theme)
+  } catch {}
   update()
 })
 update()

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLI &amp; MCP · FullBleed</title>
+<meta name="description" content="Connect a local agent to FullBleed, inspect the current draft, and make undoable edits using the command line or MCP.">
+<meta name="theme-color" content="#0e0d0e">
+<link rel="icon" href="../assets/app.png">
+<link rel="preload" href="../fonts/AtlasSans-Variable.ttf" as="font" type="font/ttf" crossorigin>
+<script>
+  try {
+    const preview = new URLSearchParams(location.search).get('theme')
+    if (preview === 'light' || preview === 'dark') sessionStorage.setItem('fullbleed-preview', preview)
+    if ((sessionStorage.getItem('fullbleed-preview') || localStorage.getItem('fullbleed-theme')) === 'light') document.documentElement.dataset.theme = 'light'
+  } catch {}
+</script>
+<link rel="stylesheet" href="../style.css">
+<script defer src="../site.js"></script>
+<link rel="stylesheet" href="../guide.css">
+<script defer src="../guide.js"></script>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="../#top"><img src="../assets/app.png" width="32" height="32" alt="">FullBleed</a>
+  <nav aria-label="Main navigation">
+    <a href="../#editor">Editor</a><a href="../#features">Features</a><a href="../#faq">FAQ</a><a href="../themes/">Themes</a><a aria-current="page" href="./">Docs</a>
+    <button class="theme" type="button" aria-label="Use light mode" title="Use light mode">
+      <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" fill="none" aria-hidden="true">
+        <g class="sun"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></g>
+        <path class="moon" d="M21.6 14.5A10 10 0 0 1 9.5 2.4a10 10 0 1 0 12.1 12.1Z"/>
+      </svg>
+    </button>
+    <a class="nav-download" href="../#download">Download <span aria-hidden="true">↓</span></a>
+  </nav>
+</header>
+<main class="wrap guide">
+  <div class="guide-title">
+    <h1>CLI <em>&amp;</em> MCP<span>.</span></h1>
+    <p>Work with the draft open in FullBleed from your terminal or an AI assistant. You can review every edit before saving.</p>
+  </div>
+  <div class="guide-body">
+    <aside aria-label="Documentation sections">
+      <a href="#access">Choose access</a>
+      <a href="#cli">Command line</a>
+      <a href="#mcp">MCP setup</a>
+      <a href="#tools">MCP tools</a>
+      <a href="#editing">Edit a draft</a>
+      <a href="#themes">Themes</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+    </aside>
+    <div class="prose">
+      <section id="access">
+        <h2>Choose access</h2>
+        <p>Open FullBleed and press <kbd>⌘,</kbd>. Under <strong>General → Local agents</strong>, choose a level for <strong>CLI and MCP access</strong>. Start with Read Only to try it out.</p>
+        <dl>
+          <div><dt>Off</dt><dd>The default. Local tools can’t inspect or edit drafts through FullBleed.</dd></div>
+          <div><dt>Read Only</dt><dd>List tabs and file paths, read the active draft and selection, list themes, and preview colors.</dd></div>
+          <div><dt>Read &amp; Edit</dt><dd>Also create or switch tabs, replace or append text, and save or apply themes.</dd></div>
+        </dl>
+        <p class="note">Access applies to all programs running under your macOS account. That includes access to unsaved text. Set it back to Off when you’re done. <a href="../privacy/#agents">App privacy</a></p>
+      </section>
+      <section id="cli">
+        <h2>Command line</h2>
+        <p>The command-line tool ships inside FullBleed. If you installed the app in Applications, run this in Terminal to use <code>fullbleed</code> in the current shell.</p>
+        <pre><code>export PATH="/Applications/FullBleed.app/Contents/Resources:$PATH"
+fullbleed --help</code></pre>
+        <p>Installed elsewhere? Use <strong>Copy Path</strong> next to <strong>Command-line tool</strong> in General settings. Run that full path in quotes in place of <code>fullbleed</code>.</p>
+        <p>Open a Markdown file, list the tabs, then read the active draft as JSON.</p>
+        <pre><code>fullbleed open README.md
+fullbleed list
+fullbleed read</code></pre>
+        <p><code>open</code> uses macOS to open files even when access is Off. For draft and theme commands, keep FullBleed running. With editing access, use <code>fullbleed new</code> for a blank tab or <code>fullbleed activate 2</code> with an ID returned by <code>list</code>.</p>
+      </section>
+      <section id="mcp">
+        <h2>Connect an MCP client</h2>
+        <p>FullBleed includes a Model Context Protocol server. Your client starts it over standard input and output. There’s no server URL or API key to enter.</p>
+        <h3>JSON configuration</h3>
+        <p>In General settings, click <strong>Copy Config</strong> next to <strong>MCP server</strong>. Merge the FullBleed entry into your client’s <code>mcpServers</code> configuration and reconnect. Here’s the read-only version for an app installed in Applications.</p>
+        <pre><code>{
+  "mcpServers": {
+    "fullbleed": {
+      "command": "/Applications/FullBleed.app/Contents/Resources/fullbleed",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+        <h3>Codex</h3>
+        <p>Alternatively, register the server from your terminal. Substitute your copied CLI path if needed.</p>
+        <pre><code>codex mcp add fullbleed -- "/Applications/FullBleed.app/Contents/Resources/fullbleed" mcp</code></pre>
+        <p>Try asking your agent, “List the tabs in FullBleed and summarize the active draft without changing it.”</p>
+        <h3>Enable editing</h3>
+        <p>Set FullBleed to <strong>Read &amp; Edit</strong> and copy the config again, or change the arguments to <code>["mcp", "--edit"]</code>. For a command-line registration, add <code>--edit</code> after <code>mcp</code>. Reconnect your client. Both the app permission and the server flag are required.</p>
+      </section>
+      <section id="tools">
+        <h2>MCP tools</h2>
+        <p>These four tools are available by default. Each tool name includes the <code>fullbleed_</code> prefix.</p>
+        <dl class="tools">
+          <div><dt>fullbleed_list</dt><dd>Get tab IDs, paths, and unsaved flags.</dd></div>
+          <div><dt>fullbleed_read</dt><dd>Get the active Markdown, selection, and revision.</dd></div>
+          <div><dt>fullbleed_themes</dt><dd>List themes and the System pair.</dd></div>
+          <div><dt>fullbleed_theme_preview</dt><dd>Check a <code>base</code> palette and optional <code>colors</code> without saving.</dd></div>
+        </dl>
+        <h3>With <code>--edit</code></h3>
+        <dl class="tools">
+          <div><dt>fullbleed_new</dt><dd>Create an unsaved tab.</dd></div>
+          <div><dt>fullbleed_activate</dt><dd>Switch to a tab by <code>id</code>.</dd></div>
+          <div><dt>fullbleed_replace</dt><dd>Replace one exact <code>find</code> match with <code>text</code> at a given <code>revision</code>.</dd></div>
+          <div><dt>fullbleed_append</dt><dd>Add <code>text</code> at a given <code>revision</code>.</dd></div>
+          <div><dt>fullbleed_theme_create</dt><dd>Save a new theme using <code>name</code>, <code>base</code>, and optional <code>colors</code>.</dd></div>
+          <div><dt>fullbleed_theme_use</dt><dd>Apply a theme by <code>name</code>.</dd></div>
+          <div><dt>fullbleed_theme_pair</dt><dd>Follow macOS with <code>light</code> and <code>dark</code> theme names.</dd></div>
+        </dl>
+      </section>
+      <section id="editing">
+        <h2>Edit a draft</h2>
+        <p>Start in a new tab. The example uses macOS’s <code>plutil</code> to read the current revision before each edit.</p>
+        <pre><code>fullbleed new
+revision=$(fullbleed read | plutil -extract revision raw -)
+printf '# Notes\n' | fullbleed append --revision "$revision" --stdin
+revision=$(fullbleed read | plutil -extract revision raw -)
+fullbleed replace --revision "$revision" --find '# Notes' --text '# Field notes'</code></pre>
+        <p>Replace needs exactly one match. Append inserts the text as supplied, including any newlines. Each edit is one undo step. Press <kbd>⌘Z</kbd> to undo or <kbd>⌘S</kbd> to save in FullBleed. The server has no save or close command for documents.</p>
+      </section>
+      <section id="themes">
+        <h2>Work with themes</h2>
+        <p>List the available palettes and check the contrast of a custom accent before saving.</p>
+        <pre><code>fullbleed themes
+fullbleed theme-preview --base 'GitHub Light' --colors '{"accent":"#117744"}'</code></pre>
+        <p>With editing access, save a new theme and pair it with Dracula for dark mode. Theme changes persist immediately.</p>
+        <pre><code>fullbleed theme-create --name Meadow --base 'GitHub Light' --colors '{"accent":"#117744"}'
+fullbleed theme-pair --light Meadow --dark Dracula</code></pre>
+        <p>For a fixed theme, try <code>fullbleed theme-use --name Nord</code>. Use <code>--name System</code> to return to your pair. <a href="../themes/">Browse themes ↗</a></p>
+      </section>
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <h3>Can’t connect?</h3>
+        <p>Open FullBleed, check the access level, and run <code>fullbleed list</code>. If you moved the app, copy its new path or MCP configuration and reconnect.</p>
+        <h3>Stale revision or ambiguous match?</h3>
+        <p>Typing, undoing, and switching tabs can invalidate a revision. Read the draft again, check your intended change, and use the new revision. Include surrounding text to identify one match.</p>
+        <h3>Working with large drafts?</h3>
+        <p>Requests are limited to 4 MiB. Send a smaller change. Selection offsets use UTF-16 code units.</p>
+      </section>
+    </div>
+  </div>
+</main>
+<footer class="wrap">
+  <a class="maker" href="https://afomera.dev/" aria-label="FullBleed by Andrea Fomera">
+    <svg viewBox="0 0 2051 742" width="134" height="49" aria-hidden="true"><use href="../assets/afomera.svg#mountains"/></svg>
+  </a>
+  <div class="footer-links">
+    <a href="../docs/#cli">CLI</a>
+    <a href="../docs/#mcp">MCP</a>
+    <a href="../privacy/">Privacy</a>
+    <span>Set in <a href="https://afomera.dev/fonts">Atlas ↗</a></span>
+  </div>
+</footer>
+</body>
+</html>
