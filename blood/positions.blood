@@ -2,16 +2,12 @@ namespace fullbleed
 
 // TextKit supplies UTF-16 code units. The same packed index drives the
 // document gutter, status bar, outline jumps and individual code blocks.
-// Report the required length even if the first allocation was too small.
-priv fn line_offsets(text:[u16],mut starts:[u64]) -> u64 {
-    let count:u64=1
-    if starts.len()>0 {starts[0]=0}
-    for i in 0..text.len() {
-        if text[i]!=10 {continue}
-        if count<starts.len() {starts[count]=i+1}
-        count+=1
+priv fn line_offsets(units:[u16]) -> Vec<u64> {
+    let starts:Vec<u64> =[0]
+    for i in 0..units.len() {
+        if units[i]==10 {starts.push(i+1)}
     }
-    count
+    move starts
 }
 
 @export("fullbleed_line_at")
@@ -43,12 +39,11 @@ priv fn changed_units(before:[u16],after:[u16],mut bounds:[u64]) {
     bounds[2]=end
 }
 
-test "line indexing handles a short buffer, UTF-16, empty lines and a trailing newline" {
+test "line indexing handles UTF-16, empty lines and a trailing newline" {
     let text:Vec<u16> =[0xd83e,0xde78,10,10,65,10]
-    let starts:Vec<u64> =Vec.filled(2,0)
-    assert line_offsets(text,mut starts)==4 && starts[1]==3
-    let all:Vec<u64> =Vec.filled(4,0)
-    assert line_offsets(text,mut all)==4
+    let all=line_offsets(text)
+    assert all.len()==4 && all[1]==3 && all[2]==4 && all[3]==6
+    assert line_offsets([]).len()==1
     assert line_at(all,2)==0 && line_at(all,3)==1 && line_at(all,4)==2
     assert line_at(all,6)==3 && line_at(all,100)==3
 }
@@ -148,9 +143,6 @@ priv fn line_index(text:Cocoa,previous:u64,manager:u64) -> Cocoa needs {LineInde
 }
 
 priv fn index_units(units:[u16]) -> Cocoa needs {LineIndex} {
-    let starts:Vec<u64> =[0]
-    for i in 0..units.len() {
-        if units[i]==10 {starts.push(i+1)}
-    }
+    let starts=line_offsets(units)
     LineIndex.data(LineIndex.data_class(),starts,starts.len()*8)
 }

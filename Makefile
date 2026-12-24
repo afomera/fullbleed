@@ -1,6 +1,7 @@
 PINNED_BLOOD := $(HOME)/.blood/toolchains/v0.0.22/blood
 BLOOD ?= $(if $(wildcard $(PINNED_BLOOD)),$(PINNED_BLOOD),blood)
 RELEASE_FLAGS := --release --opt z
+APP_FLAGS := $(RELEASE_FLAGS) --lto full
 APP ?= FullBleed.app
 GRAMMAR := blood/.blood/syntax/rules.h
 SYNTAX_TEST := .build/libfullbleed_syntax.dylib
@@ -20,7 +21,7 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 
 .build/fullbleed: blood/*.blood blood/package.lock blood/*.m Makefile $(GRAMMAR)
 	mkdir -p .build
-	cd blood && $(BLOOD) build $(RELEASE_FLAGS) -o ../$@
+	cd blood && $(BLOOD) build $(APP_FLAGS) -o ../$@
 
 # Build the automation callbacks only for the disposable UI test copies.
 .build/fullbleed-test: blood/*.blood blood/package.lock blood/*.m tests/*.m tests/settingsprobe.blood Makefile $(GRAMMAR)
@@ -29,7 +30,7 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 	cp blood/*.blood blood/package.lock .build/ui-test/
 	cp tests/settingsprobe.blood .build/ui-test/
 	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > .build/ui-test/host.m
-	cd .build/ui-test && $(BLOOD) build $(RELEASE_FLAGS) -o ../fullbleed-test
+	cd .build/ui-test && $(BLOOD) build $(APP_FLAGS) -o ../fullbleed-test
 
 .build/icon-output/Assets.car: fullbleed-icon.png icons/icon.json icon.py
 	python3 icon.py
