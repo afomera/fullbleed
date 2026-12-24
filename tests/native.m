@@ -81,7 +81,7 @@ static void smoke(int step){
     if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
     else if(!step && getenv("FULLBLEED_CALLOUT_TEST")){ACT(@"newTab");step=61;}
     else if(!step && getenv("FULLBLEED_RENDER_TEST"))step=136;
-    else if(!step && getenv("FULLBLEED_IMAGE_TEST"))step=130;
+    else if(!step && getenv("FULLBLEED_IMAGE_TEST"))step=239;
     else if(!step && getenv("FULLBLEED_SYNTAX_TEST"))step=123;
     else if(!step && getenv("FULLBLEED_SITE"))step=115;
     else if(!step && getenv("FULLBLEED_START_TEST"))step=149;
@@ -519,7 +519,7 @@ static void smoke(int step){
             sidebarClick(26,(int)window.contentView.bounds.size.height-21);
             step=138;break;
         case 139:CHECK(settingsWindow.visible && settingsTestHost,"sidebar settings");fprintf(stderr,"TEST PASS\n");return;
-        case 131:{
+        case 240:{
             original=s.copy;
             NSString *shown=pageText.string;
             CHECK([shown hasPrefix:@"untitled"] && ![shown containsString:@"<span"],"no HTML markup");
@@ -531,10 +531,16 @@ static void smoke(int step){
             CHECK(![shown containsString:@"Load image"] && pendingImages.count==0,"collapsed images stay unloaded");
             SHOT("html-folded");break;
         }
-        case 132:{
+        case 241:{
             BOOL automatic=[preferences[@"remote_images"] boolValue];
             CHECK(automatic==!getenv("FULLBLEED_MANUAL_IMAGES"),"image loading preference");
-            for(NSString *label in (automatic?@[@"Show screenshots"]:@[@"Show screenshots",@"Server",@"Missing"])){
+            NSUInteger pos=[pageText.string rangeOfString:@"Show screenshots"].location;
+            CHECK(pos!=NSNotFound,"clickable summary");
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:pos effectiveRange:nil]);
+            break;
+        }
+        case 242:{
+            if(getenv("FULLBLEED_MANUAL_IMAGES"))for(NSString *label in @[@"Server",@"Missing"]){
                 NSUInteger pos=[pageText.string rangeOfString:label].location;
                 CHECK(pos!=NSNotFound,"clickable label");
                 NSDictionary *action=[pageText.textStorage attribute:@"FBAction" atIndex:pos effectiveRange:nil];
@@ -543,8 +549,8 @@ static void smoke(int step){
             }
             break;
         }
-        case 133:{
-            if(pendingImages.count){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(133);});return;}
+        case 243:{
+            if(pendingImages.count){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(243);});return;}
             CHECK([pageText.string containsString:@"folded note"] && ![pageText.string containsString:@"nested paragraph"],"nested disclosure");
             CHECK([pageText.string containsString:@"Retry"],"failed request offers retry");
             __block int loaded=0;
@@ -555,6 +561,9 @@ static void smoke(int step){
             NSUInteger pos=[pageText.string rangeOfString:@"More details"].location;
             CHECK(pos!=NSNotFound,"nested summary");
             hit([pageText.textStorage attribute:@"FBAction" atIndex:pos effectiveRange:nil]);
+            break;
+        }
+        case 244:{
             CHECK([pageText.string containsString:@"nested paragraph"],"nested disclosure expands");
             __block int zoomable=0;
             [pageText.layoutManager ensureLayoutForTextContainer:pageText.textContainer];
@@ -570,17 +579,20 @@ static void smoke(int step){
             CHECK(zoomable==3,"all three nested images support zoom");
             SHOT("html-expanded");break;
         }
-        case 134:{
+        case 245:{
             NSUInteger pos=[pageText.string rangeOfString:@"Show screenshots"].location;
             hit([pageText.textStorage attribute:@"FBAction" atIndex:pos effectiveRange:nil]);
+            break;
+        }
+        case 246:{
             CHECK(![pageText.string containsString:@"folded note"] && [original isEqual:s],"toggle preserved source");
             ACT(@"visual");break;
         }
-        case 135:{
+        case 247:{
             CHECK([mode isEqual:@"visual"] && ![pageText.string containsString:@"<mark"] && [original isEqual:s],"visual mode");
             ACT(@"read");break;
         }
-        case 136:CHECK([mode isEqual:@"read"] && [pageText.string hasPrefix:@"untitled"],"preview");fprintf(stderr,"TEST PASS\n");return;
+        case 248:CHECK([mode isEqual:@"read"] && [pageText.string hasPrefix:@"untitled"],"preview");fprintf(stderr,"TEST PASS\n");return;
         case 137:{
             __block int charts=0,equations=0;
             [pageText.textStorage enumerateAttribute:@"FBAction" inRange:NSMakeRange(0,pageText.string.length) options:0 usingBlock:^(NSDictionary *action,NSRange r,BOOL *stop){

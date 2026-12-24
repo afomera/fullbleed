@@ -90,6 +90,7 @@ priv struct Event {
 }
 
 priv struct Document {
+    disclosures:Vec<u64> = []
     draft_editor:bool=true
     name:str="Untitled.md"
     path:str=""

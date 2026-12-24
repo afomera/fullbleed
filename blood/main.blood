@@ -64,8 +64,8 @@ priv fn enter_editor(mut s:State) needs {Mac} {
     configure(s)
 }
 
-priv fn paint_document(mut d:Document) needs {Mac} {
-    let page=typeset(d.source,d.generation)
+priv fn paint_document(mut d:Document,refresh:bool) needs {Mac} {
+    let page=document_page(d,refresh)
     Mac.send(std.json.encode(page))
     d.headings=move page.headings
 }
@@ -77,7 +77,7 @@ priv fn display(mut s:State) needs {Mac} {
         if s.mode!=before {configure(s)}
     }
     Mac.send(std.json.encode(Command {op:"load",text:s.doc.source.clone(),mode:s.doc.path.clone(),generation:s.doc.generation}))
-    paint_document(mut s.doc)
+    paint_document(mut s.doc,false)
 }
 
 priv fn save(mut s:State,copy:bool) -> bool needs {Mac} {
@@ -328,10 +328,17 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
     } else if e.op=="ratio" {
         s.prefs.ratio=std.num.clamp(e.line,20u64,80u64)
         configure(s)
+    } else if e.op=="disclosure" && e.generation==s.doc.generation {
+        toggle_details(mut s.doc,e.line)
+        paint_document(mut s.doc,true)
+    } else if e.op=="anchor" && e.generation==s.doc.generation {
+        for h in s.doc.headings {
+            if std.text.eq_fold(h.title.replace(" ","-"),e.text) {send("jump","",h.line);break}
+        }
     } else if e.op=="change" || e.op=="cursor" {
         let changed=e.op=="change" && e.generation==s.doc.generation
         update_document(mut s.doc,move e)
-        if changed {enter_editor(mut s);paint_document(mut s.doc)}
+        if changed {enter_editor(mut s);paint_document(mut s.doc,false)}
     } else if e.op=="cancel" {s.waiting=false}
     else if e.op=="flushed" {
         if s.waiting {

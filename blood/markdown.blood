@@ -17,6 +17,8 @@ priv struct Run {
     italic:bool=false
     strike:bool=false
     marked:bool=false
+    sourceTone:str="ink"
+    folded:bool=false
 }
 
 @derive(std.Json)
@@ -26,6 +28,9 @@ priv struct Page {
     runs:Vec<Run> = []
     headings:Vec<Heading> = []
     in_comment:bool=false
+    notes:std.json.Value=std.json.Value.Null
+    length:u64=0
+    refresh:bool=false
 }
 
 priv fn units(s:str) -> u64 {
@@ -144,7 +149,9 @@ priv fn inline_text(mut p:Page,s:str,depth:u64) {
             }
             if c==91 && b<n && b>a+1 && s.byte(a)==94 {
                 plain(mut p,s[start..i].clone())
-                piece(mut p,s[i..b+1].clone(),s[a+1..b].clone(),if i==0 && b+1<n && s.byte(b+1)==58 {"definition"} else {"footnote"},s[a+1..b].clone())
+                let definition=i==0 && b+1<n && s.byte(b+1)==58
+                piece(mut p,s[i..b+1].clone(),s[a+1..b].clone(),if definition {"definition"} else {"footnote"},s[a+1..b].clone())
+                if definition {p.runs[p.runs.len()-1].rendered=s[b+2..n].trim()}
                 i=b+1;start=i;continue
             }
         }
@@ -342,9 +349,9 @@ priv fn typeset(s:str,generation:u64) -> Page {
             i=end
             table=false
         } else if row.contains("|") && i+1<lines.len() && is_separator(lines[i+1]) {
-            put(mut p,"","","table",lines[i+1])
-            columns=0
-            for spec in lines[i+1].split("|") {if !spec.trim().is_empty() {columns+=1}}
+            let alignment=table_alignment(lines[i+1])
+            columns=alignment.len()
+            put(mut p,"","","table",alignment)
             row_text(mut p,row,true,columns)
             i+=1
             let sep="\n"

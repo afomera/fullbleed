@@ -103,20 +103,9 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
     BOOL opening=language && range.location==openingFence;
     if(opening)text=[src.string substringWithRange:range];
     BOOL disclosure=[kind isEqual:@"details"];
-    if(disclosure){
-        BOOL open=arg.length>0;
-        if([disclosures containsObject:@(range.location)])open=!open;
-        text=[(open?@"▾  ":@"▸  ") stringByAppendingString:text];
-        bold=YES;
-    }
-    if([kind isEqual:@"comment"]){
-        bold=NO;
-        [src addAttribute:NSForegroundColorAttributeName value:ink(@"muted") range:range];
-    }else if([kind isEqual:@"hide"] || language || diagram || [kind isEqual:@"alert"] || [kind isEqual:@"task"] || math || size>16 || bold || [run[@"italic"] boolValue] || ![tone isEqual:@"ink"]){
-        NSString *key=alert?tone:size>16?@"accent":language||bold||[run[@"italic"] boolValue]?@"violet":diagram||math?@"blue":tone;
-        [src addAttribute:NSForegroundColorAttributeName value:ink(key) range:range];
-        if(bold)[src addAttribute:NSFontAttributeName value:[NSFont monospacedSystemFontOfSize:14*zoom weight:NSFontWeightSemibold] range:range];
-    }
+    if(![run[@"sourceTone"] isEqual:@"ink"])
+        [src addAttribute:NSForegroundColorAttributeName value:ink(run[@"sourceTone"]) range:range];
+    if(bold)[src addAttribute:NSFontAttributeName value:[NSFont monospacedSystemFontOfSize:14*zoom weight:NSFontWeightSemibold] range:range];
     if([kind isEqual:@"html"] || disclosure || [kind isEqual:@"detailsEnd"])highlightCode(src,range,@"html");
     NSFont *font=code||inlineCode?mono(size):[NSFont systemFontOfSize:size*zoom weight:bold?NSFontWeightBold:NSFontWeightRegular];
     if(opening)font=mono(14);
@@ -134,7 +123,6 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
         attrs[NSBackgroundColorAttributeName]=mark;
         [src addAttribute:NSBackgroundColorAttributeName value:mark range:range];
     }
-    if([kind isEqual:@"definition"])attrs[NSForegroundColorAttributeName]=ink(@"accent");
     if(inlineCode)attrs[NSBackgroundColorAttributeName]=ink(@"selected");
     if(code||language){
         NSMutableParagraphStyle *style=[attrs[NSParagraphStyleAttributeName] mutableCopy];
@@ -145,11 +133,9 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
         if(code)style.tailIndent=-12*zoom;
         attrs[NSParagraphStyleAttributeName]=style;
     }
-    if([kind isEqual:@"link"]) attrs[NSUnderlineStyleAttributeName]=@1;
-    if([kind isEqual:@"footnote"]) attrs[NSSuperscriptAttributeName]=@1;
+    if([kind isEqual:@"footnote"] && [page[@"notes"][arg] length])attrs[NSToolTipAttributeName]=page[@"notes"][arg];
     NSMutableAttributedString *part=[[NSMutableAttributedString alloc] initWithString:text attributes:attrs];
-    if((inlineCode || [kind isEqual:@"text"]) && text.length<=16 &&
-       [text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"⌘⇧⌥⌃"]].location==0){
+    if([kind isEqual:@"keycap"]){
         part=[keycaps(text) mutableCopy];
         [part addAttribute:@"FBShortcut" value:text range:NSMakeRange(0,1)];
     }
@@ -223,8 +209,8 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
 // Each table cell is a TextKit paragraph. Let the layout manager wrap the
 // content and compute row heights while retaining editable source ranges.
 static void styleCell(NSMutableAttributedString *shown,NSUInteger start,NSTextTable *table,
-                      NSArray *columns,NSUInteger row,NSUInteger col){
-    if(start>=shown.length || col>=columns.count)return;
+                      NSString *columns,NSUInteger row,NSUInteger col){
+    if(start>=shown.length || col>=columns.length)return;
     NSTextTableBlock *block=[[NSTextTableBlock alloc] initWithTable:table startingRow:row rowSpan:1 startingColumn:col columnSpan:1];
     [block setWidth:8*zoom type:NSTextBlockValueTypeAbsolute forLayer:NSTextBlockLayerPadding];
     [block setWidth:1 type:NSTextBlockValueTypeAbsolute forLayer:NSTextBlockLayerBorder];
@@ -233,8 +219,8 @@ static void styleCell(NSMutableAttributedString *shown,NSUInteger start,NSTextTa
     NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
     style.textBlocks=@[block];
     style.lineSpacing=2*zoom;
-    NSString *spec=columns[col];
-    style.alignment=[spec hasSuffix:@":"]?([spec hasPrefix:@":"]?NSTextAlignmentCenter:NSTextAlignmentRight):NSTextAlignmentLeft;
+    unichar align=[columns characterAtIndex:col];
+    style.alignment=align=='c'?NSTextAlignmentCenter:align=='r'?NSTextAlignmentRight:NSTextAlignmentLeft;
     [shown addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(start,shown.length-start)];
 }
 static void setEditorInsets(NSAttributedString *shown){
@@ -256,31 +242,22 @@ static void setEditorInsets(NSAttributedString *shown){
 }
 static void drawPage(void){
     if(!page || ![generation isEqual:page[@"generation"]] || sourceText.hasMarkedText || pageText.hasMarkedText)return;
-    NSUInteger expected=0;
-    for(NSDictionary *run in page[@"runs"]) expected+=[run[@"n"] unsignedIntegerValue];
-    if(expected!=sourceText.string.length)return;
+    if([page[@"length"] unsignedIntegerValue]!=sourceText.string.length)return;
     updating=YES;
     NSMutableAttributedString *src=[[NSMutableAttributedString alloc] initWithString:sourceText.string attributes:baseStyle(YES)];
     NSMutableAttributedString *shown=[NSMutableAttributedString new];
     NSMutableArray *cards=[NSMutableArray array];
-    NSMutableDictionary *definitions=[NSMutableDictionary dictionary];
-    NSMutableArray *references=[NSMutableArray array];
     NSUInteger cardStart=NSNotFound,alertStart=NSNotFound,fence=0;
     NSString *alertTone=@"muted",*alertKind=nil;
     ranges=[NSMutableData data];
     NSUInteger offset=0;
     NSTextTable *table=nil,*currentTable=nil;
-    NSMutableArray *columns=nil;
+    NSString *columns=nil;
     NSUInteger row=0,col=0,start=0;
-    NSUInteger folded=0;
     for(NSDictionary *run in page[@"runs"]){
         NSString *kind=run[@"kind"];
-        if(folded){
-            // Still color the source, but never fetch media or add table
-            // paragraphs for hidden runs. Keep the exact UTF-16 mapping.
+        if([run[@"folded"] boolValue]){
             NSRange raw=NSMakeRange(offset,[run[@"n"] unsignedIntegerValue]);
-            if([kind isEqual:@"details"])folded++;
-            if([kind isEqual:@"detailsEnd"])folded--;
             if(raw.length){
                 if(![kind isEqual:@"image"] && ![kind isEqual:@"diagram"])
                     paintRun(run,raw,src);
@@ -290,14 +267,9 @@ static void drawPage(void){
             }
             continue;
         }
-        if([kind isEqual:@"details"] && ([run[@"arg"] length]>0)==[disclosures containsObject:@(offset)])folded=1;
         if([kind isEqual:@"table"]){
-            columns=[NSMutableArray array];
-            for(NSString *piece in [run[@"arg"] componentsSeparatedByString:@"|"]){
-                NSString *spec=[piece stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-                if(spec.length)[columns addObject:spec];
-            }
-            table=currentTable=[NSTextTable new];table.numberOfColumns=columns.count;table.collapsesBorders=YES;
+            columns=run[@"arg"];
+            table=currentTable=[NSTextTable new];table.numberOfColumns=columns.length;table.collapsesBorders=YES;
             [table setContentWidth:100 type:NSTextBlockValueTypePercentage];
             start=shown.length;row=col=0;
             continue;
@@ -351,21 +323,12 @@ static void drawPage(void){
             displayRun=draft;
         }
         NSMutableAttributedString *part=paintRun(displayRun,raw,src);
-        if(alertStart!=NSNotFound && alertKind && [kind isEqual:@"link"])
-            [part addAttribute:NSForegroundColorAttributeName value:ink(alertTone) range:NSMakeRange(0,part.length)];
         if(!table && [kind isEqual:@"break"] && [shown.string hasSuffix:@"\n"]){
             // Keep the empty paragraph addressable, with a smaller inter-block gap.
             [part addAttribute:NSFontAttributeName value:[NSFont systemFontOfSize:10*zoom] range:NSMakeRange(0,part.length)];
         }
         TextSpan span={raw,NSMakeRange(shown.length,part.length)};
         [ranges appendBytes:&span length:sizeof(span)];
-        if([kind isEqual:@"definition"]){
-            NSRange line=[src.string lineRangeForRange:raw];
-            NSUInteger start=NSMaxRange(raw)+1;
-            NSString *note=[src.string substringWithRange:NSMakeRange(start,NSMaxRange(line)-start)];
-            definitions[run[@"arg"]]=[note stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        }
-        if([kind isEqual:@"footnote"])[references addObject:@[run[@"arg"],[NSValue valueWithRange:span.shown]]];
         [shown appendAttributedString:part];
         if(table && part.length && ([kind isEqual:@"cell"] || [kind isEqual:@"break"])){
             styleCell(shown,start,table,columns,row,col++);
@@ -379,10 +342,6 @@ static void drawPage(void){
             cardStart=NSNotFound;
         }
         offset+=raw.length;
-    }
-    for(NSArray *reference in references){
-        NSString *note=definitions[reference[0]];
-        if(note.length)[shown addAttribute:NSToolTipAttributeName value:note range:[reference[1] rangeValue]];
     }
     NSRange selection=sourceText.selectedRange;
     [sourceText.textStorage beginEditing];

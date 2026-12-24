@@ -1,0 +1,113 @@
+namespace fullbleed
+
+// Keep disclosure overrides with the draft, including when a tab is moved or
+// temporarily closed. Offsets are UTF-16 positions in the Markdown source.
+priv fn toggle_details(mut d:Document,offset:u64) {
+    for i in 0..d.disclosures.len() {
+        if d.disclosures[i]==offset {
+            let _=d.disclosures.try_remove(i) ?? 0
+            return
+        }
+    }
+    d.disclosures.push(offset)
+}
+
+priv fn table_alignment(separator:str) -> str {
+    let columns=""
+    for cell in separator.split("|") {
+        let spec=cell.trim()
+        if spec.is_empty() {continue}
+        if !spec.ends_with(":") {columns.push("l")}
+        else if spec.starts_with(":") {columns.push("c")}
+        else {columns.push("r")}
+    }
+    move columns
+}
+
+priv fn source_tone(r:Run) -> str {
+    if r.kind=="comment" {return "muted"}
+    if r.kind=="alert" {return r.tone.clone()}
+    if r.size>16 {return "accent"}
+    if r.bold || r.italic || r.kind=="language" {return "violet"}
+    if r.kind=="diagram" || r.kind=="math" || r.kind=="equation" {return "blue"}
+    r.tone.clone()
+}
+
+priv fn document_page(d:Document,refresh:bool) -> Page {
+    let p=typeset(d.source,d.generation)
+    p.refresh=refresh
+    let offset:u64=0
+    let depth:u64=0
+    let alert=""
+    let notes=std.json.object()
+    for r in mut p.runs {
+        let start=offset
+        offset+=r.n
+        r.folded=depth>0
+        if r.kind=="details" {
+            let open=(!r.arg.is_empty())!=d.disclosures.contains(start)
+            r.text=if open {"▾  ${r.text}"} else {"▸  ${r.text}"}
+            r.bold=true
+            if depth>0 || !open {depth+=1}
+        } else if r.kind=="detailsEnd" && depth>0 {depth-=1}
+        if r.kind=="comment" {r.bold=false}
+        r.sourceTone=source_tone(r)
+        if r.folded {continue}
+        if r.kind=="alert" {alert=r.tone.clone()}
+        if r.kind=="quoteEnd" {alert=""}
+        if r.kind=="link" {
+            if !alert.is_empty() {r.tone=alert.clone()}
+            r.decoration="u"
+        }
+        if r.kind=="footnote" {r.decoration="sup"}
+        if r.kind=="definition" {
+            r.tone="accent"
+            notes.push(r.arg.clone(),.Str {value:r.rendered.clone()})
+            r.rendered=""
+        }
+        if (r.kind=="inline" || r.kind=="text") && r.text.len()<=64 && units(r.text)<=16 &&
+            (r.text.starts_with("⌘") || r.text.starts_with("⇧") || r.text.starts_with("⌥") || r.text.starts_with("⌃")) {
+            r.kind="keycap"
+        }
+    }
+    p.notes=notes.finish()
+    p.length=offset
+    move p
+}
+
+test "folding preserves source positions and nested details across tab changes" {
+    let d=Document {source:"🩸\n<details><summary>Outer</summary>\n<details><summary>Inner</summary>\n![a](x)\n</details>\n</details>\nAfter"}
+    let p=document_page(d,false)
+    assert p.length==units(d.source)
+    let inner:u64=0
+    let pos:u64=0
+    for run in p.runs {
+        if run.kind=="details" && run.folded {inner=pos}
+        if run.kind=="image" {assert run.folded}
+        if run.text=="After" {assert !run.folded}
+        pos+=run.n
+    }
+    assert inner>3
+    toggle_details(mut d,3)
+    let first=document_page(d,true)
+    for run in first.runs {if run.kind=="image" {assert run.folded}}
+    toggle_details(mut d,inner)
+    let state=State {doc:move d}
+    append_tab(mut state,Document {})
+    activate(mut state,0)
+    let expanded=document_page(state.doc,false)
+    for run in expanded.runs {assert !run.folded}
+}
+
+test "presentation assigns footnotes, source tones and table alignment before layout" {
+    let d=Document {source:"# Title\n\nSee [^n].\n[^n]: An answer\n\n> [!TIP]\n> [Hint](#title)"}
+    let p=document_page(d,false)
+    assert field_text(p.notes,"n")=="An answer"
+    assert table_alignment("| :--- | :---: | ---: | --- |")=="lcrl"
+    let links:u64=0
+    for run in p.runs {
+        if run.text=="Title" {assert run.sourceTone=="accent"}
+        if run.kind=="link" {assert run.tone=="green" && run.sourceTone=="accent";links+=1}
+    }
+    assert links==1
+}

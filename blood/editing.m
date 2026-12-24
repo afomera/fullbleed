@@ -172,22 +172,14 @@ static void hit(NSDictionary *action){
     if([kind isEqual:@"image"] && webPicture(arg)){
         requestPicture(arg);drawPage();
     }else if([kind isEqual:@"details"]){
-        NSNumber *key=@(r.location);
-        if([disclosures containsObject:key])[disclosures removeObject:key];else [disclosures addObject:key];
-        drawPage();
+        enqueue(@{@"op":@"disclosure",@"line":@(r.location),@"generation":generation});
     }else if([kind isEqual:@"task"]){
         if(NSMaxRange(r)<=sourceText.string.length && r.length>=5)
             edit(NSMakeRange(r.location+3,1),[arg isEqual:@"yes"]?@" ":@"x",sourceText.selectedRange);
     } else if([kind isEqual:@"language"])chooseLanguage(r.location);
     else if([kind isEqual:@"link"]){
-        if([arg hasPrefix:@"#"]){
-            for(NSDictionary *h in page[@"headings"]){
-                NSString *slug=[h[@"title"] lowercaseString];
-                if([[slug stringByReplacingOccurrencesOfString:@" " withString:@"-"] isEqual:[arg substringFromIndex:1]]){
-                    enqueue(@{@"op":@"jump",@"line":h[@"line"]});break;
-                }
-            }
-        }else external([NSURL URLWithString:arg]);
+        if([arg hasPrefix:@"#"])enqueue(@{@"op":@"anchor",@"text":[arg substringFromIndex:1],@"generation":generation});
+        else external([NSURL URLWithString:arg]);
     } else {
         selectSource(NSMakeRange(r.location,0),YES);
         enqueue(@{@"op":@"write"});

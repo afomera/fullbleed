@@ -13,7 +13,6 @@ static NSString *revision, *pathForImages, *lastSource;
 static NSNumber *generation;
 static BOOL updating,syncing;
 static NSMutableDictionary *sessions;
-static NSMutableSet *disclosures;
 static NSUndoManager *history;
 static NSMutableData *ranges;
 static CGFloat zoom=1;
@@ -480,13 +479,12 @@ static void loadEditor(NSDictionary *cmd){
     dismissQuick();closePicker();
     if(searchBar.superview)[searchBar dismiss:nil];
     if(generation && ![generation isEqual:cmd[@"generation"]]){
-        sessions[generation]=@{@"disclosures":disclosures,@"history":history,@"selection":[NSValue valueWithRange:sourceText.selectedRange],
+        sessions[generation]=@{@"history":history,@"selection":[NSValue valueWithRange:sourceText.selectedRange],
            @"source":[NSValue valueWithPoint:sourceScroll.contentView.bounds.origin],@"page":[NSValue valueWithPoint:pageScroll.contentView.bounds.origin]};
     }
     generation=cmd[@"generation"];pathForImages=cmd[@"mode"];page=nil;
     NSDictionary *saved=sessions[generation];
     [sessions removeObjectForKey:generation];
-    disclosures=saved[@"disclosures"]?:[NSMutableSet set];
     history=saved[@"history"]?:[NSUndoManager new];
     history.groupsByEvent=NO;history.levelsOfUndo=250;
     updating=YES;
@@ -512,7 +510,7 @@ static void editorCommand(NSDictionary *cmd){
             [sourceScroll.contentView scrollToPoint:restoreSource];[pageScroll.contentView scrollToPoint:restorePage];
             NSString *loaded=revision;
             updating=NO;
-        }else if(visual())[pageText scrollRangeToVisible:pageText.selectedRange];
+        }else if(visual() && ![cmd[@"refresh"] boolValue])[pageText scrollRangeToVisible:pageText.selectedRange];
         return;
     }
     if([op isEqual:@"forget"]){
