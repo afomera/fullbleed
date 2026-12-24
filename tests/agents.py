@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 from smoke import test_app
 import socket
 import subprocess
@@ -60,6 +61,8 @@ def mcp(env,program,edit):
     try:
         hello=rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
         assert hello['result']['protocolVersion']=='2025-06-18'
+        info=plistlib.loads((program.parents[1]/'Info.plist').read_bytes())
+        assert hello['result']['serverInfo']=={'name':'fullbleed','version':info['CFBundleShortVersionString']}
         rpc('notifications/initialized',notify=True)
         tools=rpc('tools/list')['result']['tools']
         assert len(tools)==(11 if edit else 4)
