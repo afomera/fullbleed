@@ -154,15 +154,16 @@ static NSMutableAttributedString *paintRun(NSDictionary *run,NSRange range,NSMut
             [part appendAttributedString:[[NSAttributedString alloc] initWithString:@"\u200B" attributes:attrs]];
     }
     if(image||diagram||math){
-        NSDictionary *placeholder=nil;
-        NSImage *im=image?documentPicture(arg,text,NO,&placeholder):figureImage(run[@"rendered"]);
+        FBPictureSlot result={0};
+        if(image)documentPicture(&result,arg,text,NO);
+        NSImage *im=image?result.image:figureImage(run[@"rendered"]);
         if(im && im.size.width>0 && im.size.height>0){
             CGFloat width=pageScroll.contentSize.width-2*pageText.textContainerInset.width;
             CGFloat scale=fullbleed_figure_scale(im.size.width,im.size.height,width,zoom,diagram,math);
             part=[picture(im,im.size.width*scale,im.size.height*scale,math?-3:0) mutableCopy];
         }else if(image){
-            if([placeholder[@"remote"] boolValue])attrs[NSForegroundColorAttributeName]=ink(@"blue");
-            part=[[NSMutableAttributedString alloc] initWithString:placeholder[@"label"]?:text attributes:attrs];
+            if(result.remote)attrs[NSForegroundColorAttributeName]=ink(@"blue");
+            part=[[NSMutableAttributedString alloc] initWithString:result.label?:text attributes:attrs];
         }else if(diagram){
             part=[[NSMutableAttributedString alloc] initWithString:text
                 attributes:@{NSFontAttributeName:mono(13),NSForegroundColorAttributeName:ink(@"ink")}];

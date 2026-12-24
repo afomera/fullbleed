@@ -6,7 +6,7 @@ extern bool fullbleed_image_response(Key,int64_t);
 extern bool fullbleed_image_chunk(Key,Key);
 extern bool fullbleed_image_type(STR(type));
 extern Key fullbleed_image_scheme(STR(scheme),STR(host),bool);
-extern Key fullbleed_image_plan(STR(file),STR(doc),STR(host),STR(title),bool,bool,bool,bool,Key);
+extern void fullbleed_image_plan(Key,STR(file),STR(doc),STR(host),STR(title),bool,bool,bool,bool,Key);
 enum { ImageBytes, ThumbnailPixels, CacheBytes, CacheEntries, ImageLimitCount };
 static Key imageLimits[ImageLimitCount];
 static NSCache *pictures;
@@ -73,38 +73,47 @@ static Key pictureScheme(NSURL *url){
     });
 }
 @end
-static void requestPicture(NSURL *url,NSString *src){
+// A synchronous result for one TextKit run. Never share this stack slot
+// between calls or capture it in an asynchronous completion handler.
+typedef struct { NSString *key; NSURL *url; NSImage *image; NSString *label; BOOL remote; } FBPictureSlot;
+void fullbleed_picture_label(Key slot,STR(text),bool remote){
+    FBPictureSlot *p=(FBPictureSlot *)slot;
+    p->label=READ(text);p->remote=remote;
+}
+void fullbleed_fetch_picture(Key slot,Key timeout){
+    FBPictureSlot *p=(FBPictureSlot *)slot;
+    NSString *src=p->key;
     [pendingImages addObject:src];[failedImages removeObject:src];
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies=NO;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;
-    config.URLCache=nil;config.timeoutIntervalForResource=25;
+    config.URLCache=nil;config.timeoutIntervalForResource=timeout;
     ImageRequest *receiver=[ImageRequest new];
     receiver.key=src;receiver.bytes=[NSMutableData data];
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:receiver delegateQueue:nil];
-    [[session dataTaskWithURL:url] resume];
+    [[session dataTaskWithURL:p->url] resume];
 }
-static NSImage *documentPicture(NSString *src,NSString *alt,BOOL clicked,NSDictionary **placeholder){
-    prepareImages();
-    NSImage *cached=[pictures objectForKey:src];
-    if(cached)return cached;
-    NSURL *url=[NSURL URLWithString:src];
-    Key scheme=pictureScheme(url);
-    NSString *file=scheme==FileImage?url.path:scheme==LocalImage?(src.stringByRemovingPercentEncoding?:src):nil;
-    NSString *host=scheme==WebImage?url.host:nil;
-    NSDictionary *plan=bloodJSON(fullbleed_image_plan(FB_TEXT(file?:@""),FB_TEXT(pathForImages?:@""),
-        FB_TEXT(host?:@""),FB_TEXT(alt),[preferences[@"remote_images"] boolValue],clicked,
-        [pendingImages containsObject:src],[failedImages containsObject:src],pendingImages.count));
-    if(placeholder)*placeholder=plan;
-    if([plan[@"fetch"] boolValue])requestPicture(url,src);
-    if(![plan[@"path"] length] || clicked)return nil;
-    file=[plan[@"path"] stringByStandardizingPath];
+bool fullbleed_local_picture(Key slot,STR(path)){
+    NSString *file=[READ(path) stringByStandardizingPath];
     NSDictionary *info=[NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
-    if(![info.fileType isEqual:NSFileTypeRegular] || info.fileSize>imageLimits[ImageBytes])return nil;
+    if(![info.fileType isEqual:NSFileTypeRegular] || info.fileSize>imageLimits[ImageBytes])return false;
     NSArray *key=@[file,info.fileModificationDate,@(info.fileSize)];
     NSImage *image=[pictures objectForKey:key];
     if(!image){
         image=decodePicture([NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil]);
         cachePicture(key,image);
     }
-    return image;
+    ((FBPictureSlot *)slot)->image=image;
+    return image!=nil;
+}
+static void documentPicture(FBPictureSlot *p,NSString *src,NSString *alt,BOOL clicked){
+    prepareImages();
+    p->image=[pictures objectForKey:src];
+    if(p->image)return;
+    p->key=src;p->url=[NSURL URLWithString:src];
+    Key scheme=pictureScheme(p->url);
+    NSString *file=scheme==FileImage?p->url.path:scheme==LocalImage?(src.stringByRemovingPercentEncoding?:src):nil;
+    NSString *host=scheme==WebImage?p->url.host:nil;
+    fullbleed_image_plan((Key)p,FB_TEXT(file?:@""),FB_TEXT(pathForImages?:@""),
+        FB_TEXT(host?:@""),FB_TEXT(alt),[preferences[@"remote_images"] boolValue],clicked,
+        [pendingImages containsObject:src],[failedImages containsObject:src],pendingImages.count);
 }

@@ -66,35 +66,63 @@ priv fn image_path(file:str,document:str) -> str {
     std.path.join(std.path.parent(document) ?? return "",file)
 }
 
-@derive(std.Json)
 priv struct PicturePlan {
-    path:str=""
-    label:str=""
-    fetch:bool=false
-    remote:bool=false
+    label:str
+    fetch:bool
 }
 
 priv fn remote_picture(host:str,alt:str,auto_load:bool,clicked:bool,pending:bool,failed:bool,count:u64) -> PicturePlan {
     let fetch=!pending && count<image_slots && (clicked || (auto_load && !failed))
     let status=if pending || fetch {"Loading…"} else if failed {"Retry"} else {"Load image"}
-    PicturePlan {remote:true,fetch,label:"$alt · $status ($host)"}
+    PicturePlan {fetch,label:"$alt · $status ($host)"}
 }
 
 // Only called for visible runs. The native cache can evict entries at any
 // time, so a cache miss is resolved anew on both redraw and explicit retry.
+// The native slot only lives for this call. A network request retains its
+// own URL and cache key, never the slot or a borrowed slice.
 @export("fullbleed_image_plan")
-pub fn image_plan(path:[u8],document:[u8],host:[u8],title:[u8],auto_load:bool,clicked:bool,
-    pending:bool,failed:bool,count:u64) -> u64 {
+pub fn image_plan(slot:u64,path:[u8],document:[u8],host:[u8],title:[u8],auto_load:bool,clicked:bool,
+    pending:bool,failed:bool,count:u64) {
     let name=std.text.from_utf8_slice(title) ?? ""
     let alt=if name.is_empty() {"Image"} else {move name}
     let domain=std.text.from_utf8_slice(host) ?? ""
-    let plan=if !domain.is_empty() {
-        remote_picture(domain,alt,auto_load,clicked,pending,failed,count)
-    } else {
-        let local=image_path(std.text.from_utf8_slice(path) ?? "",std.text.from_utf8_slice(document) ?? "")
-        PicturePlan {path:move local,label:"$alt · Image unavailable"}
+    provide {Mac} {
+        if !domain.is_empty() {
+            let plan=remote_picture(domain,alt,auto_load,clicked,pending,failed,count)
+            if plan.fetch {Mac.fetch_picture(slot,25)}
+            if !clicked {Mac.picture_label(slot,plan.label,true)}
+        } else if !clicked {
+            let local=image_path(std.text.from_utf8_slice(path) ?? "",std.text.from_utf8_slice(document) ?? "")
+            if local.is_empty() || !Mac.local_picture(slot,local) {
+                Mac.picture_label(slot,"$alt · Image unavailable",false)
+            }
+        }
     }
-    provide {Mac} {Mac.copy_json(std.json.encode(plan))}
+}
+
+// ScrollView handles gestures. Keep the same initial fit and zoom range for
+// image attachments and rendered diagrams, even in a resized zoom window.
+@export("fullbleed_picture_zoom")
+pub fn picture_zoom(mut fit:[f64],width:f64,height:f64,view_w:f64,view_h:f64) {
+    if fit.len()!=5 {return}
+    let w=std.num.max(width+40.0,view_w)
+    let h=std.num.max(height+40.0,view_h)
+    fit[0]=w
+    fit[1]=h
+    fit[2]=0.05
+    fit[3]=8.0
+    fit[4]=std.num.max(fit[2],std.num.min(view_w/w,view_h/h))
+}
+
+test "the zoom window fits small images and clamps huge diagrams" {
+    let fit:Vec<f64> =[0.0,0.0,0.0,0.0,0.0]
+    picture_zoom(mut fit,80.0,60.0,800.0,500.0)
+    assert fit[0]==800.0 && fit[1]==500.0 && fit[4]==1.0
+    picture_zoom(mut fit,1560.0,120.0,800.0,500.0)
+    assert fit[4]==0.5
+    picture_zoom(mut fit,100.0,20000.0,800.0,500.0)
+    assert fit[4]==fit[2] && fit[4]>0.0
 }
 
 test "relative images need a document, absolute files work in untitled notes" {

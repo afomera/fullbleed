@@ -2,6 +2,9 @@ namespace fullbleed
 
 priv extern service Mac {
     fn visual_apply(start:u64,length:u64,text:[u8],caret:u64,move_only:bool) = "fullbleed_visual_apply"
+    fn fetch_picture(slot:u64,timeout:u64) = "fullbleed_fetch_picture"
+    fn picture_label(slot:u64,text:[u8],remote:bool) = "fullbleed_picture_label"
+    fn local_picture(slot:u64,path:[u8]) -> bool = "fullbleed_local_picture"
     fn editor_page(payload:[u8]) -> bool = "fullbleed_editor_page"
     fn editor_reveal() = "fullbleed_editor_reveal"
     fn editor_saved(id:u64,path:[u8]) = "fullbleed_editor_saved"

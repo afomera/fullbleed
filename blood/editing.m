@@ -133,7 +133,7 @@ static void hit(NSDictionary *action){
     NSString *kind=action[@"kind"],*arg=action[@"arg"];
     NSUInteger start=[action[@"start"] unsignedIntegerValue];
     if([kind isEqual:@"image"]){
-        documentPicture(arg,@"",YES,NULL);drawPage();
+        FBPictureSlot result={0};documentPicture(&result,arg,@"",YES);drawPage();
     }else if([kind isEqual:@"details"]){
         enqueue(@{@"op":@"disclosure",@"line":@(start),@"generation":generation});
     }else if([kind isEqual:@"task"]){

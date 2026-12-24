@@ -49,19 +49,22 @@ static void showImage(NSImage *im,NSString *title){
     if(!panel){
         panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,840,540)
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-        panel.title=@"Mermaid";panel.releasedWhenClosed=NO;
+        panel.releasedWhenClosed=NO;
         panel.minSize=NSMakeSize(300,240);[panel center];
     }
     panel.title=title;
     NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:panel.contentView.bounds];
     scroll.backgroundColor=ink(@"code");
     scroll.hasVerticalScroller=YES;scroll.hasHorizontalScroller=YES;scroll.autohidesScrollers=YES;
-    scroll.allowsMagnification=YES;scroll.minMagnification=.05;scroll.maxMagnification=8;
-    NSImageView *image=[[NSImageView alloc] initWithFrame:NSMakeRect(0,0,MAX(im.size.width+40,scroll.contentSize.width),MAX(im.size.height+40,scroll.contentSize.height))];
+    extern void fullbleed_picture_zoom(double *,size_t,double,double,double,double);
+    double fit[5];
+    fullbleed_picture_zoom(fit,5,im.size.width,im.size.height,scroll.contentSize.width,scroll.contentSize.height);
+    scroll.allowsMagnification=YES;scroll.minMagnification=fit[2];scroll.maxMagnification=fit[3];
+    NSImageView *image=[[NSImageView alloc] initWithFrame:NSMakeRect(0,0,fit[0],fit[1])];
     image.image=im;image.imageScaling=NSImageScaleProportionallyUpOrDown;
     scroll.documentView=image;
     panel.contentView=scroll;panel.appearance=window.appearance;
-    scroll.magnification=MAX(.05,MIN(scroll.contentSize.width/image.frame.size.width,scroll.contentSize.height/image.frame.size.height));
+    scroll.magnification=fit[4];
     [panel makeKeyAndOrderFront:nil];
 }
 extern Key fullbleed_lines(const unichar *,size_t,Key *,size_t);
