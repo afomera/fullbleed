@@ -31,9 +31,25 @@ priv struct Language {
     yaml:bool=false
 }
 
-priv fn profiles() -> Vec<Language> {
+// FullBleed uses the linked grammars first. Only these extra languages
+// and the custom diff renderer need the lexical scanner in the app.
+priv fn fallback_profiles() -> Vec<Language> {
     [
         Language {title:"Blood",aliases:"blood",words:"namespace pub priv fn return struct enum match if else move mut let while for in loop break continue defer needs fails fail try catch provide service extern test assert is type",types:"str bool i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 Vec Map Set Option Result"},
+        Language {title:"HLSL",aliases:"hlsl hlsli fx",words:"asm break case cbuffer class const continue default discard do else export extern for groupshared if in inline inout interface namespace out return register static struct switch tbuffer technique typedef uniform void volatile while",types:"bool float float2 float3 float4 float3x3 float4x4 half int int2 int3 int4 uint matrix vector sampler texture"},
+        Language {title:"Metal",aliases:"metal msl",words:"constant constexpr const device fragment kernel thread threadgroup vertex namespace using template struct class public private static return if else for while break continue switch case default typedef enum inline",types:"bool char double int short long uint ushort uchar void float float2 float3 float4 float4x4 half half2 half3 half4 texture2d sampler"},
+        Language {title:"Scheme",aliases:"scheme scm rkt",slash:false,semicolon:true,pipes:true,lisp:true,single:false,words:"define define-syntax define-record-type syntax-rules lambda let let* letrec begin if when unless cond case do delay quote quasiquote unquote set! and or call-with-values"},
+        Language {title:"V",aliases:"v vlang",tick:true,words:"module import pub fn mut const struct interface enum type if else for in or return match is as break continue defer go spawn unsafe assert static shared lock",types:"bool int i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 rune string voidptr"},
+        Language {title:"Diff",aliases:"diff patch git-diff",slash:false,diff:true},
+        Language {title:"Mermaid",aliases:"mermaid mmd",words:"flowchart graph LR TD TB RL BT sequenceDiagram participant actor classDiagram stateDiagram gantt pie subgraph end Note over alt else loop",slash:false,diagram:true}
+    ]
+}
+
+// The standalone lexer also supports languages covered by the grammars.
+// Keeping this list separate lets the release linker omit their keywords.
+priv fn profiles() -> Vec<Language> {
+    let all=fallback_profiles()
+    for p in [
         Language {title:"C",aliases:"c h",words:"auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while",types:"char double float int long short signed unsigned void bool size_t"},
         Language {title:"C++",aliases:"cpp cc cxx hpp hxx c++",words:"alignas alignof auto break case catch class const constexpr continue default delete do else enum explicit extern for friend goto if inline mutable namespace new noexcept operator override private protected public register return sizeof static struct switch template this throw try typedef typename union using virtual volatile while",types:"char double float int long short signed unsigned void bool size_t string vector"},
         Language {title:"C#",triple:true,aliases:"cs csharp c#",words:"abstract as async await base break case catch class const continue default do else enum event extern finally for foreach if in interface internal is lock namespace new object operator out override params private protected public readonly ref return sealed static struct switch this throw try typeof using var virtual while yield",types:"bool byte char decimal double float int long short string uint void"},
@@ -46,8 +62,6 @@ priv fn profiles() -> Vec<Language> {
         Language {title:"Zig",aliases:"zig zon",no_block:true,annotation:true,words:"addrspace align allowzero and anyframe anytype asm async await break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while",types:"bool u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f16 f32 f64 void noreturn type"},
         Language {title:"D",aliases:"d di",tick:true,annotation:true,words:"abstract alias align asm assert auto body break case cast catch class const continue debug default delegate delete deprecated do else enum export extern final finally for foreach foreach_reverse function goto if immutable import in inout interface invariant is lazy mixin module new out override package pragma private protected public pure ref return scope shared static struct super switch synchronized template this throw try typedef typeof union unittest version volatile while with",types:"bool byte char dchar double float int long real short string ubyte uint ulong ushort void wchar"},
         Language {title:"GLSL",aliases:"glsl vert frag geom tesc tese comp",words:"attribute const uniform varying buffer shared coherent volatile restrict readonly writeonly layout centroid flat smooth noperspective patch sample break continue do for while switch case default if else in out inout return discard struct precision highp mediump lowp invariant",types:"void bool int uint float double vec2 vec3 vec4 ivec2 ivec3 ivec4 mat2 mat3 mat4 sampler2D samplerCube"},
-        Language {title:"HLSL",aliases:"hlsl hlsli fx",words:"asm break case cbuffer class const continue default discard do else export extern for groupshared if in inline inout interface namespace out return register static struct switch tbuffer technique typedef uniform void volatile while",types:"bool float float2 float3 float4 float3x3 float4x4 half int int2 int3 int4 uint matrix vector sampler texture"},
-        Language {title:"Metal",aliases:"metal msl",words:"constant constexpr const device fragment kernel thread threadgroup vertex namespace using template struct class public private static return if else for while break continue switch case default typedef enum inline",types:"bool char double int short long uint ushort uchar void float float2 float3 float4 float4x4 half half2 half3 half4 texture2d sampler"},
         Language {title:"Julia",aliases:"julia jl",hash:true,slash:false,triple:true,tick:true,annotation:true,words:"abstract baremodule begin break catch const continue do else elseif end export finally for function global if import in isa let local macro module mutable primitive quote return struct try type using where while"},
         Language {title:"R",aliases:"r rscript",hash:true,slash:false,tick:true,words:"function if in else repeat while for next break return library require source",types:"numeric logical character factor data frame matrix vector list"},
         Language {title:"Perl",aliases:"perl pl pm",hash:true,slash:false,tick:true,variables:true,words:"my our local state sub use require package if elsif else unless while until foreach for continue given when default return last next redo goto die warn print say shift push pop split bless undef and or not eq ne gt ge lt le"},
@@ -61,16 +75,12 @@ priv fn profiles() -> Vec<Language> {
         Language {title:"OCaml",aliases:"ocaml ml mli",slash:false,parens:true,words:"and as assert begin class constraint do done downto else end exception external for fun function functor if in include inherit initializer lazy let match method module mutable new nonrec object of open or private rec sig struct then to try type val virtual when while with",types:"int float string char bool unit list option"},
         Language {title:"Clojure",aliases:"clojure clj cljs cljc edn",slash:false,semicolon:true,lisp:true,single:false,words:"def defn defn- defmacro defonce ns require import use let fn if if-let when when-let cond case do for doseq loop recur try catch finally throw quote var map filter reduce"},
         Language {title:"Common Lisp",aliases:"lisp common-lisp cl lsp",slash:false,semicolon:true,pipes:true,lisp:true,single:false,folded:true,words:"defun defmacro defvar defparameter defclass defmethod defconstant defpackage in-package let let* lambda if when unless cond case loop do dolist dotimes progn setq setf quote return-from function format"},
-        Language {title:"Scheme",aliases:"scheme scm rkt",slash:false,semicolon:true,pipes:true,lisp:true,single:false,words:"define define-syntax define-record-type syntax-rules lambda let let* letrec begin if when unless cond case do delay quote quasiquote unquote set! and or call-with-values"},
         Language {title:"GraphQL",aliases:"graphql gql",slash:false,hash:true,triple:true,single:false,annotation:true,variables:true,words:"query mutation fragment on subscription schema type interface union enum input directive extend implements scalar repeatable"},
         Language {title:"Protocol Buffers",aliases:"proto protobuf",words:"syntax package import option service rpc returns message enum extend extensions reserved to max oneof repeated required optional stream public weak map",types:"double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 sfixed32 sfixed64 bool string bytes"},
         Language {title:"Dockerfile",aliases:"dockerfile docker",slash:false,hash:true,folded:true,variables:true,words:"add arg cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stopsignal user volume workdir as"},
         Language {title:"CMake",aliases:"cmake",slash:false,hash:true,folded:true,variables:true,words:"cmake_minimum_required project add_executable add_library target_link_libraries target_include_directories target_compile_options target_compile_features include include_directories find_package add_subdirectory set unset option message function endfunction macro endmacro if elseif else endif foreach endforeach while endwhile return install"},
         Language {title:"Nix",aliases:"nix",hash:true,words:"assert else if in inherit let or rec then with builtins import"},
         Language {title:"Solidity",aliases:"sol solidity",words:"pragma solidity import from as contract interface library function modifier mapping struct enum public private external internal view pure payable returns return require revert event emit if else for while break continue constructor constant immutable virtual override memory storage calldata using is unchecked assembly",types:"address bool string bytes bytes32 uint uint8 uint32 uint64 uint128 uint256 int int256"},
-        Language {title:"V",aliases:"v vlang",tick:true,words:"module import pub fn mut const struct interface enum type if else for in or return match is as break continue defer go spawn unsafe assert static shared lock",types:"bool int i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 rune string voidptr"},
-        Language {title:"Diff",aliases:"diff patch git-diff",slash:false,diff:true},
-        Language {title:"Mermaid",aliases:"mermaid mmd",words:"flowchart graph LR TD TB RL BT sequenceDiagram participant actor classDiagram stateDiagram gantt pie subgraph end Note over alt else loop",slash:false,diagram:true},
         Language {title:"YAML",aliases:"yaml yml",hash:true,slash:false,yaml:true},
         Language {title:"JavaScript",aliases:"js javascript mjs cjs jsx",words:"let const var function class extends return new async await import export default from static get set typeof if else while for in of break continue try catch throw finally switch case yield this delete instanceof",tick:true},
         Language {title:"TypeScript",annotation:true,aliases:"ts typescript tsx mts cts",words:"let const var function class extends return new async await import export default from static get set typeof if else while for in of break continue try catch throw finally switch case yield this delete instanceof interface type implements private public protected readonly as declare abstract keyof satisfies enum",types:"string boolean number any never void unknown object bigint symbol",tick:true},
@@ -83,7 +93,8 @@ priv fn profiles() -> Vec<Language> {
         Language {title:"SQL",aliases:"sql mysql postgres postgresql sqlite",words:"select from where group by order having asc desc left right full cross inner outer join on union all distinct as limit offset insert into values set update delete create table index primary key drop alter with returning not and or is like between in case when then else end exists count sum avg",types:"varchar int integer text boolean date timestamp decimal",slash:false,sql:true,tick:true},
         Language {title:"JSON",aliases:"json jsonc jsonl ndjson",json:true},
         Language {title:"Shell",aliases:"sh bash shell zsh",words:"if then else elif fi for in do done while until function case esac return break continue export local echo printf source read exit",hash:true,slash:false,variables:true,tick:true}
-    ]
+    ] {all.push(p.clone())}
+    move all
 }
 
 pub fn languages() -> str {
@@ -98,9 +109,8 @@ pub fn languages() -> str {
     move catalog
 }
 
-priv fn profile(lang:str) -> Option<Language> {
-    let key=std.text.ascii_lower_str(lang)
-    for p in profiles() {
+priv fn profile(choices:Vec<Language>,key:str) -> Option<Language> {
+    for p in choices {
         for alias in p.aliases.split(" ") {
             if key==alias {return .Some(p.clone())}
         }
@@ -311,6 +321,6 @@ priv fn lex(p:Language,s:str) -> str {
 
 pub fn highlight(lang:str,code:str) -> Option<str> {
     if code.len()>250000 {return .None}
-    let .Some(p)=profile(lang) else {return .None}
+    let .Some(p)=profile(profiles(),std.text.ascii_lower_str(lang)) else {return .None}
     .Some(lex(p,code))
 }

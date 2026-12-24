@@ -152,9 +152,9 @@ for title,aliases in profiles:
     if title in special:
         continue
     known = tokens.get(title.lower(),tokens.get(aliases.split()[0]))
-    if known is not None:
-        for token in aliases.split():
-            tokens.setdefault(token,known)
+    assert known is not None, f"{title} needs a fallback scanner"
+    for token in aliases.split():
+        tokens.setdefault(token,known)
 catalog = []
 for i,s in enumerate(syntaxes):
     if s['hidden']:

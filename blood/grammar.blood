@@ -374,7 +374,10 @@ pub fn syntax(tag:[u8],input:[u8]) -> u64 {
         let source=std.text.from_utf8_slice(input) ?? ""
         let id=grammar_start(lang)
         let result=if id!=0 && lang!="diff" && lang!="patch" && lang!="git-diff" {parse_grammar(id,source)}
-            else {highlight(lang,source) ?? return 0}
+            else {
+                let .Some(p)=profile(fallback_profiles(),lang) else {return 0}
+                lex(p,source)
+            }
         Rx.copy(result)
     }
 }
