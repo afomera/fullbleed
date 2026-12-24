@@ -21,7 +21,7 @@ priv fn settings_event(mut s:State,move e:Event) {
     else if e.op=="settingsAction" {s.settings_actions.push(Action {op:move e.text,text:move e.path,index:e.line,target:e.column})}
 }
 
-priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {Mac} {
+priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {Mac,std.sys.Fs,std.sys.Random} {
     s.menu=Action {op:""}
     if !a.options.is_empty() {
         let .Some(anchor)=scene.rect_of(a.anchor) else {return}

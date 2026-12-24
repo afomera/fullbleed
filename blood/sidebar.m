@@ -29,13 +29,13 @@ static SidebarEdge *sidebarEdge,*outlineEdge;
 }
 @end
 
-static NSMutableArray<NSString *> *locations;
-static NSMutableSet<NSString *> *expandedFolders;
+static NSArray<NSString *> *locations;
+static NSSet<NSString *> *expandedFolders;
 static NSMutableDictionary *folderStyles;
 static NSUInteger folderRevision;
 static void loadLocations(void){
-    locations=[NSMutableArray arrayWithArray:testing?@[]:[defaults stringArrayForKey:@"Locations"]?:@[]];
-    expandedFolders=[NSMutableSet setWithArray:locations];
+    locations=testing?@[]:[defaults stringArrayForKey:@"Locations"]?:@[];
+    expandedFolders=[NSSet setWithArray:locations];
     folderStyles=[NSMutableDictionary dictionaryWithDictionary:testing?@{}:[defaults dictionaryForKey:@"FolderStyles"]?:@{}];
 }
 static void saveLocations(void){
@@ -52,16 +52,14 @@ static NSDictionary *fileRow(NSURL *url,NSUInteger depth){
     return @{@"path":url.path,@"depth":@(depth),@"kind":kind};
 }
 // Enumerate expanded directories only. No document contents are needed.
-static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSString *rootTint,NSUInteger depth,NSMutableArray *rows){
+static void listFolder(NSURL *folder,NSSet *expanded,NSUInteger depth,NSMutableArray *rows){
     BOOL open=[expanded containsObject:folder.path];
-    NSDictionary *style=styles[folder.path];
-    NSMutableDictionary *row=[@{@"path":folder.path,@"depth":@(depth),@"folder":@YES,@"expanded":@(open),
-        @"symbol":style[@"symbol"]?:@"",@"tint":style[@"tint"]?:rootTint} mutableCopy];
+    NSMutableDictionary *row=[@{@"path":folder.path,@"depth":@(depth),@"folder":@YES,@"expanded":@(open)} mutableCopy];
     [rows addObject:row];
     if(!open)return;
     NSArray *keys=@[NSURLIsDirectoryKey,NSURLIsSymbolicLinkKey,NSURLIsPackageKey,NSURLIsRegularFileKey];
     NSArray *children=[NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:keys options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
-    if(!children){row[@"symbol"]=@"exclamationmark.triangle";return;}
+    if(!children){row[@"kind"]=@"unreadable";return;}
     NSMutableArray *dirs=[NSMutableArray array],*files=[NSMutableArray array];
     for(NSURL *url in children){
         NSDictionary *info=[url resourceValuesForKeys:keys error:nil];
@@ -74,7 +72,7 @@ static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSStri
             return [a.lastPathComponent localizedStandardCompare:b.lastPathComponent];
         }];
         for(NSURL *url in group){
-            if(group==dirs)listFolder(url,expanded,styles,@"",depth+1,rows);
+            if(group==dirs)listFolder(url,expanded,depth+1,rows);
             else [rows addObject:fileRow(url,depth+1)];
         }
     }
@@ -82,28 +80,25 @@ static void listFolder(NSURL *folder,NSSet *expanded,NSDictionary *styles,NSStri
 static void refreshFolder(BOOL reveal){
     NSArray *roots=locations.copy;
     NSSet *expanded=expandedFolders.copy;
-    NSDictionary *styles=folderStyles.copy;
     NSUInteger revision=++folderRevision;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSMutableArray *rows=[NSMutableArray array];
-        for(NSString *path in roots)listFolder([NSURL fileURLWithPath:path isDirectory:YES],expanded,styles,@"",0,rows);
+        for(NSString *path in roots)listFolder([NSURL fileURLWithPath:path isDirectory:YES],expanded,0,rows);
         dispatch_async(dispatch_get_main_queue(),^{
             if(revision!=folderRevision)return;
-            enqueue(@{@"op":reveal?@"folderOpened":@"folderUpdated",@"entries":rows});
+            enqueue(@{@"op":reveal?@"folderOpened":@"folderUpdated",@"entries":rows,@"styles":folderStyles.copy});
         });
     });
 }
-static void browseFolder(NSURL *root){
-    if(![locations containsObject:root.path])[locations addObject:root.path];
-    [expandedFolders addObject:root.path];
-    saveLocations();
-    refreshFolder(YES);
+void fullbleed_scan_locations(STR(snapshot),bool reveal,bool persist){
+    NSDictionary *plan=json(data(READ(snapshot)));
+    if(!plan)return;
+    locations=plan[@"roots"];expandedFolders=[NSSet setWithArray:plan[@"expanded"]];
+    if(persist)saveLocations();
+    refreshFolder(reveal);
 }
-static void removeLocation(NSString *path){
-    [locations removeObject:path];
-    [expandedFolders removeObject:path];
-    saveLocations();refreshFolder(NO);
-}
+static void browseFolder(NSURL *root){enqueue(@{@"op":@"pinFolder",@"path":root.path});}
+static void removeLocation(NSString *path){enqueue(@{@"op":@"unpinFolder",@"path":path});}
 #include "folderstyle.m"
 
 @interface FolderMenu : NSMenu
@@ -142,11 +137,5 @@ static void folderCommand(NSString *op,NSString *path){
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
     }else if([op isEqual:@"styleFolder"]){
         showFolderStyle(path);
-    }else{
-        if([op isEqual:@"toggleFolder"]){
-            if([expandedFolders containsObject:path])[expandedFolders removeObject:path];
-            else [expandedFolders addObject:path];
-        }
-        refreshFolder(NO);
-    }
+    }else if([op isEqual:@"refreshFolder"])refreshFolder(NO);
 }

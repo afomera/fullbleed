@@ -1,0 +1,33 @@
+namespace fullbleed
+
+// Keep successful reads of empty files distinct from failures. Newline
+// normalization happens in load_document, after validating the original bytes.
+priv fn read_markdown(path:str) -> Option<str> needs {Mac,std.sys.Fs} {
+    if path.is_empty() {return .None}
+    let text=std.sys.Fs.read_text(path) ?? {
+        send("error","Couldn’t read this file as UTF-8 text.",0)
+        return .None
+    }
+    .Some(move text)
+}
+
+// Deleted, unreadable and malformed files all require confirmation. Compare
+// the original line endings, even if the visible text would be identical.
+priv fn disk_changed(path:str,previous:str) -> bool needs {std.sys.Fs} {
+    let text=std.sys.Fs.read_text(path) ?? return true
+    text!=previous
+}
+
+test "save asks before replacing a missing, modified or invalid UTF-8 file" {
+    provide {std.sys.MemFs} {
+        let path="/Notes.md"
+        assert disk_changed(path,"")
+        std.sys.write_text(path,"") ?? {assert false;return}
+        assert !disk_changed(path,"")
+        std.sys.write_text(path,"🩸\r\n") ?? {assert false;return}
+        assert !disk_changed(path,"🩸\r\n")
+        assert disk_changed(path,"🩸\n")
+        std.sys.Fs.write(path,[255u8]) ?? {assert false;return}
+        assert disk_changed(path,"")
+    }
+}

@@ -144,3 +144,29 @@ test "settings popup activates, reveals a keyboard selection and dismisses outsi
     let .Some(outside)=s.settings_actions.try_remove(0) else {assert false;return}
     assert outside.op=="dismiss"
 }
+
+test "theme discovery prioritizes built-ins, skips malformed files and honors extension case" {
+    provide {std.sys.MemFs} {
+        std.sys.Fs.make_dir_all("/themes") ?? {assert false;return}
+        assert create_palette("/Light.json",theme_fixture("Light",false))
+        assert create_palette("/Dark.json",theme_fixture("Dark",true))
+        assert create_palette("/themes/collision.json",theme_fixture("Light",true))
+        assert create_palette("/themes/extra.JSON",theme_fixture("Extra",true))
+        assert create_palette("/themes/hidden.txt",theme_fixture("Hidden",true))
+        std.sys.write_text("/themes/bad.json","{") ?? {assert false;return}
+        let library=discover_palettes("/","/themes")
+        assert library.len()==3 && library[0].name=="Light" && !library[0].dark
+        assert library[1].name=="Dark" && library[2].name=="Extra"
+    }
+}
+
+test "a failed family install removes the first file and preserves the collision" {
+    provide {std.sys.MemFs} {
+        let paths:Vec<str> =["/first.json","/second.json"]
+        let entries:Vec<Theme> =[theme_fixture("Day",false),theme_fixture("Night",true)]
+        std.sys.write_text(paths[1],"Original") ?? {assert false;return}
+        assert !save_palettes(paths,entries).is_empty()
+        assert !(std.sys.Fs.exists(paths[0]) ?? true)
+        assert (std.sys.Fs.read_text(paths[1]) ?? "")=="Original"
+    }
+}

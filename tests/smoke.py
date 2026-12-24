@@ -85,6 +85,7 @@ def run():
             fixture=root/'Figures.md'
             src=Path('examples/Figures.md').read_text()
         fixture.write_bytes(src.replace('\n','\r\n').encode())
+        fixture.chmod(0o640)
         if os.getenv("FULLBLEED_SIDEBAR_TEST"):
             for name in ("Notes/Ideas.md", "Notes/Design.md", "Projects/Release.mkd", "Research/Sources.markdown", "Notes/Reference.txt"):
                 file=root/'Writing'/name
@@ -193,6 +194,7 @@ def run():
                             return
                         expected=src.replace('```blood','```ruby').replace('[ ] Check','[x] Check')
                         assert fixture.read_bytes()==expected.replace('\n','\r\n').encode(), 'save round trip'
+                        assert fixture.stat().st_mode & 0o777 == 0o640, 'save must preserve existing permissions'
                         print('PASS — Blood rendering, native Source and Visual edits, sizing, undo, shortcuts, diagrams, themes and CRLF save')
                         return
                     time.sleep(.05)

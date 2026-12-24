@@ -9,13 +9,6 @@ priv fn shortcut_error(code:u64,length:u64,command:bool,control:bool) -> u64 {
     0
 }
 
-@export("fullbleed_theme_file")
-pub fn theme_file(input:[u8]) -> u64 {
-    let theme=std.json.decode_bytes<Theme>(input) ?? return 0
-    if !valid(theme.clone()) {return 0}
-    provide {Mac} {Mac.copy_json(std.json.encode(theme))}
-}
-
 priv fn valid_overrides(item:std.json.Value) -> bool {
     let .Object {keys,..}=item else {return false}
     let allowed=palette_keys()

@@ -19,21 +19,6 @@ Key fullbleed_theme_snapshot(void){
         @"rules":catalog[@"contrast"]?:@[]} options:0 error:nil];
     return buffer.length;
 }
-// Preserve the original library if a multi-file install fails halfway.
-Key fullbleed_write_palettes(STR(entries)){
-    NSMutableArray *created=[NSMutableArray array];
-    for(NSDictionary *entry in json(data(READ(entries)))){
-        NSURL *file=[themeFolder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".json"]];
-        NSError *err=nil;
-        NSData *bytes=[NSJSONSerialization dataWithJSONObject:entry options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&err];
-        if(![bytes writeToURL:file options:NSDataWritingWithoutOverwriting error:&err]){
-            for(NSURL *url in created)[NSFileManager.defaultManager removeItemAtURL:url error:nil];
-            buffer=data(err.localizedDescription?:@"Could not save theme.");return buffer.length;
-        }
-        [created addObject:file];
-    }
-    return 0;
-}
 void fullbleed_theme_pair(STR(day),STR(night)){
     enqueue(@{@"op":@"pair",@"text":@"System",@"prefs":@{@"light_theme":READ(day),@"dark_theme":READ(night)},
               @"themes":themes(),@"dark":@(dark())});

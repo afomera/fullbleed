@@ -1,0 +1,72 @@
+namespace fullbleed
+
+// Saved roots follow the user's order. Expansion is temporary and keyed by
+// path, so nested locations share state even when they're shown twice.
+@derive(std.Json)
+priv struct Locations {
+    roots:Vec<str> =[]
+    expanded:Vec<str> =[]
+}
+
+priv fn forget_path(mut paths:Vec<str>,path:str) -> bool {
+    for i in 0..paths.len() {
+        if paths[i]==path {
+            let _=paths.try_remove(i) ?? ""
+            return true
+        }
+    }
+    false
+}
+
+priv fn change_locations(mut state:Locations,op:str,path:str) -> bool {
+    if path.is_empty() {return false}
+    if op=="pinFolder" {
+        if !state.roots.contains(path) {state.roots.push(path.clone())}
+        if !state.expanded.contains(path) {state.expanded.push(path.clone())}
+    } else if op=="unpinFolder" {
+        if !forget_path(mut state.roots,path) {return false}
+        let _=forget_path(mut state.expanded,path)
+    } else if op=="toggleFolder" {
+        if !forget_path(mut state.expanded,path) {state.expanded.push(path.clone())}
+    } else {return false}
+    true
+}
+
+// File metadata and Finder ordering arrive asynchronously from macOS.
+priv fn scan_locations(mut state:Locations,op:str,path:str) needs {Mac} {
+    if change_locations(mut state,op,path) {
+        Mac.scan_locations(std.json.encode(state),op=="pinFolder",op!="toggleFolder")
+    }
+}
+
+priv fn decorate_folders(mut entries:Vec<FileEntry>,styles:std.json.Value) {
+    for entry in mut entries {
+        if !entry.folder {continue}
+        let style=styles.get(entry.path) ?? std.json.Value.Null
+        entry.symbol=if entry.kind=="unreadable" {"exclamationmark.triangle"} else {field_text(style,"symbol")}
+        entry.tint=field_text(style,"tint")
+    }
+    classify_entries(mut entries)
+}
+
+test "pinning, expanding and unpinning do not reorder other saved roots" {
+    let state=Locations {}
+    assert change_locations(mut state,"pinFolder","/a")
+    assert change_locations(mut state,"pinFolder","/b")
+    assert change_locations(mut state,"toggleFolder","/a")
+    assert !state.expanded.contains("/a")
+    assert change_locations(mut state,"pinFolder","/a")
+    assert state.roots.len()==2 && state.roots[0]=="/a" && state.expanded.contains("/a")
+    assert !change_locations(mut state,"unpinFolder","/unknown")
+    assert change_locations(mut state,"unpinFolder","/a")
+    assert state.roots.len()==1 && state.roots[0]=="/b" && !state.expanded.contains("/a")
+}
+
+test "unreadable folders keep their tint and display a warning" {
+    let rows:Vec<FileEntry> =[
+        FileEntry {path:"/root",folder:true,depth:0},
+        FileEntry {path:"/root/sub",folder:true,depth:1,kind:"unreadable"}]
+    let styles=std.json.decode<std.json.Value>("{\"/root\":{\"symbol\":\"book\",\"tint\":\"#123456\"}}") ?? {assert false;return}
+    decorate_folders(mut rows,styles)
+    assert rows[0].symbol=="book" && rows[1].symbol=="exclamationmark.triangle" && rows[1].tint=="#123456"
+}

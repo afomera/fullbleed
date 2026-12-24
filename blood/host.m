@@ -152,25 +152,11 @@ void fullbleed_menu(STR(names)) {
     [m addItemWithTitle:@"Open Themes Folder…" action:@selector(theme:) keyEquivalent:@""].target=bridge;
     [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(window.contentView.bounds.size.width-165,window.contentView.bounds.size.height-45) inView:window.contentView];
 }
+extern Key fullbleed_themes(STR(bundle),STR(library));
 static NSArray *themes(void) {
-    NSMutableArray *out=[NSMutableArray array];
-    NSMutableArray *urls=[NSMutableArray array];
-    for (NSString *key in @[@"Light.json",@"Dark.json"])
-        [urls addObject:[resources URLByAppendingPathComponent:key]];
-    [urls addObjectsFromArray:[NSFileManager.defaultManager contentsOfDirectoryAtURL:themeFolder includingPropertiesForKeys:nil options:0 error:nil]?:@[]];
-    NSMutableSet *names=[NSMutableSet setWithObject:@"System"];
-    for (NSURL *file in urls) {
-        if (![file.pathExtension.lowercaseString isEqual:@"json"]) continue;
-        extern Key fullbleed_theme_file(const void *,size_t);
-        NSData *input=[NSData dataWithContentsOfURL:file];
-        if(!input.length)continue;
-        NSDictionary *t=bloodJSON(fullbleed_theme_file(input.bytes,input.length));
-        if(!t || [names containsObject:t[@"name"]])continue;
-        [names addObject:t[@"name"]];
-        [out addObject:t];
-    }
-    return out;
+    return bloodJSON(fullbleed_themes(FB_TEXT(resources.path),FB_TEXT(themeFolder.path)))?:@[];
 }
+Key fullbleed_theme_folder(void){buffer=data(themeFolder.path);return buffer.length;}
 static NSInteger agentAccess;
 static BOOL setAgentAccess(NSInteger);
 static NSColor *rgb(NSString *hex) {
@@ -306,7 +292,7 @@ void fullbleed_start(Key host,STR(nodes)) {
     }
 #endif
     enqueue(@{@"op":@"setup",@"prefs":preferences,@"themes":themes(),@"dark":@(systemDark),@"text":appearance,@"path":path,@"column":@(outlineWidth>0?outlineWidth:240),@"line":@(sidebarWidth>0?sidebarWidth:240),
-        @"recent":recent});
+        @"recent":recent,@"roots":locations});
     for (NSUInteger i=1;i<launchPaths.count;i++) enqueue(@{@"op":@"openTab",@"path":launchPaths[i]});
     launchPaths=nil;
     startEditor();
@@ -372,24 +358,17 @@ Key fullbleed_confirm(STR(name),bool tab) {
     NSInteger result=a.runModal;
     return result==NSAlertFirstButtonReturn?1:result==NSAlertThirdButtonReturn?2:0;
 }
-Key fullbleed_load(STR(file)) {
-    NSString *path=READ(file);
-    NSData *bytes=[NSData dataWithContentsOfFile:path];
-    if (!bytes || ![[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding]) {
-        error(@"Couldn’t read this file as UTF-8 text.");return 0;
-    }
-    buffer=bytes;return buffer.length+1;
+bool fullbleed_confirm_replace(void) {
+    NSAlert *a=[NSAlert new];a.messageText=@"This file changed on disk. Replace it?";
+    [a addButtonWithTitle:@"Cancel"];[a addButtonWithTitle:@"Replace"];
+    return a.runModal==NSAlertSecondButtonReturn;
 }
-bool fullbleed_write(STR(file),STR(text),STR(previous),bool compare) {
-    NSString *path=READ(file);
-    if (compare && ![data(READ(previous)) isEqual:[NSData dataWithContentsOfFile:path]]) {
-        NSAlert *a=[NSAlert new];a.messageText=@"This file changed on disk. Replace it?";
-        [a addButtonWithTitle:@"Cancel"];[a addButtonWithTitle:@"Replace"];
-        if (a.runModal!=NSAlertSecondButtonReturn) return false;
-    }
+// Let Foundation preserve macOS save semantics, including permissions and
+// metadata handling. Blood checks the saved bytes before authorizing this write.
+bool fullbleed_write(STR(file),STR(text)) {
     NSError *err=nil;
-    NSData *bytes=data(READ(text));
-    if (![bytes writeToFile:path options:NSDataWritingAtomic error:&err]) {error(err.localizedDescription);return false;}
+    NSData *bytes=[NSData dataWithBytes:text length:textLen];
+    if (![bytes writeToFile:READ(file) options:NSDataWritingAtomic error:&err]) {error(err.localizedDescription);return false;}
     if(locations.count)refreshFolder(NO);
     return true;
 }
@@ -409,7 +388,7 @@ void fullbleed_send(STR(payload)) {
     if(settingsCommand(op,cmd))return;
     if([op hasSuffix:@"Folder"] || [op isEqual:@"revealFile"] || [op isEqual:@"contextFile"]){folderCommand(op,cmd[@"text"]);return;}
     if ([op isEqual:@"settings"]) {showSettings();return;}
-    if ([op isEqual:@"duplicate"]) {error(@"That file is already open in another tab.");return;}
+    if ([op isEqual:@"error"]) {error(cmd[@"text"]);return;}
     if ([op isEqual:@"configure"]) {
         appearance=cmd[@"text"];
         preferences=cmd[@"prefs"];

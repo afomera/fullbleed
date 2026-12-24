@@ -50,17 +50,17 @@ priv struct ThemeSnapshot {local:Vec<Theme>,stock:Vec<Theme>,rules:Vec<ContrastR
 priv struct ThemeRequest {draft:Option<Theme> = .None,error:str=""}
 
 // All install entry points use the same conflict rules and rollback boundary.
-priv fn install_themes(local:Vec<Theme>,incoming:Vec<Theme>) -> ThemeInstall needs {Mac} {
+priv fn install_themes(local:Vec<Theme>,incoming:Vec<Theme>) -> ThemeInstall needs {Mac,std.sys.Fs,std.sys.Random} {
     let plan=theme_install(local,incoming) ?? return ThemeInstall {writes:[],names:[],error:"Invalid theme."}
-    if !plan.writes.is_empty() {plan.error=read(Mac.write_palettes(std.json.encode(plan.writes)))}
+    if !plan.writes.is_empty() {plan.error=write_palettes(plan.writes)}
     move plan
 }
 
-priv fn save_palette(library:Vec<Theme>,draft:Theme,name:str) -> str needs {Mac} {
+priv fn save_palette(library:Vec<Theme>,draft:Theme,name:str) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
     let plan=std.json.decode<ThemeRequest>(theme_save(library,draft,name)) ?? return "Invalid theme."
     let entry=plan.draft ?? return plan.error
     let entries:Vec<Theme> =[entry]
-    read(Mac.write_palettes(std.json.encode(entries)))
+    write_palettes(entries)
 }
 
 priv fn choose_variant(s:State,name:str,night:bool) needs {Mac} {
@@ -68,11 +68,11 @@ priv fn choose_variant(s:State,name:str,night:bool) needs {Mac} {
     else {Mac.theme_pair(name,s.prefs.dark_theme)}
 }
 
-priv fn apply_themes(s:State,incoming:Vec<Theme>,variant:bool) needs {Mac} {
+priv fn apply_themes(s:State,incoming:Vec<Theme>,variant:bool) needs {Mac,std.sys.Fs,std.sys.Random} {
     if incoming.len()!=1 && incoming.len()!=2 {return}
     let snapshot=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return
     let plan=install_themes(snapshot.local,incoming)
-    if !plan.error.is_empty() {send("themeError",plan.error,0);return}
+    if !plan.error.is_empty() {send("error",plan.error,0);return}
     if plan.names.len()==2 {Mac.theme_pair(plan.names[0],plan.names[1])}
     else if variant {choose_variant(s,plan.names[0],incoming[0].dark)}
     else {send("useTheme",plan.names[0],0)}

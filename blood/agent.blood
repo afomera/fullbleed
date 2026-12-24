@@ -44,7 +44,7 @@ priv fn request_error(req:std.json.Value,access:u64) -> str {
     ""
 }
 
-priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac} {
+priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac,std.sys.Fs,std.sys.Random} {
     let n=Mac.agent_input(index)
     if n==0 {return}
     let req=std.json.decode<std.json.Value>(read(n)) ?? std.json.Value.Null
@@ -54,7 +54,7 @@ priv fn agent_action(mut s:State,index:u64,access:u64) needs {Mac} {
     Mac.agent_reply(index,result)
 }
 
-priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac} {
+priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
     let op=field_text(req,"op")
     if op.starts_with("theme") {return agent_theme(s,req)}
     if op=="new" {file_action(mut s,"newTab","")}
@@ -152,7 +152,7 @@ priv struct ThemeInfo {name:str,dark:bool,installed:bool}
 @derive(std.Json)
 priv struct ThemeListing {themes:Vec<ThemeInfo>,appearance:str,active:str,light:str,dark:str}
 
-priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac} {
+priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,std.sys.Fs,std.sys.Random} {
     let state=std.json.decode<ThemeSnapshot>(read(Mac.theme_snapshot())) ?? return problem("Cannot read theme library.")
     let active=s.themes[s.theme].name.clone()
     let appearance=if s.system {"System"} else {active.clone()}

@@ -17,7 +17,7 @@ priv extern service Mac {
     fn agent_selection(id:u64,body:[u8]) -> u64 = "fullbleed_agent_selection"
     fn agent_apply(plan:[u8]) -> u64 = "fullbleed_agent_apply"
     fn theme_snapshot() -> u64 = "fullbleed_theme_snapshot"
-    fn write_palettes(entries:[u8]) -> u64 = "fullbleed_write_palettes"
+    fn theme_folder() -> u64 = "fullbleed_theme_folder"
     fn theme_pair(day:[u8],night:[u8]) = "fullbleed_theme_pair"
     fn prepare() = "fullbleed_prepare"
     fn start(host:u64,nodes:[u8]) = "fullbleed_start"
@@ -31,8 +31,9 @@ priv extern service Mac {
     fn menu(json:[u8]) = "fullbleed_menu"
     fn choose(save:bool,name:[u8]) -> u64 = "fullbleed_choose"
     fn confirm(name:[u8],tab:bool) -> u64 = "fullbleed_confirm"
-    fn load(path:[u8]) -> u64 = "fullbleed_load"
-    fn write(path:[u8],source:[u8],previous:[u8],compare:bool) -> bool = "fullbleed_write"
+    fn confirm_replace() -> bool = "fullbleed_confirm_replace"
+    fn write(path:[u8],source:[u8]) -> bool = "fullbleed_write"
+    fn scan_locations(snapshot:[u8],reveal:bool,persist:bool) = "fullbleed_scan_locations"
     fn store_recents(paths:[u8]) = "fullbleed_store_recents"
     fn title(name:[u8],path:[u8],dirty:bool,dark:bool) = "fullbleed_title"
     fn place(x:f64,y:f64,bottom:f64,right:f64) = "fullbleed_place"
@@ -91,16 +92,17 @@ priv fn display(mut s:State) needs {Mac} {
     paint_document(mut s.doc,false)
 }
 
-priv fn save(mut s:State,copy:bool) -> bool needs {Mac} {
+priv fn save(mut s:State,copy:bool) -> bool needs {Mac,std.sys.Fs} {
     let path=s.doc.path.clone()
     if copy || path.is_empty() {path=read(Mac.choose(true,s.doc.name))}
     if path.is_empty() {return false}
     let bytes=if s.doc.crlf {s.doc.source.replace("\n","\r\n")} else {s.doc.source.clone()}
     if lookup_file(s,path) is .Some(at) {
-        if at!=s.active {send("duplicate","",0);return false}
+        if at!=s.active {send("error","That file is already open in another tab.",0);return false}
     }
     let previous=if s.doc.crlf {s.doc.saved.replace("\n","\r\n")} else {s.doc.saved.clone()}
-    if !Mac.write(path,bytes,previous,path==s.doc.path) {return false}
+    if path==s.doc.path && disk_changed(path,previous) && !Mac.confirm_replace() {return false}
+    if !Mac.write(path,bytes) {return false}
     s.doc.saved=s.doc.source.clone()
     s.doc.dirty=false
     s.doc.path=path.clone()
@@ -110,7 +112,7 @@ priv fn save(mut s:State,copy:bool) -> bool needs {Mac} {
     true
 }
 
-priv fn approved(mut s:State,tab:bool) -> bool needs {Mac} {
+priv fn approved(mut s:State,tab:bool) -> bool needs {Mac,std.sys.Fs} {
     if !s.doc.dirty {return true}
     let answer=Mac.confirm(s.doc.name,tab)
     if answer==1 {return save(mut s,false)}
@@ -119,7 +121,7 @@ priv fn approved(mut s:State,tab:bool) -> bool needs {Mac} {
 
 // The native editor has committed pending edits before this function runs. Tab IDs double
 // as document generations so a late message cannot edit a different tab.
-priv fn file_action(mut s:State,op:str,path:str) needs {Mac} {
+priv fn file_action(mut s:State,op:str,path:str) needs {Mac,std.sys.Fs} {
     if op=="save" || op=="saveAs" {let _=save(mut s,op=="saveAs");return}
     if op=="quit" || (op=="close" && !tabbed(s)) {
         let start=s.active
@@ -175,9 +177,8 @@ priv fn file_action(mut s:State,op:str,path:str) needs {Mac} {
     } else if !approved(mut s,false) {return}
     let body=""
     if !fresh {
-        let n=Mac.load(target)
-        if n==0 {return}
-        body=read(n-1)
+        let .Some(text)=read_markdown(target) else {return}
+        body=move text
     }
     if another {append_tab(mut s,Document {})}
     else {send("forget","",s.doc.generation)}
@@ -244,7 +245,10 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     if op=="fileEntry" || op=="styleFolder" {
         if index>=s.entries.len() {return}
         let entry=s.entries[index]
-        if entry.folder {send(if op=="styleFolder" {"styleFolder"} else {"toggleFolder"},entry.path,0)}
+        if entry.folder {
+            if op=="styleFolder" {send(op,entry.path,0)}
+            else {scan_locations(mut s.locations,"toggleFolder",entry.path)}
+        }
         else if entry.reveal {send("revealFile",entry.path,0)}
         else if entry.path!=s.doc.path && !s.waiting {
             s.waiting=true
@@ -278,7 +282,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac} {
     configure(mut s)
 }
 
-priv fn handle(mut s:State,move e:Event) needs {Mac} {
+priv fn handle(mut s:State,move e:Event) needs {Mac,std.sys.Fs,std.sys.Random} {
     if e.op=="popover" {s.popup=move e.popup;return}
     if e.op.starts_with("settings") || e.op=="shortcutUpdate" {settings_event(mut s,move e);return}
     if e.op=="setup" {
@@ -287,14 +291,14 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
         }
         if s.themes.len()<2 {s.quit=true;return}
         s.prefs=move e.prefs
+        s.locations=Locations {expanded:e.roots.clone(),roots:move e.roots}
         s.sidebar_width=e.line
         s.outline_width=e.column
         start_layout(mut s)
         s.recent=move e.recent
         choose_theme(mut s,e.text,e.dark)
-        let n=if e.path.is_empty() {0} else {Mac.load(e.path)}
-        if n==0 {load_document(mut s.doc,"","")}
-        else {load_document(mut s.doc,e.path,read(n-1));remember(mut s,e.path)}
+        if read_markdown(e.path) is .Some(text) {load_document(mut s.doc,e.path,text);remember(mut s,e.path)}
+        else {load_document(mut s.doc,"","")}
     } else if e.op=="startKeys" {
         s.start_keys=move e.keys
     } else if e.op=="ready" {
@@ -302,8 +306,7 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
         s.waiting=false
         if !s.pending.is_empty() && s.doc.path.is_empty() && !s.doc.dirty {
             let file=s.pending.try_remove(0) ?? ""
-            let size=Mac.load(file)
-            if size>0 {load_document(mut s.doc,file,read(size-1));remember(mut s,file)}
+            if read_markdown(file) is .Some(text) {load_document(mut s.doc,file,text);remember(mut s,file)}
         }
         start_document(mut s)
         configure(mut s)
@@ -337,8 +340,10 @@ priv fn handle(mut s:State,move e:Event) needs {Mac} {
         s.sidebar_width=e.line
     } else if e.op=="outlineWidth" {
         s.outline_width=e.line
+    } else if e.op=="pinFolder" || e.op=="unpinFolder" || e.op=="toggleFolder" {
+        scan_locations(mut s.locations,e.op,e.path)
     } else if e.op=="folderOpened" || e.op=="folderUpdated" {
-        classify_entries(mut e.entries)
+        decorate_folders(mut e.entries,e.styles)
         s.entries=move e.entries
         if e.op=="folderOpened" {s.sidebar=true;enter_editor(mut s)}
     } else if e.op=="ratio" {
@@ -386,7 +391,7 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
-priv fn run() -> u8 needs {Mac,ui.WindowHost} {
+priv fn run() -> u8 needs {Mac,ui.WindowHost,std.sys.Fs,std.sys.Random} {
     Mac.prepare()
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
@@ -469,5 +474,5 @@ pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc} {
         if is_cli() {return cli(std.os.args())}
     }
-    provide {Mac,ui.WindowHost} {run()}
+    provide {Mac,ui.WindowHost,std.sys.SystemFs,std.sys.Random.Live} {run()}
 }

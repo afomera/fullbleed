@@ -56,7 +56,7 @@ priv fn edit_theme_field(mut s:State,a:Action) {
     }
 }
 
-priv fn appearance_action(mut s:State,a:Action) needs {Mac} {
+priv fn appearance_action(mut s:State,a:Action) needs {Mac,std.sys.Fs,std.sys.Random} {
     let selection=appearance_selection(s) ?? return
     let op=a.op
     if op=="appearance:name" || op=="appearance:hex" {edit_theme_field(mut s,a);return}

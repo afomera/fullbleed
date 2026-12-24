@@ -394,8 +394,8 @@ static void smoke(int step){
             folderStyles[[root stringByAppendingPathComponent:@"Notes"]]=@{@"symbol":@"archivebox",@"tint":@"#d8ab21"};
             folderStyles[[root stringByAppendingPathComponent:@"Projects"]]=@{@"symbol":@"paintbrush",@"tint":@"#9762dc"};
             folderStyles[[root stringByAppendingPathComponent:@"Research"]]=@{@"symbol":@"graduationcap",@"tint":@"#57b863"};
-            [expandedFolders addObject:[root stringByAppendingPathComponent:@"Projects"]];
-            [expandedFolders addObject:[root stringByAppendingPathComponent:@"Research"]];
+            enqueue(@{@"op":@"toggleFolder",@"path":[root stringByAppendingPathComponent:@"Projects"]});
+            enqueue(@{@"op":@"toggleFolder",@"path":[root stringByAppendingPathComponent:@"Research"]});
             browseFolder([NSURL fileURLWithPath:root isDirectory:YES]);
             ACT(@"outline");ACT(@"visual");break;
         }
@@ -431,14 +431,14 @@ static void smoke(int step){
             step=103;
             NSString *root=locations.firstObject;
             NSMutableArray *rows=[NSMutableArray array];
-            listFolder([NSURL fileURLWithPath:root],expandedFolders,folderStyles,@"",0,rows);
+            listFolder([NSURL fileURLWithPath:root],expandedFolders,0,rows);
             CHECK([[rows valueForKey:@"path"] containsObject:[root stringByAppendingPathComponent:@"Notes/Reference.txt"]],"non-Markdown files visible");
             FolderMenu *menu=sidebarMenu(root,YES);
             [menu performActionForItemAtIndex:[menu indexOfItemWithTitle:@"Remove from Sidebar"]];
-            CHECK(!locations.count && [NSFileManager.defaultManager fileExistsAtPath:document],"unpin preserves the file");
             [window setContentSize:NSMakeSize(840,640)];break;
         }
         case 104:
+            CHECK(!locations.count && [NSFileManager.defaultManager fileExistsAtPath:document],"unpin preserves the file");
             CHECK(NSWidth(slot)>=440 && rightInset>=184 && leftInset>=184,"protect editor width");
             ACT(@"sidebar");ACT(@"outline");break;
         case 105:
