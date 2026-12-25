@@ -6,6 +6,9 @@ priv extern service Lifecycle {
     fn pool() -> u64 = "objc_autoreleasePoolPush"
     fn drain(token:u64) = "objc_autoreleasePoolPop"
     fn home() -> Cocoa = "NSHomeDirectory"
+    @objc_class("NSColorSpace") fn spaces() -> Cocoa
+    @objc("sRGBColorSpace") fn srgb(cls:Cocoa) -> Cocoa
+    @objc("setColorSpace:") fn color_space(window:Cocoa,space:Cocoa)
     @objc_class("Bridge") fn bridge() -> Cocoa
     @objc_class("OffscreenApplication") fn offscreen() -> Cocoa
     @objc_class("NSAppleEventManager") fn events() -> Cocoa
@@ -133,7 +136,15 @@ priv fn start_application(mut s:State,host:u64,files:Cocoa) -> bool needs {std.o
     Foundation.put(Mac.session(),folder,ns("folder"))
     Foundation.remove(Mac.session(),ns("paths"))
     load_locations()
+    // TextKit can draw before the first surface callback. Reserve the
+    // status bar now so we don't allocate a second set of backing stores.
+    let g=Mac.geometry()
+    g.bottom=stats_height(s).to_f64()
+    Mac.set_geometry(g)
     Mac.start(host,setup)
+    // Match the sRGB theme colors and avoid half-float backing stores
+    // for the native editor on wide-gamut displays.
+    Lifecycle.color_space(Mac.desktop().window,Lifecycle.srgb(Lifecycle.spaces()))
     install_shortcuts()
     let roots=location_roots()
     if Mac.testing() {Foundation.origin(Mac.desktop().window,CocoaPoint {x:-4000.0,y:-4000.0})}

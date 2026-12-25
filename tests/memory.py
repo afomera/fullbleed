@@ -1,8 +1,12 @@
 """Measure fresh offscreen macOS processes, without UI test callbacks."""
+import argparse
 import ctypes as c
+import json
+import os
 from pathlib import Path
 import plistlib
 from statistics import median
+import subprocess
 import tempfile
 import time
 
@@ -28,28 +32,72 @@ proc_pid_rusage.argtypes = [c.c_int, c.c_int, c.POINTER(Usage)]
 proc_pid_rusage.restype = c.c_int
 
 
+def sample(pid):
+    usage = Usage()
+    if proc_pid_rusage(pid, 4, c.byref(usage)):
+        raise OSError(c.get_errno(), 'proc_pid_rusage')
+    return usage.phys_footprint, usage.resident_size, usage.lifetime_max_phys_footprint
+
+
 def measure(pid):
     time.sleep(2)
     samples = []
-    usage = Usage()
     for i in range(5):
         if i:
             time.sleep(.25)
-        if proc_pid_rusage(pid, 4, c.byref(usage)):
-            raise OSError(c.get_errno(), 'proc_pid_rusage')
-        samples.append((usage.phys_footprint, usage.resident_size))
-    footprint, rss = map(median, zip(*samples))
-    return footprint, rss, usage.lifetime_max_phys_footprint
+        samples.append(sample(pid))
+    return median_row(samples)
+
+
+def median_row(samples):
+    footprint, rss, _ = map(median, zip(*samples))
+    return footprint, rss, samples[-1][2]
+
+
+def edit_benchmark(root):
+    # Use the bundled CLI against a disposable draft. Sampling only the app
+    # keeps the short-lived CLI processes out of the graphics measurements.
+    draft = root/'Editing.md'
+    original = Path('examples/Playground.md').read_text()
+    draft.write_text(original)
+    program = binary.parents[1]/'Resources'/'fullbleed'
+    extra = {'FULLBLEED_TEST_ACCESS': '2', 'FULLBLEED_SOCKET': str(root/'edit.sock')}
+    env = {**os.environ, **extra}
+
+    def cli(*args):
+        return json.loads(subprocess.check_output([program, *args], env=env, timeout=10))
+
+    def edit(pid):
+        fresh = measure(pid)
+        doc = cli('read')
+        assert doc['text'] == original
+        samples = []
+        expected = original
+        for i in range(30):
+            text = '\n\n## Editing\n\nMore text' if i == 0 else ' new'
+            expected += text
+            cli('append', '--revision', doc['revision'], '--text', text)
+            samples.append(sample(pid))
+            doc = cli('read')
+            assert doc['text'] == expected
+        assert draft.read_text() == original
+        return fresh, median_row(samples), measure(pid)
+
+    rows = [launch(root, [draft], extra, measure=edit) for _ in range(3)]
+    for label, trials in zip(('Before edits', 'During 30 edits', 'After settling'), zip(*rows)):
+        print(f'Median {label}: {report(map(median, zip(*trials)))}', flush=True)
 
 
 def report(results):
     return ', '.join(f'{n / 1_000_000:.2f}' for n in results)
 
 
-def benchmark(root):
+def benchmark(root, edits=False):
     info = plistlib.loads((binary.parents[1]/'Info.plist').read_bytes())
     print(f'{binary} {info["CFBundleShortVersionString"]} ({info["CFBundleVersion"]})')
     print('Physical footprint, RSS, peak footprint (decimal MB)')
+    if edits:
+        return edit_benchmark(root)
     large = root/'Long.md'
     large.write_text((Path('examples/Playground.md').read_text()+'\n')*12)
     docs = {**cases, '12× Playground (Split)': ([large], {})}
@@ -65,5 +113,8 @@ def benchmark(root):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--edits', action='store_true', help='measure a burst of edits in Split')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir='.build') as tmp:
-        benchmark(Path(tmp).resolve())
+        benchmark(Path(tmp).resolve(), args.edits)

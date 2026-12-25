@@ -117,7 +117,7 @@ priv fn pane_handles(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32,left:f32,
     if !split && left==0.0 && right==0.0 {return}
     let f:Vec<f64> =Vec.filled(32,0.0)
     pane_frames(mut f.slice_mut(0,32),w.to_f64(),h.to_f64(),left.to_f64(),right.to_f64(),top.to_f64(),
-        if s.stats {42.0} else {0.0},s.find.open,split,s.prefs.ratio.to_f64(),s.prefs.vertical,s.prefs.reverse)
+        stats_height(s).to_f64(),s.find.open,split,s.prefs.ratio.to_f64(),s.prefs.vertical,s.prefs.reverse)
     let slot=pane_rect(f,0,h)
     if left>0.0 {resize_control(mut v,"sidebarWidth",pane_rect(f,6,h),slot,s.prefs,w)}
     if right>0.0 {resize_control(mut v,"outlineWidth",pane_rect(f,7,h),slot,s.prefs,w)}

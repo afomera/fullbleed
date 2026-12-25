@@ -139,7 +139,7 @@ priv fn language_frame(mut s:State,mut panel:ui.Window,mut scene:ui.Scene<Action
         }
     }
     let kind=scene.step_host_with(s,mut panel,render_languages)
-    let _=panel.present(mut scene,kind,scene.wants_frame())
+    present_frame(mut panel,mut scene,kind)
     if s.languages.raise {
         s.languages.raise=false
         Mac.picker_host(panel.host_handle())

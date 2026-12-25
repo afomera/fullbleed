@@ -58,8 +58,10 @@ priv fn button(mut v:ui.View<Action>,t:Theme,op:str,sym:str,title:str,x:f32,y:f3
     }
 }
 
+priv fn stats_height(s:State) -> f32 {if s.stats {42.0} else {0.0}}
+
 priv fn bottom_bar(mut v:ui.View<Action>,s:State,t:Theme,x:f32,end:f32,h:f32) {
-    let y=h-42.0
+    let y=h-stats_height(s)
     let width=end-x
     fill(mut v,"bottomRule",x,y,width,1.0,t.line,0.0)
     let editing=s.mode=="write" || s.mode=="visual"
@@ -94,7 +96,7 @@ priv fn bottom_bar(mut v:ui.View<Action>,s:State,t:Theme,x:f32,end:f32,h:f32) {
         if space>370.0 {text.push("     Ln ${d.line}, Col ${d.column}    ${s.prefs.zoom}%")}
         let size=v.measure_text(text,ui.Font.sized(11.5,ui.FACE_REGULAR))
         let pos=start+std.num.max(0.0f32,(space-size)*0.5)
-        label(mut v,"words",text,pos,y,space,42.0,11.5,t.muted,ui.FACE_REGULAR)
+        label(mut v,"words",text,pos,y,space,stats_height(s),11.5,t.muted,ui.FACE_REGULAR)
     }
     button(mut v,t,"outline","list.bullet.indent","",end-81.0,y+6.0,32.0,s.outline)
     button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.find.open)
@@ -153,7 +155,7 @@ priv fn render(s:State,mut v:ui.View<Action>) {
         if right>0.0 {outline_panel(mut v,s,t,end,right,h)}
         if bar>55.0 {format_bar(mut v,s,t,side,end)}
         if tabbed(s) {tab_strip(mut v,s,t,end-side,side,bar)}
-        v.stack("document",at(side,top,end-side,h-top-if s.stats {42.0} else {0.0})) {mut v =>
+        v.stack("document",at(side,top,end-side,h-top-stats_height(s))) {mut v =>
             v.surface("editor",1,.Fill,.Fill)
         }
         if s.find.open {find_bar(mut v,s.find,t,side,top,end-side)}

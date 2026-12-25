@@ -21,7 +21,8 @@ cases = {
 
 def launch(root, args, extra, measure=None):
     env = {k:v for k,v in os.environ.items() if not k.startswith('FULLBLEED_')}
-    env.update(FULLBLEED_TEST='1', FULLBLEED_SOCKET=str(root/'unused.sock'), **extra)
+    env.update(FULLBLEED_TEST='1', FULLBLEED_SOCKET=str(root/'unused.sock'))
+    env.update(extra)
     start = time.perf_counter_ns()
     proc = subprocess.Popen([binary, *args], env=env, stderr=subprocess.PIPE, bufsize=0)
     try:

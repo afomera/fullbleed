@@ -466,6 +466,18 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
     move cmds
 }
 
+// Match pkg/ui's desktop loop. A poll can deliver native TextKit events
+// without changing any chrome. Resubmitting that frame keeps Metal busy.
+// Bit zero of the host present flags arms the display link, so always send
+// one final frame when an animation or timer finishes.
+priv fn present_frame(mut win:ui.Window,mut scene:ui.Scene<Action>,kind:ui.engine.FrameKind) needs {ui.WindowHost} {
+    let active=scene.wants_frame()
+    let disarm=!active && (win.core.last_present_flags & 1u64)!=0
+    if !(kind is .Idle) || win.has_pending_submit() || disarm {
+        let _=win.present(mut scene,kind,active)
+    }
+}
+
 priv fn run() -> u8 needs {
         Mac, Foundation, Lifecycle, Anchors, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
@@ -543,10 +555,10 @@ priv fn run() -> u8 needs {
             scene.invalidate()
         }
         let kind=scene.step_host_with(s,mut win,render)
-        let _=win.present(mut scene,kind,scene.wants_frame())
+        present_frame(mut win,mut scene,kind)
         for slot in scene.surfaces() {
             let b=slot.rect
-            update_panes(b.x.to_f64(),b.y.to_f64(),if s.stats {42.0} else {0.0},outline_width(s,scene.vp().w).to_f64(),s.prefs.ratio.to_f64())
+            update_panes(b.x.to_f64(),b.y.to_f64(),stats_height(s).to_f64(),outline_width(s,scene.vp().w).to_f64(),s.prefs.ratio.to_f64())
         }
         pane_cursor(s,scene,mut win)
         find_frame(mut s,mut scene)

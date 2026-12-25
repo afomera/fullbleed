@@ -172,7 +172,7 @@ priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut
     }
     if redraw {let _=pane.set_theme(if night {.Dark} else {.Light});scene.invalidate()}
     let kind=scene.step_host_with(s,mut pane,render_detached)
-    let _=pane.present(mut scene,kind,scene.wants_frame())
+    present_frame(mut pane,mut scene,kind)
     if opening {pane.set_visible(true);Mac.focus_editor()}
     if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},render_detached,respond) {
         s.clicks.push(Action {op:"dock"})
