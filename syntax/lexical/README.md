@@ -1,6 +1,6 @@
 # FullBleed lexical highlighter
 
-The app builds this Blood 0.0.22 scanner alongside the grammar interpreter. This directory also provides a standalone CLI for testing lexical profiles.
+The app builds this Blood 0.0.23 scanner alongside the grammar interpreter. This directory also provides a standalone CLI for testing lexical profiles.
 
 ## Try it
 
@@ -12,9 +12,9 @@ cd .build/lexical
 blood check
 blood test
 blood lint
-blood build --release -o .blood/highlight
-printf '%s' 'const page = "🩸"; // hello' | .blood/highlight js
-.blood/highlight :languages </dev/null
+blood build --release -o ./highlight
+printf '%s' 'const page = "🩸"; // hello' | ./highlight js
+./highlight :languages </dev/null
 ```
 
 The first example prints `[[0,5,"violet"],[13,4,"green"],[19,8,"muted"]]`. The emoji occupies two UTF-16 code units, so TextKit can apply the comment span directly.

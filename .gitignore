@@ -2,6 +2,7 @@
 *.app/
 node_modules/
 .blood/
+/blood/generated/syntax/
 .DS_Store
 extras/target/
 .playwright-mcp/

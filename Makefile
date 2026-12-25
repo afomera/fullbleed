@@ -1,9 +1,9 @@
-PINNED_BLOOD := $(HOME)/.blood/toolchains/v0.0.22/blood
+PINNED_BLOOD := $(HOME)/.blood/toolchains/v0.0.23/blood
 BLOOD ?= $(if $(wildcard $(PINNED_BLOOD)),$(PINNED_BLOOD),blood)
 RELEASE_FLAGS := --release --opt z
 APP_FLAGS := $(RELEASE_FLAGS) --lto full
 APP ?= FullBleed.app
-GRAMMAR := blood/.blood/syntax/rules.h
+GRAMMAR := blood/generated/syntax/rules.h
 SYNTAX_TEST := .build/libfullbleed_syntax.dylib
 RES = $(APP)/Contents/Resources
 APP_RESOURCES := .build/icon-output/Assets.car icons/languages.json .build/ThirdParty.txt
@@ -43,8 +43,8 @@ $(INTEL_BINS): BUILD_ENV := BLOOD_CPU=generic
 .build/fullbleed-test: TEST_DIR := .build/ui-test
 .build/fullbleed-test-intel: TEST_DIR := .build/ui-test-intel
 .build/fullbleed-test .build/fullbleed-test-intel: blood/*.blood blood/package.lock blood/*.m tests/*.m tests/settingsprobe.blood Makefile $(GRAMMAR)
-	mkdir -p $(TEST_DIR)/.blood
-	cp -R blood/.blood/syntax $(TEST_DIR)/.blood/
+	mkdir -p $(TEST_DIR)/generated/syntax
+	cp $(GRAMMAR) syntax/tables.c $(TEST_DIR)/generated/syntax/
 	cp blood/*.blood blood/package.lock $(TEST_DIR)/
 	cp tests/settingsprobe.blood $(TEST_DIR)/
 	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > $(TEST_DIR)/host.m
@@ -60,8 +60,8 @@ $(INTEL_BINS): BUILD_ENV := BLOOD_CPU=generic
 
 $(GRAMMAR): syntax/*.blood syntax/convert/*.blood syntax/package.lock syntax/*.c syntax/*.py blood/grammar.blood blood/highlight.blood extras/examples/grammars.rs .build/deps
 	python3 syntax/compile.py
-	mkdir -p blood/.blood/syntax
-	cp .build/syntax/rules.h .build/syntax/tables.c blood/.blood/syntax/
+	mkdir -p $(@D)
+	cp .build/syntax/rules.h .build/syntax/tables.c $(@D)/
 
 # Only the Python comparison suite needs a loadable version of fb_syntax.
 $(SYNTAX_TEST): $(GRAMMAR)
@@ -100,6 +100,7 @@ smoke smoke-intel:
 	FULLBLEED_READING_TEST=1 python3 tests/smoke.py
 	FULLBLEED_SIDEBAR_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RESIZE_TEST=1 python3 tests/smoke.py
+	FULLBLEED_DROP_TEST=1 python3 tests/smoke.py
 	FULLBLEED_TABLE_TEST=1 python3 tests/smoke.py
 	FULLBLEED_PROPERTIES_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RENDER_TEST=1 python3 tests/smoke.py

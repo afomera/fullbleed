@@ -19,7 +19,7 @@ cases = {
 }
 
 
-def launch(root, args, extra):
+def launch(root, args, extra, measure=None):
     env = {k:v for k,v in os.environ.items() if not k.startswith('FULLBLEED_')}
     env.update(FULLBLEED_TEST='1', FULLBLEED_SOCKET=str(root/'unused.sock'), **extra)
     start = time.perf_counter_ns()
@@ -32,6 +32,8 @@ def launch(root, args, extra):
                 break
             log += data
             if b'WINDOW ' in log:
+                if measure is not None:
+                    return measure(proc.pid)
                 return (time.perf_counter_ns()-start)/1e6
         raise RuntimeError('No ready window: '+log.decode(errors='replace'))
     finally:
@@ -41,7 +43,7 @@ def launch(root, args, extra):
         proc.wait(timeout=5)
 
 
-with tempfile.TemporaryDirectory(dir='.build') as tmp:
+def benchmark(tmp):
     names = list(cases)
     times = {name: [] for name in names}
     for trial in range(8):
@@ -52,3 +54,8 @@ with tempfile.TemporaryDirectory(dir='.build') as tmp:
     for name, (first, *repeat) in times.items():
         print(f'{name}: first {first:.1f} ms, median {median(repeat):.1f} ms, '
               f'range {min(repeat):.1f}–{max(repeat):.1f} ms ({len(repeat)} repeats)')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(dir='.build') as tmp:
+        benchmark(tmp)

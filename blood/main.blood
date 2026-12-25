@@ -467,16 +467,18 @@ priv fn respond(mut s:State,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<
 }
 
 priv fn run() -> u8 needs {
-        Mac, Foundation, Lifecycle, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
+        Mac, Foundation, Lifecycle, Anchors, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
         TextControls, ShortcutHost, ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random
 } {
     let pool=Lifecycle.pool()
     defer {Lifecycle.drain(pool)}
     let files=prepare_application()
-    let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:840.0,min_h_pt:540.0,start_hidden:true,unified_toolbar:true})
+    let (width,height)=launch_size()
+    let win=ui.Window.open(width,height,"FullBleed",.Dark,.Standard {
+        min_w_pt:std.num.min(840.0,width),min_h_pt:std.num.min(540.0,height),start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
-    let scene=ui.Scene.new<Action>(1260.0,830.0)
+    let scene=ui.Scene.new<Action>(width,height)
     let s=State {}
     let system_dark=start_application(mut s,win.host_handle(),files)
     defer {let _=set_agent_access(mut s,0)}
@@ -548,7 +550,12 @@ priv fn run() -> u8 needs {
         }
         pane_cursor(s,scene,mut win)
         find_frame(mut s,mut scene)
-        if !shown {win.set_visible(true);show_application();shown=true}
+        if !shown {
+            resize_probe()
+            win.set_visible(true)
+            show_application()
+            shown=true
+        }
         if !s.detached.is_empty() || pane.is_open() {
             pane_frame(mut s,mut pane,mut detached_scene,mut events.slice_mut(0,48),redraw)
         }
@@ -568,7 +575,7 @@ pub fn main() -> u8 {
         if is_cli() {return cli(std.os.args())}
     }
     provide {
-        Mac, Foundation, Lifecycle, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
+        Mac, Foundation, Lifecycle, Anchors, LineIndex, Editor, Bitmap, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, DefaultEditor, Finder, SearchControls, PickerHost,
         TextControls, ShortcutHost, ui.WindowHost, std.sys.SystemFs, std.sys.Random.Live, std.os.Libc,
         std.sys.Clock.Live

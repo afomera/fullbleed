@@ -1,5 +1,32 @@
 namespace fullbleed
 
+priv fn resize_test() -> bool needs {Foundation} {
+    let env=Foundation.env(Foundation.process(Foundation.process_class()))
+    Foundation.get(env,ns("FULLBLEED_RESIZE_TEST")).is_some()
+}
+
+priv fn launch_frame_probe(move frame:CocoaRect) -> CocoaRect needs {Foundation} {
+    if resize_test() {return CocoaRect {w:1352.0,h:773.0}}
+    move frame
+}
+
+// Force an actual synchronous NSWindow resize under the same budget as
+// Window.set_visible, even on a display large enough to fit the whole app.
+@budget(max_heap_allocs: 0)
+priv fn constrain_window(window:Cocoa,move frame:CocoaRect) needs {Anchors} {
+    frame.h-=1.0
+    Anchors.place(window,move frame,false)
+}
+
+priv fn resize_probe() needs {Mac,Foundation,Anchors} {
+    if !resize_test() {return}
+    let window=Mac.desktop().window
+    let frame=Mac.bounds(Mac.content(window))
+    frame.x=-4000.0
+    frame.y=-4000.0
+    constrain_window(window,move frame)
+}
+
 @derive(std.Json)
 priv struct SettingsSnapshot {
     op:str="settingsSnapshot",page:str,scroll:f32,width:f32,name:str,valid:bool,accent:str,picking:bool,review:bool,checks:u64

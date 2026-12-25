@@ -104,7 +104,11 @@ def run():
         env={**os.environ,'FULLBLEED_ACK':str(root),'FULLBLEED_TEST':'1','FULLBLEED_SMOKE':'1'}
         if os.getenv("FULLBLEED_FILM_AGENTS"):
             env.update(FULLBLEED_TEST_ACCESS='2',FULLBLEED_SOCKET=str(root/'test.sock'))
-        if os.getenv('FULLBLEED_START_TEST'):
+        if os.getenv('FULLBLEED_DROP_TEST'):
+            (root/'Folder.md').mkdir()
+            for name,title in [('One.MD','One'),('Two 🩸.markdown','Two'),('Three.mkd','Three')]:
+                (root/name).write_text(f'# {title}\n')
+        elif os.getenv('FULLBLEED_START_TEST'):
             paths=[]
             for name in ('Writing/Field Notes.md','Projects/FullBleed Playground.md','Journal/December.md','Projects/Release checklist.md','Writing/Outline.md'):
                 path=root/name
@@ -160,6 +164,10 @@ def run():
                                 assert float(contrast)>.3, f"missing toolbar actions in {name}"
                             done.add(line)
                     if 'TEST PASS' in text:
+                        if os.getenv('FULLBLEED_DROP_TEST'):
+                            assert (root/'Three.mkd').read_text()=='# Three\n'
+                            print('PASS — file drops, tabs and unsaved edits')
+                            return
                         if os.getenv('FULLBLEED_FILM'):
                             assert len(done)==(3 if os.getenv("FULLBLEED_FILM_AGENTS") else 6 if os.getenv("FULLBLEED_FILM_ACTIONS") else 30)
                             print('PASS — native launch film frames')

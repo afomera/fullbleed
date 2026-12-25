@@ -43,6 +43,29 @@ priv fn prepare_application() -> Cocoa needs {Lifecycle,Mac,Foundation} {
     paths
 }
 
+// pkg/ui uses a full-size content view. Its dimensions include the toolbar.
+priv fn initial_size(visible:CocoaRect) -> (f32,f32) {
+    let w=if visible.w>=1.0 {std.num.min(1260.0,visible.w).to_u64().to_f32()} else {1260.0f32}
+    let h=if visible.h>=1.0 {std.num.min(830.0,visible.h).to_u64().to_f32()} else {830.0f32}
+    (w,h)
+}
+
+priv fn launch_size() -> (f32,f32) needs {Foundation,Anchors} {
+    let visible=if Anchors.main_screen(Anchors.screens()) is .Some(screen) {Anchors.usable(screen)} else {CocoaRect {}}
+    initial_size(launch_frame_probe(move visible))
+}
+
+test "launch fits the visible frame in points, including a dock or scaled screen" {
+    let (w,h)=initial_size(CocoaRect {y:73.0,w:1352.0,h:773.0})
+    assert w==1260.0 && h==773.0
+    let (narrow,short)=initial_size(CocoaRect {x:-800.0,w:800.0,h:512.5})
+    assert narrow==800.0 && short==512.0
+    for frame in [CocoaRect {},CocoaRect {w:1920.0,h:1080.0}] {
+        let (width,height)=initial_size(frame)
+        assert width==1260.0 && height==830.0
+    }
+}
+
 priv fn host_command(op:str) -> Cocoa needs {Foundation} {
     let cmd=Foundation.dict(Foundation.dict_class())
     Foundation.put(cmd,ns(op),ns("op"))
@@ -59,6 +82,28 @@ priv fn route_file(path:Cocoa,launch:Cocoa,tab:bool) needs {Foundation,Mac} {
 @export("fullbleed_open_file")
 pub fn receive_file(path:Cocoa) {
     provide {Foundation,Mac} {route_file(path,Foundation.get(Mac.session(),ns("paths")) ?? Cocoa {},false)}
+}
+
+// Validate the entire selection before queuing any opens. A drop uses the
+// Finder route, including the editor flush, unsaved changes prompt and tabs.
+@export("fullbleed_drop_files")
+pub fn drop_files(urls:Cocoa,commit:bool) -> bool {
+    provide {Foundation,Mac,Lifecycle,Finder,std.sys.SystemFs} {
+        let n=Foundation.count(urls)
+        if n==0 {return false}
+        for i in 0..n {
+            let url=Foundation.at(urls,i)
+            if !Lifecycle.local(url) {return false}
+            let ext=Finder.extension(url) ?? return false
+            if !markdown_extension(cocoa_text(Finder.lower(ext))) {return false}
+            let info=std.sys.Fs.stat(cocoa_text(Foundation.path(url))) ?? return false
+            if !(info.kind is .File) {return false}
+        }
+        if commit {
+            for i in 0..n {route_file(Foundation.path(Foundation.at(urls,i)),Cocoa {},n>1)}
+        }
+        true
+    }
 }
 
 @export("fullbleed_open_documents")
@@ -173,6 +218,8 @@ pub fn receive_link(url:Cocoa) {
 }
 
 priv fn show_application() needs {Mac,Foundation} {
+    // AppKit may have adjusted the frame synchronously during set_visible.
+    Mac.place_panes()
     if !Foundation.equal(Mac.desktop().mode,ns("start")) {Mac.focus_editor()}
     let session=Mac.session()
     put_flag(session,"shown",true)

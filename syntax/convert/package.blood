@@ -1,6 +1,6 @@
 Package {
     name: "convert"
     entry: "convert.main"
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     deps: [Dep {name:"regex",source:.Blood}]
 }

@@ -3,20 +3,6 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#if defined(__x86_64__)
-// Blood 0.0.22 uses Darwin's 64-bit inode layout but imports the legacy
-// x86_64 symbol names. Let the SDK select the matching $INODE64 functions.
-#include <sys/stat.h>
-#define FB_STAT_ENTRY(name, args) __attribute__((visibility("hidden"))) int fb_##name args __asm__("_" #name)
-FB_STAT_ENTRY(fstat, (int, struct stat *));
-FB_STAT_ENTRY(lstat, (const char *, struct stat *));
-FB_STAT_ENTRY(fstatat, (int, const char *, struct stat *, int));
-#undef FB_STAT_ENTRY
-int fb_fstat(int fd, struct stat *s) { return fstat(fd, s); }
-int fb_lstat(const char *path, struct stat *s) { return lstat(path, s); }
-int fb_fstatat(int fd, const char *path, struct stat *s, int flags) { return fstatat(fd, path, s, flags); }
-#endif
-
 // AppKit swaps these two enum values between arm64 and x86_64.
 uint64_t fullbleed_align_center(void) { return NSTextAlignmentCenter; }
 uint64_t fullbleed_align_right(void) { return NSTextAlignmentRight; }
@@ -43,7 +29,7 @@ static void enqueue(NSDictionary *event) {
         modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
 extern void fullbleed_report_error(NSString *message);
-@interface Bridge : NSObject <NSApplicationDelegate,NSWindowDelegate>
+@interface Bridge : NSObject <NSApplicationDelegate,NSWindowDelegate,NSDraggingDestination>
 @end
 static Bridge *bridge;
 static NSDictionary *preferences;
@@ -52,8 +38,22 @@ extern void fullbleed_receive_link(NSString *);
 extern void fullbleed_open_documents(id);
 extern void fullbleed_open_file(id);
 extern void fullbleed_menu_route(id);
+extern bool fullbleed_drop_files(id,bool);
+static BOOL fileDrag(id<NSDraggingInfo> drag) {
+    return [drag.draggingPasteboard.types containsObject:NSPasteboardTypeFileURL];
+}
+static BOOL acceptFiles(id<NSDraggingInfo> drag,bool commit) {
+    if(!(drag.draggingSourceOperationMask & NSDragOperationCopy))return NO;
+    NSArray *urls=[drag.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}];
+    return urls.count && fullbleed_drop_files(urls,commit);
+}
 
 @implementation Bridge
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    return acceptFiles(drag,false)?NSDragOperationCopy:NSDragOperationNone;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {return acceptFiles(drag,true);}
 - (void)openTheme:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     fullbleed_receive_link([event paramDescriptorForKeyword:keyDirectObject].stringValue);
 }
@@ -114,6 +114,7 @@ void fullbleed_start(Key host,NSDictionary *setup){
     window=(__bridge NSWindow *)blood_mac_nswindow(host);
     oldDelegate=window.delegate;
     window.delegate=bridge;
+    [window registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     NSApp.delegate=bridge;
 #ifdef FULLBLEED_UI_TESTS
     if(testing)testInactive(host);

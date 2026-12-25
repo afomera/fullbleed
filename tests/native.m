@@ -1,5 +1,6 @@
 #include "controls.m"
 static Key testHost;
+static BOOL resizedBeforeShow;
 static NSString *testContextChoice;
 extern Key blood_ui_post_event(Key,Key,Key,int64_t,int64_t);
 extern NSArray *fullbleed_local_themes(void);
@@ -13,6 +14,9 @@ void fullbleed_begin_menu(NSMenu *menu){
 }
 static void testInactive(Key host){
     testHost=host;
+    if(getenv("FULLBLEED_RESIZE_TEST"))
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:window queue:nil
+            usingBlock:^(NSNotification *note){if(!sessionState[@"shown"])resizedBeforeShow=YES;}];
     if(NSApp.active){fprintf(stderr,"TEST FAIL offscreen app already active\n");_exit(1);}
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
         usingBlock:^(NSNotification *note){
@@ -112,6 +116,29 @@ static void languageKey(NSString *text,NSUInteger code){
 }
 #include "launch.m"
 
+// Exercise the actual AppKit destinations with a private drag pasteboard.
+@interface TestFileDrag : NSObject
+@property NSPasteboard *draggingPasteboard;
+@end
+@implementation TestFileDrag
+- (NSDragOperation)draggingSourceOperationMask {return NSDragOperationCopy;}
+@end
+static BOOL dropOn(id<NSDraggingDestination> target,NSArray<NSString *> *names){
+    NSString *root=NSProcessInfo.processInfo.environment[@"FULLBLEED_ACK"];
+    NSMutableArray *urls=[NSMutableArray array];
+    for(NSString *name in names)[urls addObject:[NSURL fileURLWithPath:[root stringByAppendingPathComponent:name]]];
+    TestFileDrag *drag=[TestFileDrag new];
+    drag.draggingPasteboard=[NSPasteboard pasteboardWithUniqueName];
+    id<NSDraggingInfo> info=(id)drag;
+    BOOL accepted=[drag.draggingPasteboard writeObjects:urls] &&
+        [target draggingEntered:info]==NSDragOperationCopy &&
+        (![target respondsToSelector:@selector(draggingUpdated:)] || [target draggingUpdated:info]==NSDragOperationCopy) &&
+        (![target respondsToSelector:@selector(prepareForDragOperation:)] || [target prepareForDragOperation:info]) &&
+        [target performDragOperation:info];
+    [drag.draggingPasteboard releaseGlobally];
+    return accepted;
+}
+
 // Runs in an isolated offscreen process with a disposable file and preferences.
 static void smoke(int step){
     if(!testing)return;
@@ -133,7 +160,8 @@ static void smoke(int step){
     NSString *s=sourceText.string;
     static NSString *original;
     static NSSize size;
-    if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
+    if(!step && getenv("FULLBLEED_DROP_TEST"))step=499;
+    else if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
     else if(!step && getenv("FULLBLEED_CALLOUT_TEST")){ACT(@"newTab");step=61;}
     else if(!step && getenv("FULLBLEED_TABLE_TEST"))step=359;
     else if(!step && getenv("FULLBLEED_PROPERTIES_TEST")){ACT(@"visual");ACT(@"properties");step=378;}
@@ -148,6 +176,41 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_SIDEBAR_TEST"))step=94;
     else if(!step && getenv("FULLBLEED_RESIZE_TEST"))step=83;
     else switch(step){
+        case 500:{
+            CHECK([mode isEqual:@"start"],"start screen before drop");
+            id dest=window.delegate;
+            CHECK(!dropOn(dest,@[@"Folder.md"]),"reject directory");
+            CHECK(!dropOn(dest,@[@"Missing.md"]),"reject missing file");
+            CHECK((!dropOn(dest,@[@"One.MD",@"local.png"])),"reject mixed selection");
+            CHECK(![sessionState[@"events"] count],"no partial opens");
+            CHECK(dropOn(dest,@[@"One.MD"]),"start screen accepts Markdown");
+            break;
+        }
+        case 501:
+            CHECK([s isEqual:@"# One\n"] && !sourceScroll.hidden,"first drop opens document");
+            CHECK([sourceText.registeredDraggedTypes containsObject:NSPasteboardTypeFileURL],"source accepts files");
+            CHECK(!dropOn(sourceText,@[@"local.png"]),"no path inserted for image");
+            CHECK(dropOn(sourceText,@[@"Two 🩸.markdown"]),"source drop");
+            break;
+        case 502:
+            CHECK([s isEqual:@"# Two\n"] && [pathForImages.lastPathComponent isEqual:@"Two 🩸.markdown"],"Unicode filename");
+            ACT(@"read");break;
+        case 503:
+            CHECK([mode isEqual:@"read"] && !pageScroll.hidden,"preview mode");
+            CHECK(dropOn(pageText,@[@"Three.mkd"]),"preview drop");
+            break;
+        case 504:
+            CHECK([s isEqual:@"# Three\n"],"preview opened file");
+            insertAt(NSMakeRange(s.length,0),@"Unsaved");ACT(@"visual");break;
+        case 505:
+            CHECK([mode isEqual:@"visual"] && [s hasSuffix:@"Unsaved"],"unsaved draft");
+            CHECK((dropOn(pageText,@[@"One.MD",@"Two 🩸.markdown"])),"multiple files in visual editor");
+            break;
+        case 506:CHECK([s isEqual:@"# Two\n"],"second tab");ACT(@"prevTab");break;
+        case 507:CHECK([s isEqual:@"# One\n"],"first tab");ACT(@"prevTab");break;
+        case 508:
+            CHECK([s isEqual:@"# Three\nUnsaved"],"drop preserved unsaved draft");
+            fprintf(stderr,"TEST PASS\n");return;
         case 379:
             CHECK([s hasPrefix:@"---\ntitle: \"\"\n---\n\n"] && [pageText.string containsString:@"Done"] && sourceText.selectedRange.location==12,"create front matter in Visual");
             hit([pageText.textStorage attribute:@"FBAction" atIndex:[pageText.string rangeOfString:@"Done"].location effectiveRange:nil]);break;
@@ -623,7 +686,12 @@ static void smoke(int step){
             CHECK([s isEqual:@"```\n\n```\n"] && [pageText.string containsString:@"Plain Text"],"blank language at EOF");
             [pageText insertText:@"abc" replacementRange:pageText.selectedRange];break;
         case 83:CHECK([s isEqual:@"```\nabc\n```\n"],"plain text insertion");break;
-        case 84:ACT(@"split");break;
+        case 84:
+            if(getenv("FULLBLEED_RESIZE_TEST")){
+                CHECK(resizedBeforeShow && window.frame.size.width==1260 && window.frame.size.height==772,"launch fits 773pt screen plus AppKit adjustment");
+                CHECK(NSMaxY(sourceScroll.frame)<=772 && NSMaxY(pageScroll.frame)<=772,"panes respect adjusted bounds");
+            }
+            ACT(@"split");break;
         case 85:[window setContentSize:NSMakeSize(2560,1325)];break;
         case 86:case 88:{
             if(getenv("FULLBLEED_RESIZE_TEST")){

@@ -2,6 +2,7 @@
 // Markdown buffer, tab generation, selection mapping and undo history.
 @interface NativeText : NSTextView
 @property BOOL source, resizing;
+@property NSDragOperation fileOperation;
 @property NSTrackingArea *actionTracking;
 @property NSData *starts;
 @property NSArray<NSDictionary *> *cards;
@@ -47,6 +48,25 @@ extern bool fullbleed_pointer(id,id,bool,bool);
 extern bool fullbleed_cell_return(id);
 extern bool fullbleed_source_return(id,bool,const Key *,size_t);
 @implementation NativeText
+// NSTextView accepts file URLs as text. Route file drags to Open and keep
+// AppKit's normal insertion and move behavior for text selections.
+- (NSArray *)acceptableDragTypes {
+    return [[super acceptableDragTypes] arrayByAddingObject:NSPasteboardTypeFileURL];
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    if(!fileDrag(drag))return [super draggingEntered:drag];
+    self.fileOperation=[bridge draggingEntered:drag];
+    return self.fileOperation;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
+    return fileDrag(drag)?self.fileOperation & drag.draggingSourceOperationMask:[super draggingUpdated:drag];
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag {
+    return fileDrag(drag)?self.fileOperation!=NSDragOperationNone:[super prepareForDragOperation:drag];
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
+    return fileDrag(drag)?[bridge performDragOperation:drag]:[super performDragOperation:drag];
+}
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
 // the insertion point, consuming the top inset or jumping a restored tab.
 - (void)setFrameSize:(NSSize)size{

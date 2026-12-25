@@ -4,7 +4,9 @@ A macOS Markdown editor and viewer. Open **FullBleed.app** or use `make run`. Th
 
 ## Working with documents
 
-In Finder, choose **Open With → FullBleed** for `.md`, `.markdown`, `.mdown` and `.mkd` files. Select several files to open them in separate tabs. To request FullBleed as your default for the Markdown type used by `.md` and `.markdown`, choose **Settings → General → Make Default**. macOS may ask for confirmation.
+Drag Markdown files from Finder onto the start screen, editor or preview. A single file follows your tab preference. Drop several Markdown files together to open them in separate tabs.
+
+In Finder, choose **Open With → FullBleed** for `.md`, `.markdown`, `.mdown` and `.mkd` files. To request FullBleed as your default for the Markdown type used by `.md` and `.markdown`, choose **Settings → General → Make Default**. macOS may ask for confirmation.
 
 | Default keys | Action |
 | --- | --- |
@@ -110,17 +112,18 @@ The stdio server exposes `fullbleed_list`, `fullbleed_read`, `fullbleed_themes` 
 
 ## Build and test
 
-Use Apple silicon macOS with Blood 0.0.22, Xcode 26 or newer with `actool`, Rust and Cargo for build tools, Python 3.9+, and ImageMagick 7 (`brew install imagemagick`). Run `make` to build the size-optimized release (`blood build --release --opt z --lto full`), compress the supplied artwork into a native macOS icon catalog, package and ad hoc sign the app. On a fresh build or after grammar inputs change, Cargo runs [the grammar exporter](extras/examples/grammars.rs) with locked dependencies. The app interprets the compressed grammar tables in Blood. The icon map is prebuilt from Material Icon Theme 5.41.0. To regenerate it, pass an extracted package directory to `python3 icons/languages.py`. Its license is in [icons](icons/LICENSE-Material.txt).
+Use Apple silicon macOS with Blood 0.0.23, Xcode 26 or newer with `actool`, Rust and Cargo for build tools, Python 3.9+, and ImageMagick 7 (`brew install imagemagick`). Run `make` to build the size-optimized release (`blood build --release --opt z --lto full`), compress the supplied artwork into a native macOS icon catalog, package and ad hoc sign the app. On a fresh build or after grammar inputs change, Cargo runs [the grammar exporter](extras/examples/grammars.rs) with locked dependencies. The app interprets the compressed grammar tables in Blood. The icon map is prebuilt from Material Icon Theme 5.41.0. To regenerate it, pass an extracted package directory to `python3 icons/languages.py`. Its license is in [icons](icons/LICENSE-Material.txt).
 
 - `make test` runs Blood checks, unit tests and lint. The compiler also emits advisory lint messages.
 - After `make`, run `python3 tests/boot.py` to time the signed release in a graphical macOS session. It measures process launch through first frame submission, window display and keyboard focus for the start screen, a blank draft and the Playground. It runs offscreen and excludes Finder and display refresh time.
+- After `make build-dist`, run `APP=.build/distribution/FullBleed.app python3 tests/memory.py` to measure the macOS physical footprint, resident size and peak footprint in decimal MB. Each case uses three fresh offscreen processes. The test samples memory 2–3 seconds after the window opens and includes a longer document made from twelve copies of the Playground.
 - `make smoke` builds a separate executable with UI test callbacks and runs isolated signed copies in a graphical macOS session, with temporary documents and themes. It captures only the test windows under `.build` and checks CLI and MCP access end to end.
 - `python3 tests/scroll.py` steps through one and twelve copies of the playground in a separate offscreen app. It checks scroll offsets and reports full viewport redraw times with synchronized scrolling off and on.
 - `make finder-test` registers the local app with Launch Services and opens four temporary Markdown files in a separate test instance. It leaves default app preferences alone.
 
 ### Experimental Intel Mac build
 
-Cross-compile on the same Apple silicon build host with Blood 0.0.22. The Intel app targets macOS 15 or later and uses the same resources as the Apple silicon app.
+Cross-compile on the same Apple silicon build host with Blood 0.0.23. The Intel app targets macOS 15 or later and uses the same resources as the Apple silicon app.
 
 - `make build-intel` creates `.build/intel/FullBleed.app` with diagnostics.
 - `make build-dist-intel` creates `.build/distribution-intel/FullBleed.app` with the distribution size optimizations. Both local apps are ad hoc signed.

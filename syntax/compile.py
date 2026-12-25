@@ -1,5 +1,6 @@
 """Compile the linked two-face grammar data into an indexed table for Blood."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -29,7 +30,7 @@ for syntax in syntaxes:
                 m = rule['Match']
                 assert inputs.setdefault(m['regex'],m['has_captures']) == m['has_captures']
 (converter/'rules.json').write_text(json.dumps([dict(pattern=p,dynamic=d) for p,d in inputs.items()]))
-subprocess.run(['blood','build','--release','-o','convert'],cwd=converter,check=True)
+subprocess.run([os.environ.get('BLOOD','blood'),'build','--release','-o','convert'],cwd=converter,check=True)
 converted = json.loads(subprocess.check_output(['./convert'],cwd=converter))
 assert len(converted)==len(inputs) and all(v["rows"] for v in converted)
 variants = dict(zip(inputs,converted))

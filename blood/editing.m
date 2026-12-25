@@ -28,7 +28,9 @@ static EditorDelegate *editorDelegate;
 }
 - (void)textDidChange:(NSNotification *)n {editorEvent(@"change",caret,n.object,caret);}
 - (void)scrolled:(NSNotification *)n {fullbleed_scrolled(n.object);}
-- (void)resized:(NSNotification *)n {fullbleed_resized(self,n.object);}
+// The first show can resize inside pkg/ui's allocation budget. Blood lays
+// out the final frame once set_visible returns, before enabling live resize.
+- (void)resized:(NSNotification *)n {if(sessionState[@"shown"])fullbleed_resized(self,n.object);}
 - (void)reflow {fullbleed_redraw(false);}
 @end
 

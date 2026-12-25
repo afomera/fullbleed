@@ -154,12 +154,12 @@ Package {
             "writeToURL:options:error:"
         ]
         macos: Link {
-            c_sources: ["host.m",".blood/syntax/tables.c"]
+            c_sources: ["host.m","generated/syntax/tables.c"]
             libs: ["compression"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "ImageIO", "Foundation", "UniformTypeIdentifiers"]
         }
     }}
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     deps: [Dep { name: "regex", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "yaml", source: .Blood }]
 }
