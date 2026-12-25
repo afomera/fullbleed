@@ -1,0 +1,68 @@
+namespace fullbleed
+
+// Keep the changing text in its own small backing store. The mode buttons,
+// tab strip and toolbar stay in the main pkg/ui scene.
+priv fn stats_height(s:State) -> f32 {if s.stats {42.0} else {0.0}}
+
+priv fn stats_frame(s:State,width:f32) -> Option<ui.Rect> {
+    if s.starting || !s.stats {return .None}
+    let editing=s.mode=="write" || s.mode=="visual"
+    let x=sidebar_width(s,width)+if editing {354.0} else {264.0}
+    let space=width-outline_width(s,width)-88.0-x
+    if space<148.0 {return .None}
+    .Some(ui.Rect {x,y:0.0,w:space,h:stats_height(s)})
+}
+
+priv fn stats_text(d:Document,zoom:u64,space:f32) -> str {
+    let count=if d.words==1 {"1 word"} else {"${d.words} words"}
+    let text="$count   ·   ${(d.words+219)/220} min read"
+    if space>370.0 {text.push("     Ln ${d.line}, Col ${d.column}    ${zoom}%")}
+    move text
+}
+
+priv fn update_stats(s:State,width:f32,layout:bool) needs {Controls,Mac,Foundation,Typesetter,Editor,Canvas,Anchors} {
+    let session=Mac.session()
+    let key=ns("statistics")
+    let existing=Foundation.get(session,key)
+    let .Some(r)=stats_frame(s,width) else {
+        if existing is .Some(view) {Controls.hide(view,true)}
+        return
+    }
+    let field=existing ?? {
+        let view=Controls.label(Controls.fields(),ns(""))
+        Controls.font(view,text_font(11.5,0.0,false,false))
+        Typesetter.align(view,Typesetter.center_alignment())
+        Anchors.enable_layer(view,true)
+        Foundation.put(session,view,key)
+        Controls.add(Controls.content(Mac.desktop().window),view)
+        view
+    }
+    let text=ns(stats_text(s.doc,s.prefs.zoom,r.w))
+    if !Foundation.equal(Controls.value(field),text) {Controls.set_value(field,text)}
+    if !layout && existing.is_some() {return}
+    Editor.text_color(field,tone("muted"))
+    Controls.set_frame(field,CocoaRect {x:r.x.to_f64(),y:((r.h-16.0)/2.0).to_f64(),w:r.w.to_f64(),h:16.0})
+    Controls.hide(field,false)
+}
+
+test "statistics leave space for the mode switch and both sidebars" {
+    let s=State {}
+    let wide=stats_frame(s,1260.0) ?? ui.Rect {x:0.0,y:0.0,w:0.0,h:0.0}
+    assert wide.x==264.0 && wide.w==908.0
+    s.mode="visual"
+    s.sidebar=true
+    s.outline=true
+    assert stats_frame(s,840.0).is_none()
+    s.stats=false
+    assert stats_frame(s,1260.0).is_none()
+    s.stats=true
+    s.starting=true
+    assert stats_frame(s,1260.0).is_none()
+}
+
+test "statistics reflect the active selection and compact reading time" {
+    let d=Document {line:7,column:9,words:1}
+    assert stats_text(d,110,371.0)=="1 word   ·   1 min read     Ln 7, Col 9    110%"
+    d.words=221
+    assert stats_text(d,100,370.0)=="221 words   ·   2 min read"
+}

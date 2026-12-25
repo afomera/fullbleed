@@ -2,6 +2,11 @@ namespace fullbleed
 
 
 priv extern service Controls {
+    @objc_class("NSTextField") fn fields() -> Cocoa
+    @objc("labelWithString:") fn label(cls:Cocoa,text:Cocoa) -> Cocoa
+    @objc("setFont:") fn font(view:Cocoa,font:Cocoa)
+    @objc("stringValue") fn value(view:Cocoa) -> Cocoa
+    @objc("setStringValue:") fn set_value(view:Cocoa,text:Cocoa)
     @objc("contentView") fn content(view:Cocoa) -> Cocoa
     @objc("documentView") fn document(view:Cocoa) -> Cocoa
     @objc("window") fn window(view:Cocoa) -> Option<Cocoa>

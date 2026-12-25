@@ -79,6 +79,16 @@ priv fn sidebar(mut v:ui.View<Action>,s:State,t:Theme,side:f32,h:f32) {
     }
 }
 
+priv fn same_headings(before:Vec<Heading>,after:Vec<Heading>) -> bool {
+    if before.len()!=after.len() {return false}
+    for i in 0..before.len() {
+        let a=before[i]
+        let b=after[i]
+        if a.line!=b.line || a.level!=b.level || a.title!=b.title {return false}
+    }
+    true
+}
+
 priv fn outline_panel(mut v:ui.View<Action>,s:State,t:Theme,left:f32,side:f32,h:f32) {
     fill(mut v,"outlineBg",left,55.0,side,h-55.0,t.panel,0.0)
     fill(mut v,"outlineEdge",left,55.0,1.0,h-55.0,t.line,0.0)
@@ -180,4 +190,19 @@ test "folder tints inherit down the tree and reset at siblings and new roots" {
     assert entries[2].tint=="#654321" && entries[2].symbol=="doc.text"
     assert entries[3].symbol=="folder" && entries[3].tint=="#123456"
     assert entries[4].tint=="#123456" && entries[5].tint.is_empty()
+}
+
+test "outline refresh includes jump targets, hierarchy and text" {
+    let a:Vec<Heading> =[Heading {level:1,line:3,title:"First"}]
+    let b=a.clone()
+    assert same_headings(a,b)
+    b[0].title="Second"
+    assert !same_headings(a,b)
+    b[0].title="First"
+    b[0].level=2
+    assert !same_headings(a,b)
+    b[0].level=1
+    b[0].line=4
+    assert !same_headings(a,b)
+    assert !same_headings(a,[])
 }

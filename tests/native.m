@@ -158,6 +158,7 @@ static void smoke(int step){
     #define SHOT(name) fprintf(stderr,"TEST CAPTURE %s\n",name)
     #define ACT(action) enqueue(@{@"op":action})
     NSString *s=sourceText.string;
+    NSTextField *statistics=sessionState[@"statistics"];
     static NSString *original;
     static NSSize size;
     if(!step && getenv("FULLBLEED_DROP_TEST"))step=499;
@@ -421,6 +422,12 @@ static void smoke(int step){
             break;
         case 2:
             CHECK([s hasPrefix:@"x#"],"typing");
+            CHECK([statistics.stringValue containsString:@"Ln 1, Col 2"],"typing updates the status bar");
+            sourceText.selectedRange=NSMakeRange(4,0);
+            step=429;break;
+        case 430:
+            CHECK([statistics.stringValue containsString:@"Ln 1, Col 5"],"caret updates without document changes");
+            step=2;
             ACT(@"undo");break;
         case 3:
             CHECK([s isEqual:original],"undo");
@@ -700,6 +707,7 @@ static void smoke(int step){
                 CHECK(sourceScroll.contentView.bounds.origin.y==0 && pageScroll.contentView.bounds.origin.y==0,"split stays at top");
                 CHECK(fabs(source-preview)<=1,"matching split top margins");
             }
+            CHECK(!statistics.hidden && NSMaxX(statistics.frame)==NSWidth(window.contentView.bounds)-88,"statistics follow window width");
             if(step==86){SHOT("toolbar-wide");}else{SHOT("toolbar-small");}
             break;
         }
@@ -788,6 +796,7 @@ static void smoke(int step){
         }
         case 98:
             CHECK(geometry.left==268 && geometry.right==218 && NSMinX(pageScroll.frame)==268,"resize sidebars");
+            CHECK(!statistics.hidden && ![statistics.stringValue containsString:@"Col "],"compact statistics between sidebars");
             SHOT("locations");break;
         case 99:
             sidebarClick(100,207);break;
@@ -824,8 +833,10 @@ static void smoke(int step){
         case 104:
             CHECK(!locations().count && [NSFileManager.defaultManager fileExistsAtPath:pathForImages],"unpin preserves the file");
             CHECK(NSWidth(geometry.slot)>=440 && geometry.right>=184 && geometry.left>=184,"protect editor width");
+            CHECK(statistics.hidden,"hide statistics when both sidebars crowd the status bar");
             ACT(@"sidebar");ACT(@"outline");break;
         case 105:
+            CHECK(!statistics.hidden && [statistics.stringValue containsString:@"Col "],"restore full statistics");
             CHECK(NSWidth(geometry.slot)==840 && !geometry.left && !geometry.right,"hide both panels");
             fprintf(stderr,"TEST PASS\n");return;
         case 106:{

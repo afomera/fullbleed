@@ -58,8 +58,6 @@ priv fn button(mut v:ui.View<Action>,t:Theme,op:str,sym:str,title:str,x:f32,y:f3
     }
 }
 
-priv fn stats_height(s:State) -> f32 {if s.stats {42.0} else {0.0}}
-
 priv fn bottom_bar(mut v:ui.View<Action>,s:State,t:Theme,x:f32,end:f32,h:f32) {
     let y=h-stats_height(s)
     let width=end-x
@@ -86,17 +84,6 @@ priv fn bottom_bar(mut v:ui.View<Action>,s:State,t:Theme,x:f32,end:f32,h:f32) {
     }
     if editing {
         button(mut v,t,"flipEditor","arrow.left.arrow.right",if s.mode=="visual" {"Visual"} else {"Source"},x+255.0,y+6.0,90.0,false)
-    }
-    let d=s.doc
-    let start=x+if editing {354.0} else {264.0}
-    let space=end-88.0-start
-    if space>=148.0 {
-        let count=if d.words==1 {"1 word"} else {"${d.words} words"}
-        let text="$count   ·   ${(d.words+219)/220} min read"
-        if space>370.0 {text.push("     Ln ${d.line}, Col ${d.column}    ${s.prefs.zoom}%")}
-        let size=v.measure_text(text,ui.Font.sized(11.5,ui.FACE_REGULAR))
-        let pos=start+std.num.max(0.0f32,(space-size)*0.5)
-        label(mut v,"words",text,pos,y,space,stats_height(s),11.5,t.muted,ui.FACE_REGULAR)
     }
     button(mut v,t,"outline","list.bullet.indent","",end-81.0,y+6.0,32.0,s.outline)
     button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.find.open)
