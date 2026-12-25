@@ -18,9 +18,6 @@ esac
 file="FullBleed-$version-$arch"
 app=FullBleed.app
 dmg="$file.dmg"
-if [[ $arch == x86_64 ]]; then
-  dmg="$file-experimental.dmg"
-fi
 identity=${SIGN_IDENTITY:-"Developer ID Application: Andrea Fomera (TU4485Z3KR)"}
 profile=${NOTARY_KEYCHAIN_PROFILE:-fullbleed-notary}
 timeout=${NOTARY_TIMEOUT:-30m}
@@ -121,9 +118,9 @@ stage_download() {
   mkdir -p site/downloads
   cp "$folder/$dmg" "$folder/$dmg.sha256" site/downloads/
   # GitHub's latest/download URL needs the same asset name on every release.
-  cp "$folder/$dmg" "$folder/FullBleed-arm64.dmg"
-  (cd "$folder" && shasum -a 256 FullBleed-arm64.dmg > FullBleed-arm64.dmg.sha256)
-  python3 app_size.py "$folder/$app" "$dmg"
+  cp "$folder/$dmg" "$folder/FullBleed-$arch.dmg"
+  (cd "$folder" && shasum -a 256 "FullBleed-$arch.dmg" > "FullBleed-$arch.dmg.sha256")
+  python3 app_size.py "$folder/$app" "$dmg" "$arch"
 }
 
 case "${1:-}" in
@@ -134,7 +131,8 @@ case "${1:-}" in
     bash release/dmg.sh "$dir/$app" "$dir/FullBleed-preview.dmg"
     echo "Local preview only: $dir/FullBleed-preview.dmg" ;;
   sign|sign-intel) sign_app ;;
-  notarize|notarize-intel) finish_release ;;
+  notarize) finish_release ;;
+  notarize-intel) finish_release; stage_download ;;
   release) sign_app; finish_release; stage_download ;;
   download) stage_download ;;
   *) fail 'Use make dmg, sign, notarize, sign-intel, notarize-intel, release or download.' ;;

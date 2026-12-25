@@ -22,21 +22,22 @@ Run `make build-dist` to test the distribution binary with ad hoc signing at `.b
 
 1. Set `CFBundleShortVersionString` in `Info.plist` and increment `CFBundleVersion` once for the new build. Use the same source revision and build number for both Apple silicon and Intel. Keep the version in `blood/package.blood` and the server version in `blood/mcp.blood` in sync.
 2. To review the layout, run `make dmg`. Open the resulting ad hoc preview under `.build/preview.*`, then eject it. Finder may prompt for automation access. Layout coordinates are in `release/dmg.sh`. The checked-in TIFF contains 1× and 2× representations. To refresh the artwork after editing the cover or `release/installer.html`, install Chrome, run `npm ci --prefix launch`, then `make dmg-art`.
-3. Run `make release`. This runs tests, builds a separate app, signs it with Hardened Runtime and a secure timestamp, and sends it to Apple. After acceptance it staples the app, builds and signs the DMG, then submits and staples the DMG. It verifies both tickets, signatures, Gatekeeper assessments, the mounted app, and the Applications link. It stages the versioned DMG and SHA-256 file in `site/downloads/` and refreshes the homepage version and installed size.
-4. Review the mounted disk and the website. Check the [launch film](../launch/README.md) size card when the installed size changes. Commit the source changes and the generated versioned `.dmg.sha256` file, then push before creating a release. The DMGs stay out of Git.
-5. From `.build/release/<version>-<build>/`, upload both `FullBleed-<version>-arm64.dmg` and `FullBleed-arm64.dmg` with their matching `.sha256` files. These are identical copies. The homepage uses [GitHub’s latest download](https://github.com/afomera/fullbleed/releases/latest/download/FullBleed-arm64.dmg), which requires the stable filename on every release. Mark the GitHub release as latest before deploying.
+3. Run `make release` for Apple silicon. For Intel, run `make smoke-intel` under Rosetta, then `make sign-intel` and `make notarize-intel`. Both releases use Hardened Runtime and a secure timestamp. Each app and its disk image are signed, submitted to Apple, stapled, and checked with Gatekeeper. Run `make notarize` or `make notarize-intel` to resume a pending submission. After resuming Apple silicon, run `make download` to stage it.
+4. Verify both mounted installers and review the website. Staging copies each versioned DMG and checksum into `site/downloads/` and updates the corresponding installed size on the homepage. Check the [launch film](../launch/README.md) size card when the installed size changes.
+5. Commit the source changes and both versioned checksum files before pushing. The DMGs stay out of Git. Upload both filenames from each folder and their matching `.sha256` files to the same GitHub release.
 
-## Experimental Intel installer
+| Folder under `.build/release/` | Versioned installer | Stable download |
+| --- | --- | --- |
+| `<version>-<build>/` | `FullBleed-<version>-arm64.dmg` | `FullBleed-arm64.dmg` |
+| `<version>-<build>-x86_64/` | `FullBleed-<version>-x86_64.dmg` | `FullBleed-x86_64.dmg` |
 
-Run `make smoke-intel` under Rosetta, then `make sign-intel` and `make notarize-intel`. The second command submits the signed app and disk image to Apple, staples both tickets, and checks the mounted installer. Rerun it to resume a pending submission.
-
-The installer and its SHA-256 file are in `.build/release/<version>-<build>-x86_64/`. Attach `FullBleed-<version>-x86_64-experimental.dmg` and its matching `.sha256` to the appropriate GitHub release only when ready. These commands leave the Apple silicon downloads and website alone.
+The stable downloads are identical copies of their respective installers. Both are required for the homepage’s GitHub latest links. Mark the release as latest before deploying.
 
 ## Deploy the website
 
 On macOS with Node 22 or later, run `make site-deploy` from the project root. This publishes the `fullbleed` Worker at `https://fullbleed.app`. For first-time authentication, use `npx --yes wrangler@4.133.0 login`.
 
-Run `make site` to stage the same files under `.build/site/` without deploying. The build checks both download links, the version labels, the committed checksum, the disk image signature and its notarization ticket. When the local DMG is missing, the GitHub CLI downloads the matching release asset into staging. Use `gh auth login` if needed. `make site-deploy` also checks that the public latest download matches the verified DMG byte for byte. The current versioned URL remains available on Cloudflare. Older versioned URLs redirect to the corresponding GitHub releases.
+Run `make site` to stage the same files under `.build/site/` without deploying. The build checks both sets of download links, the version labels, and each installer’s committed checksum, signature and notarization ticket. When the local DMG is missing, the GitHub CLI downloads the matching release asset into staging. Use `gh auth login` if needed. `make site-deploy` also checks that each public latest download matches its verified DMG byte for byte. Both current versioned URLs remain available on Cloudflare. Older versioned URLs redirect to the corresponding GitHub releases.
 
 Cloudflare serves the pages and downloads as static assets. The Worker handles byte ranges for MP4 playback and seeking using the video sizes generated during staging. Run `CHECK_URL=https://fullbleed.app/ node launch/check-site.mjs` with Chrome and the launch dependencies installed to test the live films.
 
