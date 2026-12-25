@@ -7,9 +7,20 @@ version=$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)
 build=$(plutil -extract CFBundleVersion raw -o - Info.plist)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $build =~ ^[0-9]+$ ]] || exit 1
 folder=".build/release/$version-$build"
-file="FullBleed-$version-arm64"
+arch=arm64
+dist_target=build-dist
+case "${1:-}" in
+  sign-intel|notarize-intel)
+    arch=x86_64
+    dist_target=build-dist-intel
+    folder="$folder-$arch" ;;
+esac
+file="FullBleed-$version-$arch"
 app=FullBleed.app
 dmg="$file.dmg"
+if [[ $arch == x86_64 ]]; then
+  dmg="$file-experimental.dmg"
+fi
 identity=${SIGN_IDENTITY:-"Developer ID Application: Andrea Fomera (TU4485Z3KR)"}
 profile=${NOTARY_KEYCHAIN_PROFILE:-fullbleed-notary}
 timeout=${NOTARY_TIMEOUT:-30m}
@@ -25,14 +36,14 @@ check_signature() {
     grep -q '(runtime)' <<<"$details" || fail 'Missing hardened runtime'
     [[ $(plutil -extract CFBundleShortVersionString raw -o - "$1/Contents/Info.plist") == "$version" &&
        $(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist") == "$build" ]] || fail "Wrong version in $1"
-    [[ $(lipo -archs "$1/Contents/MacOS/FullBleed") == arm64 ]] || fail 'Expected arm64 executable'
+    [[ $(lipo -archs "$1/Contents/MacOS/FullBleed") == "$arch" ]] || fail "Expected $arch executable"
   fi
 }
 
 sign_app() {
-  [[ ! -e $folder ]] || fail "$folder exists. Run make notarize to resume this exact build or increment CFBundleVersion for a new one."
+  [[ ! -e $folder ]] || fail "$folder exists. Resume notarization for this architecture or increment CFBundleVersion for a new build."
   mkdir -p "$folder"
-  make build-dist APP="$folder/$app"
+  make "$dist_target" APP="$folder/$app"
   (
     cd "$folder"
     codesign --force --options runtime --timestamp --sign "$identity" "$app"
@@ -122,9 +133,9 @@ case "${1:-}" in
     make build APP="$dir/$app"
     bash release/dmg.sh "$dir/$app" "$dir/FullBleed-preview.dmg"
     echo "Local preview only: $dir/FullBleed-preview.dmg" ;;
-  sign) sign_app ;;
-  notarize) finish_release ;;
+  sign|sign-intel) sign_app ;;
+  notarize|notarize-intel) finish_release ;;
   release) sign_app; finish_release; stage_download ;;
   download) stage_download ;;
-  *) fail 'Use make dmg, sign, notarize, release or download.' ;;
+  *) fail 'Use make dmg, sign, notarize, sign-intel, notarize-intel, release or download.' ;;
 esac

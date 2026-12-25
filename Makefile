@@ -112,8 +112,8 @@ finder-test: build
 
 -include release.local.mk
 export SIGN_IDENTITY NOTARY_KEYCHAIN_PROFILE NOTARY_TIMEOUT BLOOD
-.PHONY: dmg dmg-art sign notarize release download screenshots
-dmg sign notarize download:
+.PHONY: dmg dmg-art sign notarize sign-intel notarize-intel release download screenshots
+dmg sign notarize sign-intel notarize-intel download:
 	bash release/release.sh $@
 
 release: test

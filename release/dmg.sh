@@ -6,6 +6,9 @@ version=$(plutil -extract CFBundleShortVersionString raw -o - "$root/Info.plist"
 volume="FullBleed $version"
 app=${1:?Expected path to FullBleed.app}
 out=${2:?Expected new DMG path}
+if [[ $(lipo -archs "$app/Contents/MacOS/FullBleed") == x86_64 ]]; then
+  volume="$volume Intel"
+fi
 [[ ! -e "$out" ]] || { echo "Already exists: $out" >&2; exit 1; }
 [[ ! -e "/Volumes/$volume" ]] || { echo "Eject $volume in Finder first." >&2; exit 1; }
 command -v create-dmg >/dev/null || { echo 'Install create-dmg with Homebrew.' >&2; exit 1; }

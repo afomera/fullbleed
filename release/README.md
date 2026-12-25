@@ -26,6 +26,12 @@ Run `make build-dist` to test the distribution binary with ad hoc signing at `.b
 4. Review the mounted disk and the website. Check the [launch film](../launch/README.md) size card when the installed size changes. Commit the source changes and the generated versioned `.dmg.sha256` file, then push before creating a release. The DMGs stay out of Git.
 5. From `.build/release/<version>-<build>/`, upload both `FullBleed-<version>-arm64.dmg` and `FullBleed-arm64.dmg` with their matching `.sha256` files. These are identical copies. The homepage uses [GitHub’s latest download](https://github.com/afomera/fullbleed/releases/latest/download/FullBleed-arm64.dmg), which requires the stable filename on every release. Mark the GitHub release as latest before deploying.
 
+## Experimental Intel installer
+
+Run `make smoke-intel` under Rosetta, then `make sign-intel` and `make notarize-intel`. The second command submits the signed app and disk image to Apple, staples both tickets, and checks the mounted installer. Rerun it to resume a pending submission.
+
+The installer and its SHA-256 file are in `.build/release/<version>-<build>-x86_64/`. Attach `FullBleed-<version>-x86_64-experimental.dmg` and its matching `.sha256` to the appropriate GitHub release only when ready. These commands leave the Apple silicon downloads and website alone.
+
 ## Deploy the website
 
 On macOS with Node 22 or later, run `make site-deploy` from the project root. This publishes the `fullbleed` Worker at `https://fullbleed.app`. For first-time authentication, use `npx --yes wrangler@4.133.0 login`.
