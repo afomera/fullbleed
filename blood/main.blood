@@ -507,6 +507,7 @@ priv fn run() -> u8 needs {
         let resized=s.width!=scene.vp().w
         s.width=scene.vp().w
         let counters=false
+        let modified=s.doc.dirty
         let redraw=!s.clicks.is_empty() || !s.settings_actions.is_empty()
         let edits=std.mem.take(mut s.settings_actions)
         for edit in edits {settings_action(mut s,edit,mut form)}
@@ -535,7 +536,6 @@ priv fn run() -> u8 needs {
             let edit=e.op=="change" || e.op=="cursor"
             let agent=e.op=="flushed" && e.text=="agent"
             if !redraw && !s.starting && !s.find.open && (edit || agent) {
-                let dirty=s.doc.dirty
                 let generation=s.doc.generation
                 let active=if s.outline {current_heading(s.doc)} else {0u64}
                 // A matching change replaces the entire outline. Keep the old
@@ -543,7 +543,7 @@ priv fn run() -> u8 needs {
                 let compare=s.outline && e.op=="change" && e.generation==generation
                 let rows:Vec<Heading> =if compare {std.mem.take(mut s.doc.headings)} else {[]}
                 handle(mut s,move e)
-                redraw=dirty!=s.doc.dirty || generation!=s.doc.generation ||
+                redraw=(tabbed(s) && modified!=s.doc.dirty) || generation!=s.doc.generation ||
                     (s.outline && current_heading(s.doc)!=active) ||
                     (compare && !same_headings(rows,s.doc.headings))
                 if edit {counters=true}
@@ -573,16 +573,17 @@ priv fn run() -> u8 needs {
                     save_preference("Recent",cocoa_json(std.json.encode(s.recent)))
                 }
             }
-            window_title(s.doc.name,s.doc.dirty,dark)
             scene.invalidate()
         }
+        if redraw || modified!=s.doc.dirty {window_title(s.doc.name,s.doc.dirty,s.themes[s.theme].dark)}
         let kind=scene.step_host_with(s,mut win,render)
         present_frame(mut win,mut scene,kind)
-        for slot in scene.surfaces() {
+        if scene.surface(1) is .Some(slot) {
             let b=slot.rect
             update_panes(b.x.to_f64(),b.y.to_f64(),stats_height(s).to_f64(),outline_width(s,scene.vp().w).to_f64(),s.prefs.ratio.to_f64())
         }
         let layout=resized || redraw || !(kind is .Idle)
+        if layout || modified!=s.doc.dirty {update_modified(s,scene)}
         if layout || counters {update_stats(s,scene.vp().w,layout)}
         pane_cursor(s,scene,mut win)
         find_frame(mut s,mut scene)

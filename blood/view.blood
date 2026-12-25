@@ -97,8 +97,12 @@ priv fn toolbar(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
     fill(mut v,"bar",0.0,0.0,w,55.0,t.bar,0.0)
     button(mut v,t,"sidebar","sidebar.left","",92.0,12.0,32.0,s.sidebar)
     button(mut v,t,"open","folder","",129.0,12.0,32.0,false)
-    let name=if s.doc.dirty {"${s.doc.name}  •"} else {s.doc.name.clone()}
-    label(mut v,"filename",name,172.0,0.0,w-278.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    let available=w-294.0
+    label(mut v,"filename",s.doc.name,172.0,0.0,available,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    let title_width=v.measure_text(s.doc.name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD))
+    v.stack("modified",at(177.0+std.num.min(title_width,available),18.0,12.0,18.0)) {mut v =>
+        v.surface("dot",2,.Fill,.Fill)
+    }
     button(mut v,t,"format","textformat","",w-90.0,12.0,32.0,show_formatting(s))
     button(mut v,t,"export","square.and.arrow.up","",w-52.0,12.0,32.0,false)
     fill(mut v,"rule",0.0,54.0,w,1.0,t.line,0.0)

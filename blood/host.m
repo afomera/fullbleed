@@ -130,7 +130,6 @@ void fullbleed_start(Key host,NSDictionary *setup){
 void fullbleed_test_shown(void){fprintf(stderr,"WINDOW %ld\n",(long)window.windowNumber);}
 #endif
 void fullbleed_preferences(NSDictionary *prefs){preferences=prefs;}
-void fullbleed_focus_editor(void){focusEditor();}
 void fullbleed_finish(void) {
     if (floating) setPane(@"");
     window.delegate=oldDelegate;

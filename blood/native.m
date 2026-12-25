@@ -32,7 +32,7 @@ void fullbleed_layout_state(bool ready,bool dirty,bool reveal){
 void fullbleed_syncing(bool value){syncing=value;}
 extern void fullbleed_redraw(bool);
 static NSString *copied;
-extern void focusEditor(void);
+extern void fullbleed_text_layer(id);
 static NSPanel *imagePanel;
 void fullbleed_keep_panel(NSPanel *panel){imagePanel=panel;}
 static NSCache *syntaxCache;
@@ -48,6 +48,8 @@ extern bool fullbleed_pointer(id,id,bool,bool);
 extern bool fullbleed_cell_return(id);
 extern bool fullbleed_source_return(id,bool,const Key *,size_t);
 @implementation NativeText
+- (BOOL)wantsUpdateLayer {return YES;}
+- (void)updateLayer {fullbleed_text_layer(self);}
 // NSTextView accepts file URLs as text. Route file drags to Open and keep
 // AppKit's normal insertion and move behavior for text selections.
 - (NSArray *)acceptableDragTypes {

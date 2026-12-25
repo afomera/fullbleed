@@ -1,10 +1,11 @@
-"""Measure fresh offscreen macOS processes, without UI test callbacks."""
+"""Measure fresh offscreen macOS processes. Only --typing uses UI test callbacks."""
 import argparse
 import ctypes as c
 import json
 import os
 from pathlib import Path
 import plistlib
+import select
 from statistics import median
 import subprocess
 import tempfile
@@ -92,6 +93,44 @@ def report(results):
     return ', '.join(f'{n / 1_000_000:.2f}' for n in results)
 
 
+def typing_benchmark(root):
+    from smoke import test_app
+    app = test_app(root)
+    draft = root/'Typing.md'
+    original = Path('examples/Playground.md').read_text()
+    draft.write_text(original)
+    env = {k:v for k,v in os.environ.items() if not k.startswith('FULLBLEED_')}
+    env.update(FULLBLEED_TEST='1', FULLBLEED_TEST_TYPING='1', FULLBLEED_SOCKET=str(root/'test.sock'))
+    trials = []
+    for _ in range(3):
+        keys = []
+        line = b''
+        proc = subprocess.Popen([app/'Contents/MacOS/FullBleed', draft], env=env,
+                                stderr=subprocess.PIPE, bufsize=0)
+        try:
+            # Wait for the native callbacks so launch time cannot shift
+            # samples into the idle window. Include the initial dirty edit.
+            while select.select([proc.stderr], [], [], 12)[0]:
+                line = proc.stderr.readline()
+                if not line or line == b'TYPED\n':
+                    break
+                if line.startswith(b'KEY '):
+                    assert int(line.split()[1]) == len(keys)
+                    time.sleep(.05)
+                    keys.append(sample(proc.pid))
+            assert len(keys) == 60 and line == b'TYPED\n', 'incomplete native editing trial'
+            trials.append((median_row(keys), max(keys), measure(proc.pid)))
+            assert draft.read_text() == original
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=5)
+    print('Split, 60 native insertions per run, UI test executable')
+    print('Physical footprint, RSS, lifetime peak (decimal MB)')
+    for label, rows in zip(('Typing', 'Highest sampled footprint', 'Settled'), zip(*trials)):
+        print(f'{label} (median of three runs): {report(map(median, zip(*rows)))}')
+
+
 def benchmark(root, edits=False):
     info = plistlib.loads((binary.parents[1]/'Info.plist').read_bytes())
     print(f'{binary} {info["CFBundleShortVersionString"]} ({info["CFBundleVersion"]})')
@@ -114,7 +153,13 @@ def benchmark(root, edits=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--edits', action='store_true', help='measure a burst of edits in Split')
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument('--edits', action='store_true', help='measure a burst of CLI edits in Split')
+    workload.add_argument('--typing', action='store_true', help='measure native typing in Split')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir='.build') as tmp:
-        benchmark(Path(tmp).resolve(), args.edits)
+        root = Path(tmp).resolve()
+        if args.typing:
+            typing_benchmark(root)
+        else:
+            benchmark(root, args.edits)

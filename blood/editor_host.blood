@@ -58,7 +58,7 @@ pub fn make_editor(delegate:Cocoa,source:bool) -> Cocoa {
     }
 }
 
-@export("focusEditor")
+@export("fullbleed_focus_editor")
 pub fn focus_editor() {
     provide {Mac,Editor,EditorKit,EditorHost} {
         let e=Mac.views()

@@ -1,7 +1,30 @@
 namespace fullbleed
 
-// Keep the changing text in its own small backing store. The mode buttons,
-// tab strip and toolbar stay in the main pkg/ui scene.
+// Keep changing indicators in small backing stores so the first edit
+// doesn't need a new Metal frame just to add a dot to the title.
+priv fn update_modified(s:State,scene:ui.Scene<Action>) needs {Controls,Mac,Foundation,Typesetter,Editor,Canvas,Anchors} {
+    let session=Mac.session()
+    let key=ns("modified")
+    let existing=Foundation.get(session,key)
+    if s.starting || !s.doc.dirty {
+        if existing is .Some(view) {Controls.hide(view,true)}
+        return
+    }
+    let slot=scene.surface(2) ?? return
+    let field=existing ?? {
+        let view=Controls.label(Controls.fields(),ns("•"))
+        Controls.font(view,text_font(13.5,0.3,false,false))
+        Anchors.enable_layer(view,true)
+        Foundation.put(session,view,key)
+        Controls.add(Controls.content(Mac.desktop().window),view)
+        view
+    }
+    let r=slot.rect
+    Editor.text_color(field,tone("ink"))
+    Controls.set_frame(field,CocoaRect {x:r.x.to_f64(),y:(scene.vp().h-r.y-r.h).to_f64(),w:r.w.to_f64(),h:r.h.to_f64()})
+    Controls.hide(field,false)
+}
+
 priv fn stats_height(s:State) -> f32 {if s.stats {42.0} else {0.0}}
 
 priv fn stats_frame(s:State,width:f32) -> Option<ui.Rect> {

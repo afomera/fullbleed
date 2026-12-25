@@ -245,8 +245,11 @@ pub fn set_pane(side:Cocoa) {
 
 @export("fullbleed_scrolled")
 pub fn editor_scrolled(clip:Cocoa) {
-    provide {Mac,Foundation,Editor} {
+    provide {Mac,Foundation,Editor,EditorKit,Controls} {
         let e=Mac.views()
+        // Each text layer covers just its viewport, including during
+        // synchronized and programmatic scrolls.
+        EditorKit.invalidate(Controls.document(clip),true)
         if e.updating {return}
         update_chooser()
         if e.syncing || e.editor.raw==0 || e.reader.raw==0 || defaults_number(e.prefs,"sync")==0 {return}

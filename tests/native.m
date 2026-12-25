@@ -1,3 +1,4 @@
+#import <QuartzCore/QuartzCore.h>
 #include "controls.m"
 static Key testHost;
 static BOOL resizedBeforeShow;
@@ -51,6 +52,17 @@ static void findType(NSString *text){
 static void sidebarClick(int x,int y){
     blood_ui_post_event(testHost,4,0,x*16,y*16);
     blood_ui_post_event(testHost,5,0,x*16,y*16);
+}
+// Verify the actual backing image, including when restoring an offset
+// without a user-initiated scroll event.
+static BOOL viewportMatches(NSTextView *view){
+    CGImageRef image=(__bridge CGImageRef)view.layer.contents;
+    if(!image || CFGetTypeID(image)!=CGImageGetTypeID())return NO;
+    CGFloat z=view.window.backingScaleFactor;
+    CGRect visible=view.visibleRect, crop=view.layer.contentsRect;
+    CGFloat w=CGImageGetWidth(image),h=CGImageGetHeight(image);
+    return fabs(w-NSWidth(visible)*z)<2 && fabs(h-NSHeight(visible)*z)<2 &&
+        fabs(crop.origin.x*w+NSMinX(visible)*z)<1 && fabs(crop.origin.y*h+NSMinY(visible)*z)<1;
 }
 // Wait for the external capture process before changing mode. Image
 // conversion can outlast a frame when the machine is busy.
@@ -415,6 +427,7 @@ static void smoke(int step){
             CHECK([json(data(syntaxRuns(@":languages",@""))) count]>190,"grammars");
             SHOT("native-split");
             CHECK(sourceScroll.contentView.bounds.origin.y==0 && pageScroll.contentView.bounds.origin.y==0,"initial top margin");
+            CHECK(viewportMatches(sourceText) && viewportMatches(pageText),"each pane backs only the viewport");
             break;
         }
         case 1:
@@ -422,6 +435,7 @@ static void smoke(int step){
             break;
         case 2:
             CHECK([s hasPrefix:@"x#"],"typing");
+            CHECK(window.documentEdited && sessionState[@"modified"] && ![sessionState[@"modified"] isHidden],"first edit marks the document");
             CHECK([statistics.stringValue containsString:@"Ln 1, Col 2"],"typing updates the status bar");
             sourceText.selectedRange=NSMakeRange(4,0);
             step=429;break;
@@ -431,6 +445,7 @@ static void smoke(int step){
             ACT(@"undo");break;
         case 3:
             CHECK([s isEqual:original],"undo");
+            CHECK(!window.documentEdited && [sessionState[@"modified"] isHidden],"undo clears modified indicators");
             ACT(@"visual");break;
         case 4:{
             CHECK(visual() && pageText.editable && sourceScroll.hidden,"visual mode");
@@ -489,6 +504,7 @@ static void smoke(int step){
             CHECK(fabs(sourceScroll.contentView.bounds.origin.y-110)<3,"restore tab offset");
             CHECK(NSEqualRanges(sourceText.selectedRange,NSMakeRange(2,4)),"restore tab selection");
             CHECK(fabs(pageScroll.contentView.bounds.origin.y-64)<3,"restore independent preview offset");
+            CHECK(viewportMatches(sourceText) && viewportMatches(pageText),"restore both backing images at the new offsets");
             chooseLanguage([s rangeOfString:@"```blood"].location);
             step=259;break;
         }
@@ -1303,7 +1319,21 @@ static void smoke(int step){
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(step>=169?650:step>=84?1000:400)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{smoke(step+1);});
 }
 
+// Exercise real NSTextView insertion without posting system keyboard events.
+static void typingSample(int n){
+    if(!n)sourceText.selectedRange=NSMakeRange(30,0);
+    if(n==60){
+        if(!pageReady || ![pageText.string containsString:@"aaaaa aaaaa"] ||
+           ![mode isEqual:@"split"] || !viewportMatches(sourceText) || !viewportMatches(pageText))_exit(1);
+        fprintf(stderr,"TYPED\n");
+        return;
+    }
+    [sourceText insertText:n%6?@"a":@" " replacementRange:sourceText.selectedRange];
+    fprintf(stderr,"KEY %d\n",n);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{typingSample(n+1);});
+}
 void fullbleed_test_shown(void){
     fprintf(stderr,"WINDOW %ld\n",(long)window.windowNumber);
+    if(getenv("FULLBLEED_TEST_TYPING"))dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{typingSample(0);});
     if(getenv("FULLBLEED_SMOKE"))dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{smoke(0);});
 }

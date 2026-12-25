@@ -1,0 +1,71 @@
+namespace fullbleed
+
+// A changing TextKit display list keeps Core Animation's accelerated drawing
+// buffers resident. Rasterize the visible text at display scale instead.
+// NSTextView still draws the text, gutter, selection and input decorations.
+priv extern service TextLayer {
+    @objc("CGColorSpace") fn space(colors:Cocoa) -> u64
+    fn bitmap(data:u64,width:u64,height:u64,bits:u64,stride:u64,space:u64,format:u32) -> u64 = "CGBitmapContextCreate"
+    fn scale(ctx:u64,x:f64,y:f64) = "CGContextScaleCTM"
+    fn translate(ctx:u64,x:f64,y:f64) = "CGContextTranslateCTM"
+    fn image(ctx:u64) -> u64 = "CGBitmapContextCreateImage"
+    @objc("graphicsContextWithCGContext:flipped:") fn context(cls:Cocoa,ctx:u64,flipped:bool) -> Cocoa
+    @objc("drawRect:") fn draw(view:Cocoa,move rect:CocoaRect)
+    @objc("setContentsRect:") fn crop(layer:Cocoa,move rect:CocoaRect)
+    @objc("setContents:") fn contents(layer:Cocoa,image:u64)
+}
+
+// Round out to device pixels. A half-point scroll on Retina is a whole
+// pixel and must not shift the text relative to its insertion point.
+priv fn text_region(r:CocoaRect,z:f64) -> CocoaRect {
+    let x=(r.x*z).floor()
+    let y=(r.y*z).floor()
+    let w=((r.x+r.w)*z).ceil()-x
+    let h=((r.y+r.h)*z).ceil()-y
+    CocoaRect {x:x/z,y:y/z,w:w/z,h:h/z}
+}
+
+// The layer spans the whole document. Its contents rectangle uses the
+// bitmap as the unit square, so only the clipped viewport maps to [0,1].
+priv fn text_crop(bounds:CocoaRect,r:CocoaRect) -> CocoaRect {
+    CocoaRect {x:(bounds.x-r.x)/r.w,y:(bounds.y-r.y)/r.h,w:bounds.w/r.w,h:bounds.h/r.h}
+}
+
+@export("fullbleed_text_layer")
+pub fn text_layer(view:Cocoa) {
+    provide {TextLayer,Canvas,Bitmap,Controls,Anchors,Lifecycle,Pictures} {
+        let window=Controls.window(view) ?? return
+        let z=Controls.scale(window)
+        let visible=Canvas.visible(view)
+        if visible.w<=0.0 || visible.h<=0.0 || z<=0.0 {return}
+        let r=text_region(visible,z)
+        let space=TextLayer.space(Lifecycle.srgb(Lifecycle.spaces()))
+        // kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst
+        let ctx=TextLayer.bitmap(0,(r.w*z).round().to_u64(),(r.h*z).round().to_u64(),8,0,space,0x2002)
+        if ctx==0 {return}
+        TextLayer.scale(ctx,z,-z)
+        TextLayer.translate(ctx,-r.x,-(r.y+r.h))
+        let cls=Bitmap.graphics()
+        Bitmap.save(cls)
+        Bitmap.activate(cls,TextLayer.context(cls,ctx,true))
+        TextLayer.draw(view,r)
+        Bitmap.restore(cls)
+        let image=TextLayer.image(ctx)
+        Pictures.release(ctx)
+        if image==0 {return}
+        let layer=Anchors.layer(view)
+        TextLayer.crop(layer,text_crop(Canvas.bounds(view),r))
+        TextLayer.contents(layer,image)
+        Pictures.release(image)
+    }
+}
+
+test "text raster follows the Retina viewport even in a long unwrapped document" {
+    let v=CocoaRect {x:120.5,y:3840.5,w:600.0,h:720.0}
+    let r=text_region(v,2.0)
+    assert r.x==v.x && r.y==v.y && r.w==v.w && r.h==v.h
+    let c=text_crop(CocoaRect {w:1200.0,h:72000.0},r)
+    assert c.w==2.0 && c.h==100.0 && c.x== -120.5/600.0 && c.y== -3840.5/720.0
+    let integral=text_region(v,1.0)
+    assert integral.x==120.0 && integral.y==3840.0 && integral.w==601.0 && integral.h==721.0
+}
