@@ -159,7 +159,7 @@ priv fn render_detached(s:State,mut v:ui.View<Action>) {
     }
 }
 
-priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,ui.WindowHost} {
+priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {Mac,Foundation,Anchors,PickerHost,Controls,ui.WindowHost} {
     if s.detached.is_empty() {pane.close();return}
     let opening=!pane.is_open()
     let night=s.themes[s.theme].dark
@@ -168,12 +168,21 @@ priv fn pane_frame(mut s:State,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut
             .Standard {min_w_pt:320.0,min_h_pt:280.0,start_hidden:true})
         if !pane.is_open() {s.clicks.push(Action {op:"dock"});return}
         scene=ui.Scene.new<Action>(620.0,680.0)
-        Mac.pane_host(pane.host_handle())
+        prepare_pane(PickerHost.panel(pane.host_handle()),Mac.desktop().window,Mac.testing())
     }
     if redraw {let _=pane.set_theme(if night {.Dark} else {.Light});scene.invalidate()}
     let kind=scene.step_host_with(s,mut pane,render_detached)
     present_frame(mut pane,mut scene,kind)
-    if opening {pane.set_visible(true);Mac.focus_editor()}
+    if opening {
+        // AppKit may constrain a restored frame inside set_visible's zero-heap
+        // budget. Only register the window for live layout once its size settles.
+        let panel=PickerHost.panel(pane.host_handle())
+        resize_probe(panel)
+        pane.set_visible(true)
+        Mac.set_pane(Mac.desktop().side,panel.raw)
+        Mac.place_panes()
+        Mac.focus_editor()
+    }
     if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},render_detached,respond) {
         s.clicks.push(Action {op:"dock"})
     }

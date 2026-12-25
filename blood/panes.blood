@@ -179,17 +179,13 @@ pub fn layout_windows(window:Cocoa,panel_raw:u64,source:Cocoa,page:Cocoa,mode:Co
     }
 }
 
-@export("fullbleed_open_pane")
-pub fn open_pane(panel:Cocoa,window:Cocoa,testing:bool) {
-    provide {Controls,Foundation} {
-        if Controls.appearance(window) is .Some(theme) {Controls.theme(panel,theme)}
-        if testing {Controls.origin(panel,CocoaPoint {x:-5300.0,y:-3200.0})}
-        else {
-            let frame=Controls.frame(window)
-            Controls.origin(panel,CocoaPoint {x:frame.x+70.0,y:frame.y+35.0})
-            let _=Controls.autosave(panel,ns("FullBleedPane"))
-        }
-        place_panes()
+priv fn prepare_pane(panel:Cocoa,window:Cocoa,testing:bool) needs {Controls,Foundation} {
+    if Controls.appearance(window) is .Some(theme) {Controls.theme(panel,theme)}
+    if testing {Controls.origin(panel,CocoaPoint {x:-5300.0,y:-3200.0})}
+    else {
+        let frame=Controls.frame(window)
+        Controls.origin(panel,CocoaPoint {x:frame.x+70.0,y:frame.y+35.0})
+        let _=Controls.autosave(panel,ns("FullBleedPane"))
     }
 }
 

@@ -2,7 +2,7 @@ namespace fullbleed
 
 // Replaced by tests/settingsprobe.blood only in the disposable test build.
 priv fn launch_frame_probe(move frame:CocoaRect) -> CocoaRect {move frame}
-priv fn resize_probe() {}
+priv fn resize_probe(window:Cocoa) {}
 priv fn settings_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {}
 priv fn find_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {}
 priv fn language_probe(s:State,scene:ui.Scene<Action>) needs {Mac} {}

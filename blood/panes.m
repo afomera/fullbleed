@@ -9,14 +9,11 @@ static PaneGeometry geometry={.top=55,.ratio=50,.zoom=1};
 PaneGeometry fullbleed_geometry(void){return geometry;}
 void fullbleed_set_geometry(PaneGeometry frame){geometry=frame;}
 void fullbleed_set_slot(NSRect frame){geometry.slot=frame;}
-void fullbleed_set_pane(id side,id pane){detached=side;floating=pane;}
+void fullbleed_set_pane(id side,id pane){
+    detached=side;floating=pane;
+    if(testing && pane)fprintf(stderr,"PANE %ld\n",(long)floating.windowNumber);
+}
 extern void placePanes(void),setPane(id);
 #include "sidebar.m"
 #include "find.m"
 bool fullbleed_finding(void){return finding;}
-void fullbleed_pane_host(Key host){
-    extern void fullbleed_open_pane(id,id,bool);
-    floating=(__bridge NSWindow *)blood_mac_nswindow(host);
-    fullbleed_open_pane(floating,window,testing);
-    if(testing)fprintf(stderr,"PANE %ld\n",(long)floating.windowNumber);
-}

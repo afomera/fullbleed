@@ -18,10 +18,11 @@ priv fn constrain_window(window:Cocoa,move frame:CocoaRect) needs {Anchors} {
     Anchors.place(window,move frame,false)
 }
 
-priv fn resize_probe() needs {Mac,Foundation,Anchors} {
+priv fn resize_probe(window:Cocoa) needs {Mac,Foundation,Anchors} {
     if !resize_test() {return}
-    let window=Mac.desktop().window
     let frame=Mac.bounds(Mac.content(window))
+    // Simulate a short screen for both pop-outs, independent of the test Mac.
+    if window.raw!=Mac.desktop().window.raw {frame.h=521.0}
     frame.x=-4000.0
     frame.y=-4000.0
     constrain_window(window,move frame)

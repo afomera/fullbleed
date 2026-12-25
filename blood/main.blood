@@ -56,7 +56,6 @@ priv extern service Mac {
     fn start(host:u64,setup:Cocoa) = "fullbleed_start"
     fn picker_apply(language:[u8]) = "fullbleed_picker_apply"
     fn picker_host(host:u64) = "fullbleed_picker_host"
-    fn pane_host(host:u64) = "fullbleed_pane_host"
     fn settings_host(host:u64) -> u64 = "fullbleed_settings_host"
     fn session() -> Cocoa = "fullbleed_session"
     fn test_shown() = "fullbleed_test_shown"
@@ -588,7 +587,7 @@ priv fn run() -> u8 needs {
         pane_cursor(s,scene,mut win)
         find_frame(mut s,mut scene)
         if !shown {
-            resize_probe()
+            resize_probe(Mac.desktop().window)
             win.set_visible(true)
             show_application()
             shown=true

@@ -206,7 +206,7 @@ def run():
                             print('PASS — folder tree, outline and sizing')
                             return
                         if os.getenv('FULLBLEED_RESIZE_TEST'):
-                            print('PASS — toolbar resize')
+                            print('PASS — constrained launch, editor and preview pop-outs, live resize and docking')
                             return
                         if os.getenv('FULLBLEED_CALLOUT_TEST'):
                             print('PASS — native callouts')

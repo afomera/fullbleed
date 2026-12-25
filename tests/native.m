@@ -783,6 +783,23 @@ static void smoke(int step){
             ACT(@"larger");step=122;break;
         case 123:
             CHECK(fabs(firstCapitalTop(sourceText)-firstCapitalTop(pageText))<=1,"split top after zoom");
+            ACT(@"detachWrite");step=509;break;
+        case 510:
+            CHECK(floating && sourceScroll.window==floating && pageScroll.window==window,"editor popped out");
+            CHECK(NSHeight(floating.frame)==520 && NSEqualRects(sourceScroll.frame,floating.contentView.bounds),"editor fits adjusted pop-out");
+            [floating setContentSize:NSMakeSize(540,470)];break;
+        case 511:
+            CHECK(NSHeight(sourceScroll.frame)==470,"editor follows live resize");
+            ACT(@"dock");break;
+        case 512:
+            CHECK(!floating && sourceScroll.window==window,"editor docks");
+            ACT(@"detachRead");break;
+        case 513:
+            CHECK(floating && pageScroll.window==floating && sourceScroll.window==window,"preview popped out");
+            CHECK(NSHeight(floating.frame)==520 && NSEqualRects(pageScroll.frame,floating.contentView.bounds),"preview fits adjusted pop-out");
+            ACT(@"dock");break;
+        case 514:
+            CHECK(!floating && pageScroll.window==window,"preview docks");
             fprintf(stderr,"TEST PASS\n");return;
         case 95:{
             NSString *root=[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Writing"];
