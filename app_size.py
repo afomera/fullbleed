@@ -16,9 +16,8 @@ if len(sys.argv) > 2:
     name = f'FullBleed-{version}-arm64.dmg'
     if sys.argv[2] != name or not (Path('site/downloads') / name).is_file():
         raise SystemExit('Missing matching DMG')
-    html, links = re.subn(r'(?<=href="downloads/)FullBleed-[\d.]+-arm64\.dmg(?=")', name, html)
     html, labels = re.subn(r'(?<=<span data-version>)v[\d.]+(?=</span>)', 'v' + version, html)
-    if links != 2 or labels != 2:
-        raise SystemExit('Expected two versioned homepage downloads')
+    if labels != 2:
+        raise SystemExit('Expected two homepage version labels')
 print(f'{app} {size:,} bytes ({label})')
 page.write_text(html)

@@ -109,6 +109,9 @@ stage_download() {
   (cd "$folder" && shasum -a 256 -c "$dmg.sha256" && verify_disk)
   mkdir -p site/downloads
   cp "$folder/$dmg" "$folder/$dmg.sha256" site/downloads/
+  # GitHub's latest/download URL needs the same asset name on every release.
+  cp "$folder/$dmg" "$folder/FullBleed-arm64.dmg"
+  (cd "$folder" && shasum -a 256 FullBleed-arm64.dmg > FullBleed-arm64.dmg.sha256)
   python3 app_size.py "$folder/$app" "$dmg"
 }
 

@@ -108,5 +108,6 @@ site-card:
 site:
 	bash release/site.sh
 
-site-deploy: site
+site-deploy:
+	bash release/site.sh --check-live
 	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
