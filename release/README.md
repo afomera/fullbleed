@@ -16,6 +16,10 @@ NOTARY_TIMEOUT := 30m
 
 ## Prepare a release
 
+`make sign` and `make release` use Blood’s `--strip-blame` to reduce the installed size. Runtime checks still fire, but trap messages lose the function, file and line. Local builds, tests and `make dmg` previews keep these diagnostics.
+
+Run `make build-dist` to test the distribution binary with ad hoc signing at `.build/distribution/FullBleed.app`. It leaves the development app alone and skips Developer ID signing, notarization and publishing.
+
 1. Set `CFBundleShortVersionString` in `Info.plist` and increment `CFBundleVersion` for every new build. Keep the version in `blood/package.blood` and the server version in `blood/mcp.blood` in sync.
 2. To review the layout, run `make dmg`. Open the resulting ad hoc preview under `.build/preview.*`, then eject it. Finder may prompt for automation access. Layout coordinates are in `release/dmg.sh`. The checked-in TIFF contains 1× and 2× representations. To refresh the artwork after editing the cover or `release/installer.html`, install Chrome, run `npm ci --prefix launch`, then `make dmg-art`.
 3. Run `make release`. This runs tests, builds a separate app, signs it with Hardened Runtime and a secure timestamp, and sends it to Apple. After acceptance it staples the app, builds and signs the DMG, then submits and staples the DMG. It verifies both tickets, signatures, Gatekeeper assessments, the mounted app, and the Applications link. It stages the versioned DMG and SHA-256 file in `site/downloads/` and refreshes the homepage version and installed size.

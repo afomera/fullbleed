@@ -5,13 +5,19 @@ APP_FLAGS := $(RELEASE_FLAGS) --lto full
 APP ?= FullBleed.app
 GRAMMAR := blood/.blood/syntax/rules.h
 SYNTAX_TEST := .build/libfullbleed_syntax.dylib
-RES := $(APP)/Contents/Resources
-.PHONY: build run test smoke finder-test
-build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .build/ThirdParty.txt
+RES = $(APP)/Contents/Resources
+APP_RESOURCES := .build/icon-output/Assets.car icons/languages.json .build/ThirdParty.txt
+.PHONY: build build-dist run test smoke finder-test
+# Keep separate binaries so switching profiles never reuses the wrong diagnostics.
+build: .build/fullbleed $(APP_RESOURCES)
+build-dist: APP := .build/distribution/FullBleed.app
+build-dist: .build/fullbleed-dist $(APP_RESOURCES)
+
+build build-dist:
 	mkdir -p $(APP)/Contents/MacOS $(RES)
 	$(RM) $(RES)/Languages.deflate $(RES)/Welcome.md
 	cp Info.plist $(APP)/Contents/
-	cp .build/fullbleed $(APP)/Contents/MacOS/FullBleed.new
+	cp $< $(APP)/Contents/MacOS/FullBleed.new
 	mv $(APP)/Contents/MacOS/FullBleed.new $(APP)/Contents/MacOS/FullBleed
 	python3 extras/pack.py
 	cp .build/Licenses.zip .build/Languages.xz .build/Themes.xz .build/icon-output/Assets.car themes/*.json $(RES)/
@@ -19,7 +25,8 @@ build: .build/fullbleed .build/icon-output/Assets.car icons/languages.json .buil
 	codesign --force --sign - $(APP)
 	codesign --verify --strict $(APP)
 
-.build/fullbleed: blood/*.blood blood/package.lock blood/*.m Makefile $(GRAMMAR)
+.build/fullbleed-dist: override APP_FLAGS += --strip-blame
+.build/fullbleed .build/fullbleed-dist: blood/*.blood blood/package.lock blood/*.m Makefile $(GRAMMAR)
 	mkdir -p .build
 	cd blood && $(BLOOD) build $(APP_FLAGS) -o ../$@
 

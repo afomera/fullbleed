@@ -32,7 +32,7 @@ check_signature() {
 sign_app() {
   [[ ! -e $folder ]] || fail "$folder exists. Run make notarize to resume this exact build or increment CFBundleVersion for a new one."
   mkdir -p "$folder"
-  make build APP="$folder/$app"
+  make build-dist APP="$folder/$app"
   (
     cd "$folder"
     codesign --force --options runtime --timestamp --sign "$identity" "$app"
