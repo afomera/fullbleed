@@ -89,6 +89,16 @@ static void testSettings(NSString *op){
         settingsInput(@"setting",op,![preferences[op] boolValue],0);
     } else settingsInput(@"select",op,0,0);
 }
+static BOOL clickProperty(NSString *part){
+    NSUInteger index=[pageText.string rangeOfString:part].location;
+    if(index==NSNotFound)return NO;
+    NSLayoutManager *layout=pageText.layoutManager;
+    NSRect box=[layout boundingRectForGlyphRange:NSMakeRange([layout glyphIndexForCharacterAtIndex:index],1) inTextContainer:pageText.textContainer];
+    NSPoint origin=pageText.textContainerOrigin;
+    NSPoint pt=[pageText convertPoint:NSMakePoint(origin.x+NSMidX(box),origin.y+NSMidY(box)) toView:nil];
+    NSEvent *event=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:pt modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    return fullbleed_pointer(pageText,event,false,false);
+}
 static void cellReturn(NSTextView *view){
     [view keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagOption
         timestamp:0 windowNumber:window.windowNumber context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36]];
@@ -161,11 +171,15 @@ static void smoke(int step){
         case 384:{
             NSRange editLink=[pageText.string rangeOfString:@"Edit YAML"];
             CHECK(editLink.location!=NSNotFound,"visual metadata editor available");
-            hit([pageText.textStorage attribute:@"FBAction" atIndex:editLink.location effectiveRange:nil]);break;
+            CHECK(clickProperty(@"Edit YAML"),"Edit YAML button handles click");break;
         }
         case 385:{
             CHECK([pageText.string containsString:@"# keep this"] && [pageText.string containsString:@"Done"],"edit inline");
             CHECK(sourceText.selectedRange.location==4 && pageText.selectedRange.location==[pageText.string rangeOfString:@"title:"].location,"focus YAML after opening fence");
+            CHECK(!clickProperty(@"June"),"editable YAML passes clicks to TextKit");
+            NSUInteger june=[pageText.string rangeOfString:@"June"].location;
+            pageText.selectedRange=NSMakeRange(june+2,0);
+            CHECK(pageText.selectedRange.location==june+2 && sourceText.selectedRange.location==[s rangeOfString:@"June"].location+2,"YAML caret stays at clicked character");
             SHOT("properties-edit");
             [pageText insertText:@"River 🩸" replacementRange:[pageText.string rangeOfString:@"June"]];break;
         }
@@ -173,10 +187,16 @@ static void smoke(int step){
             CHECK([s isEqual:[original stringByReplacingOccurrencesOfString:@"June" withString:@"River 🩸"]],"only changed property updated");
             hit([pageText.textStorage attribute:@"FBAction" atIndex:[pageText.string rangeOfString:@"Done"].location effectiveRange:nil]);break;
         }
-        case 387:
+        case 387:{
             CHECK([pageText.string containsString:@"River 🩸"] && ![pageText.string containsString:@"keep this"],"refresh property tree");
+            pageText.selectedRange=NSMakeRange([pageText.string rangeOfString:@"morning"].location+2,0);
+            NSRange writing=pageText.selectedRange,raw=sourceText.selectedRange;
+            CHECK(clickProperty(@"River") && clickProperty(@"authors") && clickProperty(@"Sky"),"summary consumes clicks on keys and values");
+            CHECK(NSEqualRanges(writing,pageText.selectedRange) && NSEqualRanges(raw,sourceText.selectedRange),"summary leaves writing cursor in place");
+            CHECK([pageText.textStorage attribute:@"FBReadOnly" atIndex:[pageText.string rangeOfString:@"Sky"].location effectiveRange:nil] && !clickProperty(@"morning"),"only the summary is read-only");
             SHOT("properties-visual");
             ACT(@"undo");break;
+        }
         case 388:
             CHECK([s isEqual:original],"undo front matter edit");
             [pageText insertText:@"dawn" replacementRange:[pageText.string rangeOfString:@"morning"]];break;

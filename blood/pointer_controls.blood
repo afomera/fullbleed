@@ -25,6 +25,19 @@ pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
         let point=PointerControls.local(view,PointerControls.location(event),0)
         let raw=preview_hit(view,point)
         let hit:Option<Cocoa> =if raw==0 {.None} else {.Some(Cocoa {raw})}
+        // Let real controls win. Plain clicks in the summary must never be
+        // round-tripped through the zero-length source spans of generated rows.
+        if hit.is_none() {
+            let storage=Typesetter.storage(view)
+            if Canvas.length(storage)>0 {
+                if Canvas.attribute(storage,ns("FBReadOnly"),0,0) is .Some(locked) {
+                    if PointerControls.insertion(view,point)<PointerControls.range(locked).length {
+                        if cursor {PointerControls.cursor(Typesetter.arrow(Typesetter.cursors()))}
+                        return true
+                    }
+                }
+            }
+        }
         if cursor {
             let cls=PointerControls.cursors()
             PointerControls.cursor(if hit.is_some() {PointerControls.hand(cls)} else {PointerControls.beam(cls)})

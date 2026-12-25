@@ -86,6 +86,7 @@ priv extern service Typesetter {
     @objc("mutableCopy") fn mutable_copy(obj:Cocoa) -> Cocoa
     @objc_class("NSCursor") fn cursors() -> Cocoa
     @objc("pointingHandCursor") fn hand(cls:Cocoa) -> Cocoa
+    @objc("arrowCursor") fn arrow(cls:Cocoa) -> Cocoa
     fn keycap(label:Cocoa,attrs:Cocoa,width:f64,y:f64) -> Cocoa = "fullbleed_keycap"
     fn mapping(spans:Cocoa,fences:Cocoa) = "fullbleed_mapping"
 }
@@ -336,8 +337,9 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
     let pos:u64=0
     let start:u64=0
     let yaml_start:u64=0
+    let yaml_display:u64=0
     for r in p.runs {
-        if r.kind=="yaml" {yaml_start=pos}
+        if r.kind=="yaml" {yaml_start=pos;yaml_display=start}
         let raw=CocoaRange {start:pos,length:r.n}
         let opening=r.kind=="language" && pos==header
         if (r.kind=="editProperties" && !visual) || (editing && (r.kind=="propertyKey" || r.kind=="propertyValue" || r.kind=="propertyGap")) {
@@ -356,6 +358,11 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
         }
         let end=Canvas.length(shown)
         if visual && r.kind=="propertyEnd" {
+            // The summary and its header are generated labels. Keep the actual
+            // YAML body (including its final insertion point) editable on demand.
+            let locked=CocoaRange {length:if editing {yaml_display} else {end}}
+            Typesetter.attribute(shown,ns("FBReadOnly"),object_range(locked),locked)
+            Typesetter.attribute(shown,Typesetter.keys().cursor,Typesetter.arrow(Typesetter.cursors()),locked)
             let first=CocoaRange {length:1}
             Typesetter.attribute(shown,ns("FBProperties"),object_range(CocoaRange {length:pos+r.n}),first)
             if editing {

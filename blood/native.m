@@ -59,6 +59,11 @@ extern bool fullbleed_source_return(id,bool,const Key *,size_t);
     if(self.resizing)return NO;
     return [super scrollRectToVisible:rect];
 }
+- (BOOL)shouldDrawInsertionPoint {
+    NSUInteger i=self.selectedRange.location;
+    if(!self.source && i<self.textStorage.length && [self.textStorage attribute:@"FBReadOnly" atIndex:i effectiveRange:nil])return NO;
+    return [super shouldDrawInsertionPoint];
+}
 - (void)keyDown:(NSEvent *)event{
     if(quickKey(event))return;
     if((event.keyCode==36 || event.keyCode==76) && (event.modifierFlags & (NSEventModifierFlagOption|NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagShift))==NSEventModifierFlagOption &&

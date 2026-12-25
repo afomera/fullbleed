@@ -29,7 +29,7 @@ Package {
             "addObserver:selector:name:object:", "addSubview:",
             "addTemporaryAttribute:value:forCharacterRange:", "addTrackingArea:", "allValues",
             "alloc", "appearance", "appearanceNamed:", "appendAttributedString:", "appendData:",
-            "applicationIconImage", "arguments", "array", "arrayWithObject:", "attachedSheet",
+            "applicationIconImage", "arguments", "array", "arrayWithObject:", "arrowCursor", "attachedSheet",
             "attribute:atIndex:effectiveRange:", "attributedString",
             "attributedStringWithAttachment:", "autorelease", "backgroundColor",
             "backingScaleFactor", "beginEditing", "beginUndoGrouping",
