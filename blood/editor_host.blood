@@ -132,7 +132,11 @@ pub fn forget_editor(tab:u64) {
 }
 
 priv fn editor_apply(change:Change) needs {Mac,Foundation} {
-    Mac.editor_event(ns("edit"),CocoaRange {start:change.start,length:change.length},
+    apply_change("edit",change)
+}
+
+priv fn apply_change(operation:str,change:Change) needs {Mac,Foundation} {
+    Mac.editor_event(ns(operation),CocoaRange {start:change.start,length:change.length},
         ns(change.text).raw,CocoaRange {start:change.caret,length:change.selected})
 }
 

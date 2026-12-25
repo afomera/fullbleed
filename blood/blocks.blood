@@ -52,6 +52,8 @@ priv struct RunAction {
 
 priv fn run_action(r:Run,run:u64,start:u64) -> Option<RunAction> {
     let kind=r.kind
+    if kind=="properties" {return .Some(RunAction {run,kind:"details",start})}
+    if kind=="editProperties" {return .Some(RunAction {run,kind:"editProperties",start})}
     if kind=="task" && r.n>=5 {
         return .Some(RunAction {run,kind:"task",start:start+3,arg:if r.arg=="yes" {" "} else {"x"}})
     }
@@ -131,6 +133,16 @@ priv fn block_layout(mut runs:Vec<Run>) -> BlockLayout {
         if runs[i].folded {continue}
         if run_action(runs[i],i,start) is .Some(action) {layout.actions.push(move action)}
         let kind=runs[i].kind
+        if kind=="properties" {
+            layout.paragraphs.push(Paragraph {first:i,end:i+2,head:39,hanging:39,before:10,after:8})
+        } else if kind=="propertyKey" || kind=="yaml" {
+            let indent=18+16*(std.num.parse_u64(runs[i].arg) ?? 0)
+            layout.paragraphs.push(Paragraph {first:i,end:if kind=="yaml" {i+1} else {i+2},
+                head:indent,hanging:indent+12,tail:12,after:5,
+                before:if i>0 && runs[i-1].kind=="propertyGap" && runs[i-1].arg=="record" {7} else {0}})
+        } else if kind=="propertyEnd" {
+            layout.cards.push(BlockCard {first:0,end:i+1,symbol:"list.bullet",alert:"Properties",tone:"muted",top:10,bottom:8})
+        }
         if kind=="table" || kind=="row" {
             if kind=="table" {alignment=runs[i].arg.clone();row=0}
             cell=i+1

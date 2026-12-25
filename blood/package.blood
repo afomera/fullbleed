@@ -161,5 +161,5 @@ Package {
         }
     }}
     toolchain: "0.0.22"
-    deps: [Dep { name: "regex", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    deps: [Dep { name: "regex", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "yaml", source: .Blood }]
 }

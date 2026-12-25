@@ -89,6 +89,10 @@ static void testSettings(NSString *op){
         settingsInput(@"setting",op,![preferences[op] boolValue],0);
     } else settingsInput(@"select",op,0,0);
 }
+static void cellReturn(NSTextView *view){
+    [view keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagOption
+        timestamp:0 windowNumber:window.windowNumber context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36]];
+}
 static void languageKey(NSString *text,NSUInteger code){
     for(NSUInteger i=0;i<text.length;i++){
         NSString *key=[text substringWithRange:NSMakeRange(i,1)];
@@ -121,6 +125,8 @@ static void smoke(int step){
     static NSSize size;
     if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
     else if(!step && getenv("FULLBLEED_CALLOUT_TEST")){ACT(@"newTab");step=61;}
+    else if(!step && getenv("FULLBLEED_TABLE_TEST"))step=359;
+    else if(!step && getenv("FULLBLEED_PROPERTIES_TEST")){ACT(@"visual");ACT(@"properties");step=378;}
     else if(!step && getenv("FULLBLEED_RENDER_TEST"))step=136;
     else if(!step && getenv("FULLBLEED_IMAGE_TEST"))step=239;
     else if(!step && getenv("FULLBLEED_SYNTAX_TEST"))step=123;
@@ -132,6 +138,178 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_SIDEBAR_TEST"))step=94;
     else if(!step && getenv("FULLBLEED_RESIZE_TEST"))step=83;
     else switch(step){
+        case 379:
+            CHECK([s hasPrefix:@"---\ntitle: \"\"\n---\n\n"] && [pageText.string containsString:@"Done"] && sourceText.selectedRange.location==12,"create front matter in Visual");
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:[pageText.string rangeOfString:@"Done"].location effectiveRange:nil]);break;
+        case 380:
+            original=@"---\ntitle: \"Field Notes\" # keep this\npublished: true\nauthors:\n  - name: June\n    role: Editor\n  - name: Sky\n    role: Writer\nproject:\n  release: 0.2.0\n  tags: [macOS, Markdown]\n---\n\n# Field Notes\n\nA quiet morning by the lake.";
+            insertAt(NSMakeRange(0,s.length),original);ACT(@"read");break;
+        case 381:{
+            NSString *page=pageText.string;
+            CHECK([page containsString:@"Properties"] && [page containsString:@"June"] && [page containsString:@"Sky"] && [page containsString:@"Markdown"],"nested properties in Preview");
+            CHECK(![page containsString:@"Edit YAML"] && ![page containsString:@"keep this"],"read only Preview");
+            CHECK(![page containsString:@"\n1."] && ![page containsString:@"\n2."],"unnumbered property lists");
+            SHOT("properties-preview");break;
+        }
+        case 382:{
+            NSString *page=pageText.string;
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:[page rangeOfString:@"Properties"].location effectiveRange:nil]);break;
+        }
+        case 383:
+            CHECK(![pageText.string containsString:@"June"] && [pageText.string containsString:@"morning"] && [s isEqual:original],"collapse properties");
+            ACT(@"visual");break;
+        case 384:{
+            NSRange editLink=[pageText.string rangeOfString:@"Edit YAML"];
+            CHECK(editLink.location!=NSNotFound,"visual metadata editor available");
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:editLink.location effectiveRange:nil]);break;
+        }
+        case 385:{
+            CHECK([pageText.string containsString:@"# keep this"] && [pageText.string containsString:@"Done"],"edit inline");
+            CHECK(sourceText.selectedRange.location==4 && pageText.selectedRange.location==[pageText.string rangeOfString:@"title:"].location,"focus YAML after opening fence");
+            SHOT("properties-edit");
+            [pageText insertText:@"River 🩸" replacementRange:[pageText.string rangeOfString:@"June"]];break;
+        }
+        case 386:{
+            CHECK([s isEqual:[original stringByReplacingOccurrencesOfString:@"June" withString:@"River 🩸"]],"only changed property updated");
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:[pageText.string rangeOfString:@"Done"].location effectiveRange:nil]);break;
+        }
+        case 387:
+            CHECK([pageText.string containsString:@"River 🩸"] && ![pageText.string containsString:@"keep this"],"refresh property tree");
+            SHOT("properties-visual");
+            ACT(@"undo");break;
+        case 388:
+            CHECK([s isEqual:original],"undo front matter edit");
+            [pageText insertText:@"dawn" replacementRange:[pageText.string rangeOfString:@"morning"]];break;
+        case 389:
+            CHECK([s isEqual:[original stringByReplacingOccurrencesOfString:@"morning" withString:@"dawn"]],"body mapping after YAML");
+            ACT(@"properties");break;
+        case 390:
+            CHECK([pageText.string containsString:@"Done"] && sourceText.selectedRange.location==4 && [s containsString:@"dawn"],"reopen existing properties");
+            [pageText insertText:@"# New" replacementRange:NSMakeRange(0,pageText.string.length)];break;
+        case 391:
+            CHECK([s isEqual:@"# New"],"replace entire document with properties");
+            ACT(@"undo");break;
+        case 392:
+            CHECK([s isEqual:[original stringByReplacingOccurrencesOfString:@"morning" withString:@"dawn"]],"undo replacement restores properties");
+            insertAt(NSMakeRange(0,s.length),@"# Notes 🩸\n\n");ACT(@"write");break;
+        case 393:
+            [sourceText insertText:@"/" replacementRange:NSMakeRange(s.length,0)];break;
+        case 394:
+            [sourceText insertText:@"frontmatter" replacementRange:sourceText.selectedRange];break;
+        case 395:
+            CHECK([json(data(quick))[@"first"] isEqual:@"properties"],"frontmatter alias");
+            fullbleed_slash_event(false,36,0,0);break;
+        case 396:
+            CHECK([s isEqual:@"---\ntitle: \"\"\n---\n\n# Notes 🩸\n\n"] && sourceText.selectedRange.location==12,"Source creates YAML at the top");
+            ACT(@"undo");break;
+        case 397:
+            CHECK([s isEqual:@"# Notes 🩸\n\n/frontmatter"],"one undo restores command and body");
+            insertAt(NSMakeRange(0,s.length),@"");ACT(@"visual");break;
+        case 398:
+            [pageText insertText:@"/" replacementRange:pageText.selectedRange];break;
+        case 399:
+            [pageText insertText:@"properties" replacementRange:pageText.selectedRange];step=419;break;
+        case 420:
+            CHECK([json(data(quick))[@"first"] isEqual:@"properties"],"properties in Visual");
+            SHOT("properties-menu");break;
+        case 421:fullbleed_slash_event(false,36,0,0);break;
+        case 422:
+            CHECK([s isEqual:@"---\ntitle: \"\"\n---\n\n"] && [pageText.string containsString:@"Done"],"Visual creates inline editor");
+            [pageText insertText:@"First draft" replacementRange:pageText.selectedRange];break;
+        case 423:
+            CHECK([s containsString:@"title: \"First draft\""],"type into title directly");
+            hit([pageText.textStorage attribute:@"FBAction" atIndex:[pageText.string rangeOfString:@"Done"].location effectiveRange:nil]);break;
+        case 424:
+            original=s.copy;
+            [pageText insertText:@"/" replacementRange:NSMakeRange(pageText.string.length,0)];break;
+        case 425:
+            [pageText insertText:@"frontmatter" replacementRange:pageText.selectedRange];break;
+        case 426:fullbleed_slash_event(false,36,0,0);break;
+        case 427:
+            CHECK([s isEqual:original] && [pageText.string containsString:@"Done"] && sourceText.selectedRange.location==4,"existing properties reopen without duplication");
+            fprintf(stderr,"TEST PASS\n");return;
+        case 360:
+            original=@"Before 🩸\n\n|Item|Cost|\n|---|---:|\n|Tea|12|\n\nAfter";
+            insertAt(NSMakeRange(0,s.length),original);ACT(@"split");break;
+        case 361:
+            CHECK(![preferences[@"align_tables"] boolValue],"auto alignment is opt in");
+            sourceText.selectedRange=NSMakeRange([s rangeOfString:@"Tea"].location+1,0);
+            cellReturn(sourceText);break;
+        case 362:{
+            CHECK([s containsString:@"|T<br>ea|12|"] && sourceText.selectedRange.location==[s rangeOfString:@"ea|"].location,"source cell break and caret");
+            NSUInteger a=[pageText.string rangeOfString:@"T\u2028ea"].location;
+            CHECK(a!=NSNotFound,"soft line break");
+            NSParagraphStyle *before=[pageText.textStorage attribute:NSParagraphStyleAttributeName atIndex:a effectiveRange:nil];
+            NSParagraphStyle *after=[pageText.textStorage attribute:NSParagraphStyleAttributeName atIndex:a+2 effectiveRange:nil];
+            CHECK(before.textBlocks.count==1 && before.textBlocks.firstObject==after.textBlocks.firstObject,"one native table cell");
+            ACT(@"undo");break;
+        }
+        case 363:
+            CHECK([s isEqual:original],"undo break");
+            sourceText.selectedRange=[s rangeOfString:@"Tea"];ACT(@"formatTable");break;
+        case 364:
+            CHECK([s containsString:@"| Tea  | 12   |"] && NSEqualRanges(sourceText.selectedRange,[s rangeOfString:@"Tea"]),"align source and retain selection");
+            ACT(@"undo");ACT(@"visual");break;
+        case 365:
+            CHECK([s isEqual:original] && visual(),"undo alignment");
+            pageText.selectedRange=NSMakeRange(NSMaxRange([pageText.string rangeOfString:@"Cost"]),0);
+            cellReturn(pageText);break;
+        case 366:
+            CHECK([s containsString:@"|Item|Cost<br>|"],"visual last header cell");
+            [pageText insertText:@"USD" replacementRange:pageText.selectedRange];break;
+        case 367:
+            CHECK([s containsString:@"|Item|Cost<br>USD|"],"visual typing after break");
+            ACT(@"formatTable");break;
+        case 368:
+            CHECK([s containsString:@"| Item | Cost<br>USD |"],"visual format command");
+            testSettings(@"open");break;
+        case 369:settingsInput(@"setting",@"align_tables",1,0);break;
+        case 370:
+            CHECK([preferences[@"align_tables"] boolValue],"enable automatic alignment");
+            testSettings(@"close");ACT(@"write");break;
+        case 371:
+            sourceText.selectedRange=[s rangeOfString:@"Tea"];
+            [sourceText insertText:@"Peppermint" replacementRange:sourceText.selectedRange];break;
+        case 372:
+            CHECK([s containsString:@"| Item |"],"no alignment during typing");
+            sourceText.selectedRange=[s rangeOfString:@"Cost"];break;
+        case 373:
+            CHECK([s containsString:@"| Item |"],"no alignment within table");
+            sourceText.selectedRange=[s rangeOfString:@"After"];break;
+        case 374:
+            CHECK([s containsString:@"| Item       |"] && NSEqualRanges(sourceText.selectedRange,[s rangeOfString:@"After"]),"align on exit and retain next selection");
+            ACT(@"undo");break;
+        case 375:
+            CHECK([s containsString:@"| Item |"] && [s containsString:@"Peppermint"],"undo automatic alignment independently");
+            ACT(@"visual");break;
+        case 376:
+            pageText.selectedRange=[pageText.string rangeOfString:@"Peppermint"];
+            [pageText insertText:@"Coffee" replacementRange:pageText.selectedRange];break;
+        case 377:
+            CHECK([s containsString:@"| Item |"] && [s containsString:@"Coffee"],"visual stays put while editing");
+            pageText.selectedRange=[pageText.string rangeOfString:@"Before"];break;
+        case 378:
+            CHECK([s containsString:@"| Item   |"] && NSEqualRanges(sourceText.selectedRange,[s rangeOfString:@"Before"]),"visual exit upwards");
+            original=@"# Field notes\n\n| Trail |Length| Guide | Status |\n|---|---:|---|:---:|\n|Cedar Loop| 3 km| June |Open|\n| Ponderosa Ridge|12 km| Sky|Open |\n|Mirror Lake | 8 km|River| Closed|\n\n## Trail conditions\n\nPack water and check the forecast before setting out.";
+            insertAt(NSMakeRange(0,s.length),original);ACT(@"split");step=399;break;
+        case 400:sourceText.selectedRange=NSMakeRange([s rangeOfString:@"June"].location,0);break;
+        case 401:SHOT("trail-before");break;
+        case 402:ACT(@"formatTable");break;
+        case 403:
+            CHECK([s containsString:@"| Cedar Loop      |"],"longest row determines width");
+            SHOT("trail-after");break;
+        case 404:
+            sourceText.selectedRange=NSMakeRange(NSMaxRange([s rangeOfString:@"June"]),0);
+            cellReturn(sourceText);break;
+        case 405:[sourceText insertText:@"Alex" replacementRange:sourceText.selectedRange];break;
+        case 406:
+            CHECK([s containsString:@"June<br>Alex"] && [pageText.string containsString:@"June\u2028Alex"],"two guides within one cell");
+            sourceText.selectedRange=[s rangeOfString:@"Trail conditions"];break;
+        case 407:
+            CHECK([s containsString:@"| Guide        |"],"align the expanded cell on exit");
+            SHOT("trail-break");break;
+        case 408:
+            fprintf(stderr,"TEST PASS\n");return;
         case 0:{
             original=s.copy;
             CHECK([s hasPrefix:@"# Editor test"],"startup");
@@ -896,6 +1074,20 @@ static void smoke(int step){
         }
         case 217:
             CHECK([palette[@"name"] isEqual:@"Light"] && [preferences[@"dark_theme"] isEqual:@"Dracula"],"missing theme falls back independently");
+            NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+            testTheme(@"Tokyo Night");step=409;break;
+        case 410:{
+            NSArray *available=[fullbleed_local_themes() filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"name != %@",@"Tokyo Night"]];
+            enqueue(@{@"op":@"theme",@"text":appearance,@"themes":available,@"dark":@YES});break;
+        }
+        case 411:
+            CHECK([appearance isEqual:@"Tokyo Night"] && [palette[@"name"] isEqual:@"Dracula"],"retain unavailable fixed theme");
+            SHOT("settings-fallback");break;
+        case 412:testTheme(appearance);break;
+        case 413:
+            CHECK([palette[@"name"] isEqual:@"Tokyo Night"] && [s isEqual:original],"restore fixed theme after reload");
+            SHOT("settings-recovered");break;
+        case 414:
             fprintf(stderr,"TEST PASS\n");return;
         case 170:
             CHECK(onSettingsPage(@"General"),"open General");

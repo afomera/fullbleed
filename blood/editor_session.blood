@@ -102,6 +102,11 @@ pub fn format_active(command:[u8]) {
         let e=Mac.views()
         let r=Mac.selection(e.source)
         let body=cocoa_text(EditorKit.string(e.source))
+        if e.visual {
+            if front_matter(body) is .Some(meta) {
+                if r.start<units(body[0..meta.after]) {return}
+            }
+        }
         if format_edit(body,r.start,r.length,op,"",false,0,0) is .Some(plan) {editor_apply(plan)}
     }
 }

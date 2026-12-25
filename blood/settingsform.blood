@@ -63,7 +63,8 @@ priv fn settings_rows(page:str,c:SettingsContext) -> Vec<SettingRow> {
             setting_switch("code_numbers","Show line numbers in code blocks",p.code_numbers),
             setting_switch("wrap","Wrap long lines",p.wrap),
             setting_switch("current","Highlight the current line",p.current),
-            setting_switch("slash","Enable slash commands in Source and Visual",p.slash)
+            setting_switch("slash","Enable slash commands in Source and Visual",p.slash),
+            setting_switch("align_tables","Automatically align Markdown tables",p.align_tables)
         ]
     }
     if page=="Panes" {
@@ -128,6 +129,7 @@ priv fn change_setting(c:SettingsContext,key:str,n:u64) -> Option<SettingsChange
     else if key=="code_numbers" {p.code_numbers=n==1}
     else if key=="current" {p.current=n==1}
     else if key=="wrap" {p.wrap=n==1}
+    else if key=="align_tables" {p.align_tables=n==1}
     else if key=="slash" {p.slash=n==1}
     else if key=="start_screen" {p.start_screen=n==1}
     else if key=="remote_images" {p.remote_images=n==1}

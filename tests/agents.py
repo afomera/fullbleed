@@ -141,6 +141,17 @@ with editor(2) as (cli,env,program):
         assert (state['appearance'],state['light'],state['dark'])==('System','Meadow','Dusk'),state
         assert result(call('theme_use',name='Dracula'))['appearance']=='Dracula'
         assert cli('themes')['active']=='Dracula'
+        folder=Path(env['FULLBLEED_SOCKET']).parent/'TestThemes'
+        theme=next(f for f in folder.glob('*.json') if json.loads(f.read_text())['name']=='Dracula')
+        theme_bytes=theme.read_bytes()
+        theme.write_text('{')
+        # Creating a theme reloads the library without explicitly changing the selection.
+        cli('theme-create','--base','Light','--name','Temporary')
+        fallback=cli('themes')
+        assert fallback['appearance']=='Dracula' and fallback['active'] in ('Meadow','Dusk'), fallback
+        theme.write_bytes(theme_bytes)
+        cli('theme-create','--base','Light','--name','Recovered')
+        assert cli('themes')['active']=='Dracula'
         assert cli('theme-pair','--light','GitHub Light','--dark','Nord')['light']=='GitHub Light'
         assert cli('theme-use','--name','Dark')['appearance']=='Dark'
         assert cli('read')==original

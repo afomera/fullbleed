@@ -16,7 +16,7 @@ priv struct AppearanceState {
 priv fn appearance_selection(s:State) -> Option<ThemeSelection> {
     if s.theme>=s.themes.len() {return .None}
     let t=s.themes[s.theme]
-    theme_selection(s.themes,s.prefs.light_theme,s.prefs.dark_theme,if s.system {"System"} else {t.name.clone()},t.dark)
+    theme_selection(s.themes,s.prefs.light_theme,s.prefs.dark_theme,if s.appearance=="System" {"System"} else {t.name.clone()},t.dark)
 }
 priv fn appearance_choices(s:State,pair:Vec<Theme>,night:bool) -> ThemeChoices {
     let partner=matching_theme(s.palettes,s.families,pair[if night {0u64} else {1u64}])
@@ -95,7 +95,7 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,Foundation,std.sys.Fs
         s.builder.group=a.index
         s.builder.picking=.None
     } else if op=="appearance:pair" {
-        s.builder.pair=.Some(!appearance_assign(s.builder,s.system))
+        s.builder.pair=.Some(!appearance_assign(s.builder,s.appearance=="System"))
     } else if op=="appearance:review" {
         s.builder.review=!s.builder.review
     } else if op=="appearance:pick" && a.index<s.builder.values.len() {
@@ -109,7 +109,7 @@ priv fn appearance_action(mut s:State,a:Action) needs {Mac,Foundation,std.sys.Fs
         let snapshot=theme_snapshot() ?? return
         s.builder.error=save_palette(theme_library(snapshot.local,snapshot.stock),model.draft,name)
         if !s.builder.error.is_empty() {return}
-        if appearance_assign(s.builder,s.system) {choose_variant(s,name,model.draft.dark)}
+        if appearance_assign(s.builder,s.appearance=="System") {choose_variant(s,name,model.draft.dark)}
         else {Mac.load_theme(name)}
         s.builder=AppearanceState {}
     } else if s.builder.picking is .Some(i) {

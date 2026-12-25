@@ -48,6 +48,9 @@ priv fn appearance_library(mut v:ui.View<Action>,s:State,t:Theme,w:f32,selection
         }
     }
     label(mut v,"libraryHeading","Theme library",2.0,108.0,w,26.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+    if s.appearance!="System" && s.appearance!=t.name {
+        label(mut v,"missingTheme","Couldn’t load “${s.appearance}”. Try Reload.",124.0,108.0,w-126.0,26.0,12.0,t.muted,ui.FACE_REGULAR)
+    }
     fill(mut v,"libraryPanel",0.0,138.0,w,48.0,t.panel,9.0)
     settings_menu(mut v,t,"theme",selection.themeList,selected,12.0,148.0,w-270.0,Action {op:"appearance:choose"})
     settings_button(mut v,t,"browse","Browse ↗",w-250.0,148.0,86.0,true,Action {op:"appearance:browse"})
@@ -186,7 +189,7 @@ priv fn appearance_page(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
     fill(mut v,"seam",12.0,y+37.0,w-24.0,1.0,t.line,0.0)
     label(mut v,"nameLabel","Name",12.0,y+49.0,43.0,28.0,12.0,t.ink,ui.FACE_MEDIUM)
     appearance_field(mut v,t,"title","Theme name",b.name,56.0,y+49.0,w-316.0,0,true)
-    let on=appearance_assign(b,s.system)
+    let on=appearance_assign(b,s.appearance=="System")
     v.stack("pair",at(w-254.0,y+49.0,158.0,28.0)) {mut v =>
         let st=v.style(ui.Style {font:ui.Font.sized(12.0,ui.FACE_MEDIUM),pad:ui.Insets {left:24.0,top:6.0,bottom:6.0},
             bg:.Some(ui.Color.clear()),hover_bg:.Some(color(t.hover)),color:.Some(color(t.ink)),radius:6.0})

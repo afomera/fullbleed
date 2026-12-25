@@ -25,7 +25,7 @@ priv fn table_alignment(separator:str) -> str {
 }
 
 priv fn source_tone(r:Run) -> str {
-    if r.kind=="comment" {return "muted"}
+    if r.kind=="comment" || r.kind=="properties" || r.kind=="propertyEnd" {return "muted"}
     if r.kind=="alert" {return r.tone.clone()}
     if r.size>16 {return "accent"}
     if r.bold || r.italic || r.kind=="language" {return "violet"}
@@ -34,7 +34,9 @@ priv fn source_tone(r:Run) -> str {
 }
 
 priv fn document_page(d:Document) -> Page {
-    let p=typeset(d.source,d.generation)
+    let p=typeset_mode(d.source,d.generation,d.editing_properties)
+    let closed=d.disclosures.contains(0)
+    p.editing_properties=d.editing_properties && !closed
     let offset:u64=0
     let depth:u64=0
     let alert=""
@@ -43,6 +45,9 @@ priv fn document_page(d:Document) -> Page {
         let start=offset
         offset+=r.n
         r.folded=depth>0
+        if r.kind=="properties" {r.text=if closed {"▸  Properties"} else {"▾  Properties"}}
+        if r.kind=="editProperties" && p.editing_properties {r.text="     Done"}
+        if r.kind=="yaml" || (r.kind.starts_with("property") && r.kind!="propertyEnd") {r.folded=closed}
         if r.kind=="details" {
             let open=(!r.arg.is_empty())!=d.disclosures.contains(start)
             r.text=if open {"▾  ${r.text}"} else {"▸  ${r.text}"}

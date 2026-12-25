@@ -259,7 +259,13 @@ priv fn route_slash(point:bool,key:u64,x:f64,y:f64) -> bool needs {Foundation,Pi
     if step.op=="leave" {return false}
     if step.op=="dismiss" {return true}
     if step.op=="fence" {select_language_at(state.start,units(line))}
-    else {
+    else if step.op=="properties" {
+        let cmd=host_command("properties")
+        put_number(cmd,"generation",Mac.views().tab)
+        put_number(cmd,"line",state.start)
+        Foundation.put(cmd,ns(line),ns("text"))
+        Mac.enqueue(cmd)
+    } else {
         let body=cocoa_text(TextControls.string(c.source))
         let change=format_edit(body,state.start,units(line),step.op,"",true,state.popup.cols,state.popup.rows) ?? return true
         editor_apply(change)

@@ -2,7 +2,7 @@ namespace fullbleed
 
 priv fn settings_context(s:State) -> SettingsContext {
     SettingsContext {prefs:s.prefs.clone(),mode:if s.starting {"start"} else {s.mode.clone()},detached:s.detached.clone(),
-        agent:s.access,markdown:s.handler>0,own:s.handler==2,appearance:if s.system {"System"} else {s.themes[s.theme].name.clone()}}
+        agent:s.access,markdown:s.handler>0,own:s.handler==2,appearance:s.appearance.clone()}
 }
 
 priv fn settings_sidebar(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32) {

@@ -110,6 +110,7 @@ priv fn read_event(cmd:Cocoa) -> Option<Event> needs {Foundation} {
     let e=Event {op:cocoa_text(op),text:dict_text(cmd,"text"),path:dict_text(cmd,"path"),
         generation:dict_number(cmd,"generation",0),dark:dict_number(cmd,"dark",0)!=0,
         line:dict_number(cmd,"line",1),column:dict_number(cmd,"column",1)}
+    if e.op=="change" {e.skip_alignment=dict_number(cmd,"skipAlignment",0)!=0}
     if e.op=="cursor" || e.op=="change" {return .Some(move e)}
     if Foundation.get(cmd,ns("popup")) is .Some(p) {
         e.popup=std.json.decode<Popover>(cocoa_text(json_string(p))) ?? return .None

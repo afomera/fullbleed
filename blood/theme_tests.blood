@@ -170,3 +170,15 @@ test "a failed family install removes the first file and preserves the collision
         assert (std.sys.Fs.read_text(paths[1]) ?? "")=="Original"
     }
 }
+
+test "an unavailable fixed appearance survives startup until reload or an explicit choice" {
+    let s=State {themes:[theme_fixture("Light",false),theme_fixture("Dark",true)]}
+    choose_theme(mut s,"Ink",false)
+    assert s.appearance=="Ink" && s.theme==0
+    let saved=s.appearance.clone()
+    s.themes.push(theme_fixture("Ink",true))
+    choose_theme(mut s,saved,false)
+    assert s.theme==2 && s.appearance=="Ink"
+    choose_theme(mut s,"System",true)
+    assert s.appearance=="System" && s.theme==1
+}

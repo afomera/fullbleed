@@ -182,7 +182,7 @@ priv struct ThemeListing {themes:Vec<ThemeInfo>,appearance:str,active:str,light:
 priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
     let state=theme_snapshot() ?? return problem("Cannot read theme library.")
     let active=s.themes[s.theme].name.clone()
-    let appearance=if s.system {"System"} else {active.clone()}
+    let appearance=s.appearance.clone()
     let op=field_text(req,"op")
     let library=theme_library(state.local,state.stock)
     if op=="themes" {

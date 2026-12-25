@@ -46,6 +46,8 @@ priv fn application_menu() -> ui.Menu<str> {
         sub.item("Mermaid Diagram","diagram")
         sub.item("Equation","math")
         sub.item("Table","table")
+        sub.item("Format Table","formatTable")
+        sub.item("Document Properties","properties")
         sub.menu("Callout") {mut callouts =>
             for item in quick_matches("callout:") {
                 callouts.item(item[0],item[2].clone())
@@ -177,7 +179,7 @@ priv fn theme_menu(s:State) needs {Mac,Foundation} {
     let count=names.len()
     names.push("")
     names.push("Open Themes Folder…")
-    let picked=context_menu(names,if s.system {1} else {s.theme+2},"themes")
+    let picked=context_menu(names,if s.appearance=="System" {1} else {s.theme+2},"themes")
     if picked==names.len() {browse_themes(false)}
     else if picked>0 && picked<=count {Mac.load_theme(names[picked-1])}
 }

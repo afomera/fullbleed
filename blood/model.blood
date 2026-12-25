@@ -57,6 +57,7 @@ priv struct Preferences {
     numbers:bool=true
     code_numbers:bool=true
     slash:bool=true
+    align_tables:bool=false
     remote_images:bool=true
     wrap:bool=true
     current:bool=true
@@ -72,6 +73,7 @@ priv struct Preferences {
 priv struct FileEntry { path:str, depth:u64, kind:str="", folder:bool=false, expanded:bool=false, symbol:str="doc.text", tint:str="", reveal:bool=false }
 
 priv struct Event {
+    skip_alignment:bool=false
     roots:Vec<str> =[]
     styles:std.json.Value=std.json.Value.Null
     popup:Popover=Popover {}
@@ -90,6 +92,8 @@ priv struct Event {
 }
 
 priv struct Document {
+    edited_table:u64=0
+    editing_properties:bool=false
     position:EditorPosition=EditorPosition {}
     disclosures:Vec<u64> = []
     draft_editor:bool=true
@@ -110,7 +114,8 @@ priv fn word_count(s:str) -> u64 {
     let total:u64=0
     let word=false
     for c in s.chars() {
-        if c<=32 || c==160 || c==12288 {word=false}
+        // A cell boundary separates words even without Markdown padding.
+        if c<=32 || c==124 || c==160 || c==12288 {word=false}
         else if !word && (c>=128 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)) {
             total+=1
             word=true
@@ -200,7 +205,8 @@ priv struct State {
     width:f32=1260.0
     themes:Vec<Theme> = []
     theme:u64=0
-    system:bool=true
+    // Keep the requested appearance independent of the currently usable palette.
+    appearance:str="System"
     mode:str="split"
     sidebar:bool=false
     sidebar_width:u64=240
@@ -240,11 +246,13 @@ priv fn remember(mut s:State,path:str) {
 }
 
 priv fn choose_theme(mut s:State,name:str,dark:bool) {
-    for i in 0..s.themes.len() {
-        if s.themes[i].name==name {s.theme=i;s.system=false;return}
+    s.appearance=if name.is_empty() {"System"} else {name.clone()}
+    if s.appearance!="System" {
+        for i in 0..s.themes.len() {
+            if s.themes[i].name==s.appearance {s.theme=i;return}
+        }
     }
-    // System remains the selected mode even when it resolves to a named theme.
-    s.system=true
+    // System also supplies a temporary palette while a fixed theme is unreadable.
     let preferred=if dark {s.prefs.dark_theme.clone()} else {s.prefs.light_theme.clone()}
     for i in 0..s.themes.len() {
         if s.themes[i].dark==dark && s.themes[i].name==preferred {s.theme=i;return}

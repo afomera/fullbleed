@@ -168,6 +168,12 @@ def run():
                         if os.getenv('FULLBLEED_START_TEST'):
                             print('PASS — startup',os.environ['FULLBLEED_START_TEST'])
                             return
+                        if os.getenv('FULLBLEED_PROPERTIES_TEST'):
+                            print('PASS — nested properties, disclosure, slash aliases, Visual editing and undo')
+                            return
+                        if os.getenv('FULLBLEED_TABLE_TEST'):
+                            print('PASS — native table breaks, manual and automatic formatting, selections and undo')
+                            return
                         if os.getenv('FULLBLEED_RENDER_TEST'):
                             print('PASS — 23 diagram families and display equations in TextKit')
                             return

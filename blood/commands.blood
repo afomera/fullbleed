@@ -20,9 +20,11 @@ priv fn quick_matches(query:str) -> Vec<Vec<str>> {
         ["Quote","text.quote","quote"],
         ["Math","function","math"],
         ["Image","photo","image"],
-        ["Link","link","link"]
+        ["Link","link","link"],
+        ["Document properties","list.bullet.rectangle","properties"]
     ] {
-        if q.is_empty() || std.text.ascii_lower_str(item[0]).contains(q) || std.text.ascii_lower_str(item[2]).contains(q) {
+        let alias=item[2]=="properties" && "frontmatter".starts_with(q)
+        if alias || q.is_empty() || std.text.ascii_lower_str(item[0]).contains(q) || std.text.ascii_lower_str(item[2]).contains(q) {
             result.push([item[0].clone(),item[1].clone(),item[2].clone()])
         }
     }
@@ -58,6 +60,9 @@ priv fn quick_move(line:str,index:u64,down:bool) -> u64 {
 }
 
 test "slash commands filter both labels and commands, and wrap navigation" {
+    for q in ["prop","properties","fr","front","FrontMatter"] {
+        assert quick_matches(q).len()==1 && quick_matches(q)[0][2]=="properties"
+    }
     assert quick_matches("NOte")[0][2]=="callout:NOTE"
     assert quick_matches("callout").len()==5
     assert quick_move("/",0,false)==quick_matches("").len()-1

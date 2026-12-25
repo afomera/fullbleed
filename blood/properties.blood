@@ -1,0 +1,165 @@
+namespace fullbleed
+
+// Only fences at the beginning of the file delimit metadata. All offsets
+// here are UTF-8 byte positions. Run.n remains a TextKit UTF-16 length.
+@derive(Copy)
+priv struct FrontMatter {start:u64,end:u64,after:u64,lines:u64}
+
+priv fn front_matter(source:str) -> Option<FrontMatter> {
+    front_bounds(source,false)
+}
+
+priv fn front_bounds(source:str,editing:bool) -> Option<FrontMatter> {
+    if !source.starts_with("---") && !source.starts_with("\u{feff}---") {return .None}
+    let opening=source.find("\n") ?? return .None
+    let marker=source[0..opening].trim()
+    if marker!="---" && marker!="\u{feff}---" {return .None}
+    let start=opening+1
+    let pos=start
+    let lines:u64=1
+    while pos<source.len() {
+        let stop=source.find_from("\n",pos) ?? source.len()
+        let line=source[pos..stop]
+        if (line.starts_with("---") || line.starts_with("...")) && line.trim().len()==3 {
+            let end=if pos>start {pos-1} else {pos}
+            // A pair of thematic breaks around prose is still Markdown.
+            let value=source[start..end]
+            if !editing && !value.trim().is_empty() && !value.contains(":") && value.trim()!="{}" {return .None}
+            return .Some(FrontMatter {start,end,after:std.num.min(stop+1,source.len()),lines:lines+1})
+        }
+        pos=stop+1
+        lines+=1
+    }
+    .None
+}
+
+// A slash command can be anywhere in the document, but metadata must
+// start at the top. Replace the intervening prefix in one undoable edit.
+priv fn property_change(source:str,editing:bool,position:u64,command:str) -> Option<Change> {
+    let bom=source.starts_with("\u{feff}")
+    let start:u64=if bom {1} else {0}
+    let at=if command.is_empty() {start} else {position}
+    let a=byte_at_unit(source,at)
+    if at<start || a>source.len() || !source[a..source.len()].starts_with(command) {return .None}
+    if front_bounds(source,editing) is .Some(meta) {
+        return .Some(Change {start:at,length:units(command),text:"",caret:units(source[0..meta.start])})
+    }
+    let prefix="---\ntitle: \""
+    let before=source[if bom {3} else {0}..a]
+    .Some(Change {start,length:at-start+units(command),text:"$prefix\"\n---\n\n$before",caret:start+units(prefix)})
+}
+
+test "properties commands keep the original body, Unicode offsets and existing metadata" {
+    let prefix="\u{feff}# 🩸\n\n"
+    let plan=property_change("$prefix/frontmatter\nText",false,units(prefix),"/frontmatter") ?? {assert false;return}
+    assert plan.start==1 && plan.caret==13 && plan.length==units("# 🩸\n\n/frontmatter")
+    assert plan.text=="---\ntitle: \"\"\n---\n\n# 🩸\n\n"
+    let block="---\nkey: 'keep' # comment\n---\n\n"
+    let jump=property_change("$block/properties",false,units(block),"/properties") ?? {assert false;return}
+    assert jump.start==units(block) && jump.length==11 && jump.text=="" && jump.caret==4
+    assert property_change("a different document",false,0,"/properties").is_none()
+}
+
+priv fn property_text(doc:yaml.Doc,id:yaml.NodeId) -> str {
+    if doc.kind(id)==.Alias {
+        let bytes=doc.alias_name(id) ?? return ""
+        let name=std.text.from_utf8_slice(bytes) ?? return ""
+        return "*$name"
+    }
+    doc.as_str(id) ?? ""
+}
+
+priv fn property_row(mut p:Page,label:str,value:str,depth:u64) {
+    if p.runs[p.runs.len()-1].kind=="propertyValue" {put(mut p,"","\n","propertyGap","")}
+    let inset=std.num.min(depth,8u64)
+    p.runs.push(Run {kind:"propertyKey",n:0,text:label.clone(),tone:"muted",size:14,bold:true,arg:"$inset"})
+    let shown=if value.is_empty() || label.is_empty() {value.clone()} else {"   $value"}
+    p.runs.push(Run {kind:"propertyValue",n:0,text:move shown,size:14})
+}
+
+// Walk in source order without expanding aliases. Separate records with
+// space so repeated keys stay grouped without a synthetic heading.
+priv fn property_children(mut p:Page,doc:yaml.Doc,parent:yaml.NodeId,depth:u64) {
+    let sequence=doc.kind(parent)==.Seq
+    let next=doc.first_child(parent)
+    let first=true
+    while next is .Some(key) {
+        let label=if sequence {""} else {property_text(doc,key)}
+        let child=if sequence {key} else {doc.next_child(parent,key) ?? return}
+        let kind=doc.kind(child)
+        if kind==.Map || kind==.Seq {
+            if doc.child_count(child)==0 {property_row(mut p,label,if kind==.Map {"{}"} else {"[]"},depth)}
+            else {
+                if sequence {
+                    if !first {put(mut p,"","\n","propertyGap","record")}
+                    property_children(mut p,doc,child,depth)
+                } else {
+                    property_row(mut p,label,"",depth)
+                    property_children(mut p,doc,child,depth+1)
+                }
+            }
+        } else {
+            let value=property_text(doc,child)
+            property_row(mut p,label,if value.is_empty() {"—"} else {value.replace("\n","\u{2028}")},depth)
+        }
+        first=false
+        next=doc.next_child(parent,child)
+    }
+}
+
+priv fn property_tree(mut p:Page,body:str) {
+    if body.trim().is_empty() {property_row(mut p,"No properties","",0);return}
+    let doc=yaml.parse_with(body,yaml.Options {max_depth:32,max_nodes:8192,max_input_bytes:1048576}) ?? {
+        property_row(mut p,"Couldn’t parse these properties. Check the YAML.","",0)
+        return
+    }
+    let root=doc.root_id() ?? return
+    if doc.kind(root)!=.Map {property_row(mut p,"Expected a YAML mapping","",0);return}
+    if doc.child_count(root)==0 {property_row(mut p,"No properties","",0)}
+    property_children(mut p,doc,root,0)
+}
+
+priv fn property_runs(mut p:Page,source:str,meta:FrontMatter) {
+    let body=source[meta.start..meta.end].clone()
+    p.runs.push(Run {kind:"properties",n:units(source[0..meta.start]),text:"Properties",bold:true,size:15})
+    p.runs.push(Run {kind:"editProperties",n:0,text:"     Edit YAML",tone:"accent",size:13,bold:true})
+    put(mut p,"","\n","propertyLine","")
+    p.runs.push(Run {n:units(body),text:body.clone(),kind:"yaml",size:14})
+    property_tree(mut p,body)
+    put(mut p,source[meta.end..meta.after].clone(),"\n","propertyEnd","")
+}
+
+test "YAML metadata produces ordered nested rows without parsing markdown inside it" {
+    let raw="---\n# hide me\npeople:\n  - name: Ada\n    roles: [Editor, Writer]\n  - name: Ali\n    contact: {city: Oslo}\nnotes: |\n  ## Not a heading\n  ![ignored](a.png)\n...\n"
+    let d=Document {source:"$raw# Title\n\nA|B\n-|-\n1|2"}
+    let page=document_page(d)
+    assert page.length==units(d.source) && page.headings.len()==1
+    assert page.headings[0].title=="Title" && page.headings[0].line==12
+    assert page.tables.len()==1 && page.tables[0].first==14
+    let values=""
+    for r in page.runs {
+        assert r.kind!="image"
+        if r.kind=="propertyKey" || r.kind=="propertyValue" {values.push("${r.arg}${r.text}")}
+    }
+    assert values.contains("0people1name   Ada1roles2Editor2Writer1name   Ali1contact2city   Oslo")
+    toggle_details(mut d,0)
+    let closed=document_page(d)
+    assert closed.length==page.length
+    for r in closed.runs {
+        if r.kind=="propertyKey" || r.kind=="propertyValue" {assert r.folded}
+    }
+}
+
+test "front matter needs a closed block at the start and tolerates incomplete edits" {
+    for md in ["Before\n---\nkey: value\n---","---\nMissing: end\n# Title","---\nA paragraph\n---\n"] {
+        assert front_matter(md).is_none()
+    }
+    let d=Document {}
+    load_document(mut d,"Test.md","\u{feff}---\r\nname: \"🩸\"\r\n---\r\n# Hello")
+    let page=document_page(d)
+    assert d.crlf && page.runs[0].kind=="properties" && page.length==units(d.source)
+    let typing=document_page(Document {source:"---\ntit\n---\n# After",editing_properties:true})
+    assert typing.runs[0].kind=="properties" && typing.headings.len()==1
+    let invalid=document_page(Document {source:"---\nx: [\n---\n# After"})
+    assert invalid.headings.len()==1 && invalid.headings[0].line==4
+}

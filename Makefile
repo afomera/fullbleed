@@ -85,6 +85,8 @@ smoke: build
 	FULLBLEED_READING_TEST=1 python3 tests/smoke.py
 	FULLBLEED_SIDEBAR_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RESIZE_TEST=1 python3 tests/smoke.py
+	FULLBLEED_TABLE_TEST=1 python3 tests/smoke.py
+	FULLBLEED_PROPERTIES_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RENDER_TEST=1 python3 tests/smoke.py
 	python3 tests/images.py
 	python3 tests/agents.py

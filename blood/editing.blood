@@ -70,6 +70,10 @@ priv fn format_edit(source:str,start:u64,length:u64,op:str,language:str,quick:bo
     if a>source.len() {return .None}
     let b=a+byte_at_unit(source[a..source.len()],length)
     if b>source.len() {return .None}
+    if op=="formatTable" {
+        let t=table_at(typeset(source,0).tables,source_line(source,a)) ?? return .None
+        return align_table(source,t,CocoaRange {start,length})
+    }
     let chosen=if quick {""} else {source[a..b].clone()}
     let left=""
     let right=""

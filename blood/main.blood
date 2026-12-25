@@ -81,7 +81,7 @@ priv extern service Mac {
 priv fn configure(mut s:State) needs {Mac,Foundation} {
     dismiss_find(mut s.find)
     let theme=s.themes[s.theme]
-    configure_desktop(if s.system {"System"} else {theme.name},if s.starting {"start"} else {s.mode},
+    configure_desktop(s.appearance,if s.starting {"start"} else {s.mode},
         s.prefs,s.detached,theme)
 }
 
@@ -97,6 +97,7 @@ priv fn paint_document(mut s:State,refresh:bool) needs {
         EditorHost, Pictures, std.sys.Fs
 } {
     s.page=document_page(s.doc)
+    if s.doc.editing_properties && (s.page.runs.is_empty() || s.page.runs[0].kind!="properties") {s.doc.editing_properties=false}
     s.doc.headings=std.mem.take(mut s.page.headings)
     layout_document(s,!refresh)
 }
@@ -264,6 +265,7 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation,Sear
         else {flush_editor(op,path,0)}
         return
     }
+    if op=="properties" {Mac.enqueue(host_command("properties"));return}
     if op=="stats" {s.stats=!s.stats;return}
     if op=="format" {
         if s.mode=="read" {s.mode="split";s.formatting=true;configure(mut s)}
@@ -350,6 +352,10 @@ priv fn handle(mut s:State,move e:Event) needs {
             s.editor=e.prefs.editor.clone()
             if s.mode=="write" || s.mode=="visual" {layout(mut s,"edit")}
         }
+        if !e.prefs.align_tables {
+            s.doc.edited_table=0
+            for d in mut s.others {d.edited_table=0}
+        }
         s.prefs=move e.prefs
         configure(mut s)
     } else if e.op=="installThemes" {
@@ -364,7 +370,11 @@ priv fn handle(mut s:State,move e:Event) needs {
             for t in e.themes {if valid(t.clone()) {updated.push(t.clone())}}
             if updated.len()>=2 {s.themes=move updated}
         }
-        if e.op!="system" || s.system {choose_theme(mut s,e.text,e.dark);configure(mut s)}
+        if e.op!="system" || s.appearance=="System" || s.appearance!=s.themes[s.theme].name {
+            let name=if e.op=="system" {s.appearance.clone()} else {move e.text}
+            choose_theme(mut s,name,e.dark)
+            configure(mut s)
+        }
     } else if e.op=="pinFolder" || e.op=="unpinFolder" || e.op=="toggleFolder" {
         scan_locations(mut s.locations,e.op,e.path)
     } else if e.op=="folderOpened" || e.op=="folderUpdated" {
@@ -374,7 +384,30 @@ priv fn handle(mut s:State,move e:Event) needs {
     } else if e.op=="ratio" {
         s.prefs.ratio=std.num.clamp(e.line,20u64,80u64)
         configure(mut s)
+    } else if e.op=="properties" {
+        if !s.ready || s.waiting || s.starting {return}
+        if !e.text.is_empty() && e.generation!=s.doc.generation {return}
+        let plan=property_change(s.doc.source,s.doc.editing_properties,e.line,e.text) ?? return
+        if s.mode=="read" {layout(mut s,"visual");configure(mut s)}
+        if s.doc.disclosures.contains(0) {toggle_details(mut s.doc,0)}
+        s.doc.editing_properties=s.mode=="visual"
+        if plan.length==0 && plan.text.is_empty() {
+            paint_document(mut s,true)
+            editor_select(CocoaRange {start:plan.caret},true)
+        } else {editor_apply(plan)}
+        Mac.focus_editor()
+    } else if e.op=="editProperties" && e.generation==s.doc.generation && s.mode=="visual" {
+        if s.doc.disclosures.contains(0) {toggle_details(mut s.doc,0)}
+        s.doc.editing_properties=!s.doc.editing_properties
+        paint_document(mut s,true)
+        let caret=e.line
+        if !s.doc.editing_properties {
+            if front_bounds(s.doc.source,true) is .Some(meta) {caret=units(s.doc.source[0..meta.after])}
+        }
+        editor_select(CocoaRange {start:caret},false)
+        Mac.focus_editor()
     } else if e.op=="disclosure" && e.generation==s.doc.generation {
+        if e.line==0 {s.doc.editing_properties=false}
         toggle_details(mut s.doc,e.line)
         paint_document(mut s,true)
     } else if e.op=="anchor" && e.generation==s.doc.generation {
@@ -382,12 +415,17 @@ priv fn handle(mut s:State,move e:Event) needs {
             if std.text.eq_fold(h.title.replace(" ","-"),e.text) {Mac.editor_jump(h.line);break}
         }
     } else if e.op=="change" || e.op=="cursor" {
-        let changed=e.op=="change" && e.generation==s.doc.generation
+        if e.generation!=s.doc.generation {return}
+        let changed=e.op=="change"
+        let skip=e.skip_alignment
         update_document(mut s.doc,move e)
         if changed {
             enter_editor(mut s)
             paint_document(mut s,false)
             if s.find.replaced {refresh_find(mut s.find,s.doc.source,s.mode=="read")}
+        }
+        if s.prefs.align_tables && s.mode!="read" {
+            if table_exit(mut s.doc,s.page.tables,changed,skip) is .Some(t) {align_after_exit(s.doc,t)}
         }
     } else if e.op=="cancel" {s.waiting=false}
     else if e.op=="flushed" {

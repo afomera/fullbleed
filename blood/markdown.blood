@@ -24,6 +24,8 @@ priv struct Page {
     generation:u64
     runs:Vec<Run> = []
     headings:Vec<Heading> = []
+    tables:Vec<TableLines> = []
+    editing_properties:bool=false
     in_comment:bool=false
     notes:std.json.Value=std.json.Value.Null
     layout:BlockLayout=BlockLayout {}
@@ -43,7 +45,7 @@ priv fn put(mut p:Page,raw:str,shown:str,kind:str,arg:str) {
 priv fn piece(mut p:Page,raw:str,shown:str,kind:str,arg:str) {
     put(mut p,raw,shown,kind,arg)
     let i=p.runs.len()-1
-    if kind=="hide" || kind=="rule" || kind=="bullet" {p.runs[i].tone="muted"}
+    if kind=="hide" || kind=="cell" || kind=="rule" || kind=="bullet" {p.runs[i].tone="muted"}
     if kind=="link" || kind=="task" || kind=="inline" || kind=="footnote" {p.runs[i].tone="accent"}
     if kind=="inline" || kind=="code" {p.runs[i].size=14}
     if kind=="diagram" {p.runs[i].rendered=diagram_svg(shown) ?? ""}
@@ -195,43 +197,52 @@ priv fn inline_text(mut p:Page,s:str,depth:u64) {
     plain(mut p,s[start..n].clone())
 }
 
-priv fn is_separator(row:str) -> bool {
-    if !row.contains("|") || !row.contains("---") {return false}
-    for c in row.chars() {if c!=32 && c!=45 && c!=58 && c!=124 {return false}}
-    true
+priv fn table_header(row:str,separator:str) -> bool {
+    if !separator.contains("|") || !separator.contains("-") {return false}
+    let specs=pipe_cells(separator)
+    for cell in specs {
+        if separator_width(separator[cell.start..cell.end])==0 {return false}
+    }
+    !specs.is_empty() && specs.len()==pipe_cells(row).len()
 }
 
-priv fn row_text(mut p:Page,s:str,header:bool,columns:u64) {
+priv fn row_text(mut p:Page,s:str,separator:str,columns:u64,newline:bool) {
     let start:u64=0
     let first=p.runs.len()
     let col:u64=0
-    while start<s.len() && s.byte(start)<=32 {start+=1}
-    if start<s.len() && s.byte(start)==124 {start+=1}
-    if start>0 {piece(mut p,s[0..start].clone(),"","hide","")}
-    while start<s.len() && col<columns {
-        let end=s.find_from("|",start) ?? s.len()
-        while end>start && s.byte(end-1)==92 && end<s.len() {end=s.find_from("|",end+1) ?? s.len()}
-        let a=start
-        let b=end
-        while a<b && s.byte(a)<=32 {a+=1}
-        while b>a && s.byte(b-1)<=32 {b-=1}
-        if a>start {piece(mut p,s[start..a].clone(),"","hide","")}
-        inline_text(mut p,s[a..b].clone(),0)
-        if b<end {piece(mut p,s[b..end].clone(),"","hide","")}
+    for cell in pipe_cells(s) {
+        if col==columns {break}
+        if cell.start>start {piece(mut p,s[start..cell.start].clone(),"","hide","")}
+        let begin=p.runs.len()
+        inline_text(mut p,s[cell.start..cell.end].clone(),0)
+        // A paragraph break would start another NSTextTableBlock in TextKit.
+        for i in begin..p.runs.len() {
+            if p.runs[i].kind=="html" && p.runs[i].text=="\n" {p.runs[i].text="\u{2028}"}
+        }
+        start=cell.end
         col+=1
-        if end==s.len() {start=end;break}
-        if col<columns {put(mut p,"|","\n","cell","");start=end+1}
-        else {start=end;break}
+        if col<columns && cell.right<s.len() && s.byte(cell.right)==124 {
+            piece(mut p,s[start..cell.right+1].clone(),"\n","cell","")
+            start=cell.right+1
+        }
     }
-    // GFM ignores surplus cells. Retain their source units so edits in
-    // the next paragraph can never replace the hidden content.
-    if start<s.len() {piece(mut p,s[start..s.len()].clone(),"","hide","")}
+    // Keep each displayed newline anchored at the content end. This keeps
+    // Visual typing before hidden padding, closing pipes and the separator.
+    // Surplus cells remain in the source even though GFM hides them.
     while col<columns {
         if p.runs.len()==first || p.runs[p.runs.len()-1].kind!="cell" {put(mut p,"","\n","cell","")}
         put(mut p,"","","text","")
         col+=1
     }
-    if header {decorate_runs(mut p,first,"strong")}
+    let tail=s[start..s.len()].clone()
+    if !separator.is_empty() {
+        decorate_runs(mut p,first,"strong")
+        tail.push("\n")
+        tail.push(separator)
+    }
+    if newline {tail.push("\n")}
+    put(mut p,tail,"\n","break","")
+    p.runs[p.runs.len()-1].tone="muted"
 }
 
 priv fn line_text(mut p:Page,s:str,number:u64) {
@@ -292,9 +303,17 @@ priv fn line_text(mut p:Page,s:str,number:u64) {
 }
 
 priv fn typeset(s:str,generation:u64) -> Page {
+    typeset_mode(s,generation,false)
+}
+
+priv fn typeset_mode(s:str,generation:u64,editing:bool) -> Page {
     let p=Page {generation}
     let lines=s.split("\n")
     let i:u64=0
+    if front_bounds(s,editing) is .Some(meta) {
+        property_runs(mut p,s,meta)
+        i=meta.lines
+    }
     let columns:u64=0
     let table=false
     while i<lines.len() {
@@ -344,23 +363,24 @@ priv fn typeset(s:str,generation:u64) -> Page {
             }
             i=end
             table=false
-        } else if row.contains("|") && i+1<lines.len() && is_separator(lines[i+1]) {
+        } else if row.contains("|") && i+1<lines.len() && table_header(row,lines[i+1]) {
             let alignment=table_alignment(lines[i+1])
             columns=alignment.len()
+            p.tables.push(TableLines {first:i+1,last:i+2})
             put(mut p,"","","table",alignment)
-            row_text(mut p,row,true,columns)
             i+=1
-            let sep="\n"
-            sep.push(lines[i])
-            piece(mut p,sep,"","hide","")
+            row_text(mut p,row,lines[i],columns,i+1<lines.len())
             table=true
-        } else if table && row.contains("|") {put(mut p,"","","row","");row_text(mut p,row,false,columns)}
+        } else if table && row.contains("|") {
+            p.tables[p.tables.len()-1].last=i+1
+            put(mut p,"","","row","")
+            row_text(mut p,row,"",columns,i+1<lines.len())
+        }
         else {table=false;line_text(mut p,row,i+1)}
         if row.starts_with(">") && (i+1==lines.len() || !lines[i+1].starts_with(">")) {
             put(mut p,"","","quoteEnd","")
         }
-        if table && i+1==lines.len() {put(mut p,"","\n","break","")}
-        if i+1<lines.len() {
+        if !table && i+1<lines.len() {
             if p.in_comment {piece(mut p,"\n","","hide","")}
             else {put(mut p,"\n","\n","break","")}
         }

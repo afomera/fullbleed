@@ -1,0 +1,211 @@
+namespace fullbleed
+
+// The Markdown parser owns table boundaries. Line numbers match editor events
+// (one-based, inclusive), including the hidden delimiter row.
+@derive(Copy)
+priv struct TableLines {first:u64,last:u64}
+
+priv fn table_at(tables:Vec<TableLines>,line:u64) -> Option<TableLines> {
+    for t in tables {
+        if line<t.first {break}
+        if line<=t.last {return .Some(t)}
+    }
+    .None
+}
+
+// Byte positions in one source line. Retain both sets of edges so padding is
+// editable in Source while Visual can hide it without losing the caret.
+@derive(Copy)
+priv struct PipeCell {left:u64,start:u64,end:u64,right:u64}
+
+priv fn pipe_cells(row:str) -> Vec<PipeCell> {
+    let cells:Vec<PipeCell> =[]
+    let left:u64=0
+    let limit=row.len()
+    while left<limit && row.byte(left)<=32 {left+=1}
+    while limit>left && row.byte(limit-1)<=32 {limit-=1}
+    if left<limit && row.byte(left)==124 {left+=1}
+    while left<limit {
+        let right=left
+        while right<limit && row.byte(right)!=124 {
+            if row.byte(right)==92 && right+1<limit {right+=1}
+            right+=1
+        }
+        let start=left
+        let end=right
+        while start<end && row.byte(start)<=32 {start+=1}
+        while end>start && row.byte(end-1)<=32 {end-=1}
+        cells.push(PipeCell {left,start,end,right})
+        left=right+1
+    }
+    move cells
+}
+
+priv fn source_line(body:str,at:u64) -> u64 {
+    let line:u64=1
+    for c in body[0..at].chars() {if c==10 {line+=1}}
+    line
+}
+
+priv fn table_break(body:str,range:CocoaRange) -> Option<Change> {
+    let a=byte_at_unit(body,range.start)
+    if a>body.len() {return .None}
+    let b=a+byte_at_unit(body[a..body.len()],range.length)
+    if b>body.len() {return .None}
+    let first=a
+    while first>0 && body.byte(first-1)!=10 {first-=1}
+    let end=body.find_from("\n",a) ?? body.len()
+    let row=body[first..end]
+    if !row.contains("|") || b>end {return .None}
+    let line=source_line(body,first)
+    let table=table_at(typeset(body,0).tables,line) ?? return .None
+    if line==table.first+1 {return .None}
+    for cell in pipe_cells(row) {
+        if a>=first+cell.left && b<=first+cell.right {
+            return .Some(Change {start:range.start,length:range.length,text:"<br>",caret:range.start+4})
+        }
+    }
+    .None
+}
+
+@export("fullbleed_cell_return")
+pub fn cell_return(view:Cocoa) -> bool {
+    provide {EditorKit,Foundation,Mac} {
+        if EditorKit.marked(view) {return false}
+        let source=Mac.views().source
+        let r=EditorKit.selected(source)
+        let body=cocoa_text(EditorKit.string(source))
+        let .Some(change)=table_break(body,r) else {return false}
+        editor_apply(change)
+        true
+    }
+}
+
+// Map a position in the old line to the same cell and offset in the new
+// line. Markdown punctuation and padding can change, cell contents cannot.
+priv fn aligned_offset(old:str,row:str,pos:u64) -> u64 {
+    let at=byte_at_unit(old,pos)
+    let before=pipe_cells(old)
+    let after=pipe_cells(row)
+    for i in 0..std.num.min(before.len(),after.len()) {
+        let c=before[i]
+        if at<=c.right {
+            let start=units(old[0..c.start])
+            let n=after[i]
+            let delta=if pos>start {pos-start} else {0u64}
+            return units(row[0..n.start])+std.num.min(delta,units(row[n.start..n.end]))
+        }
+    }
+    units(row)
+}
+
+priv fn separator_width(value:str) -> u64 {
+    let left=if value.starts_with(":") {1u64} else {0u64}
+    let right=if value.ends_with(":") {1u64} else {0u64}
+    if value.len()<=left+right {return 0}
+    for c in value[left..value.len()-right].chars() {if c!=45 {return 0}}
+    3+left+right
+}
+
+priv fn align_table(body:str,t:TableLines,selection:CocoaRange) -> Option<Change> {
+    let start:u64=0
+    for _i in 1..t.first {start=(body.find_from("\n",start) ?? return .None)+1}
+    let end=start
+    for _i in t.first..t.last {end=(body.find_from("\n",end) ?? return .None)+1}
+    end=body.find_from("\n",end) ?? body.len()
+    let original=body[start..end].clone()
+    let lines=original.split("\n")
+    let columns=pipe_cells(lines[1]).len()
+    if columns==0 || columns!=pipe_cells(lines[0]).len() {return .None}
+    let widths:Vec<u64> =[]
+    for i in 0..lines.len() {
+        let line=lines[i]
+        let cells=pipe_cells(line)
+        for j in 0..cells.len() {
+            let c=cells[j]
+            let value=line[c.start..c.end]
+            let width=if i==1 {separator_width(value)} else {std.text.str_width(value)}
+            if i==1 && width==0 {return .None}
+            if j==widths.len() {widths.push(3)}
+            widths[j]=std.num.max(widths[j],width)
+        }
+    }
+    // A single huge cell should not multiply into gigabytes of whitespace.
+    let row_width:u64=1
+    for width in widths {row_width+=width+3}
+    if row_width>16_777_216/lines.len() {return .None}
+    let indent:u64=0
+    while indent<lines[0].len() && lines[0].byte(indent)<=32 {indent+=1}
+    let text=""
+    let offset=units(body[0..start])
+    let old=offset
+    let new=offset
+    let edges:Vec<u64> =[selection.start,selection.start+selection.length]
+    let mapped=edges.clone()
+    for i in 0..lines.len() {
+        let line=lines[i]
+        let cells=pipe_cells(line)
+        let row=lines[0][0..indent].clone()
+        row.push("|")
+        // Retain surplus source cells without adding columns to the header.
+        for j in 0..std.num.max(columns,cells.len()) {
+            let value=if j<cells.len() {line[cells[j].start..cells[j].end].clone()} else {""}
+            row.push(" ")
+            if i==1 {
+                let n=widths[j]
+                if value.starts_with(":") {row.push(":");n-=1}
+                if value.ends_with(":") {n-=1}
+                for _k in 0..n {row.push("-")}
+                if value.ends_with(":") {row.push(":")}
+            } else {
+                row.push(value)
+                for _k in std.text.str_width(value)..widths[j] {row.push(" ")}
+            }
+            row.push(" |")
+        }
+        let size=units(line)
+        for k in 0..edges.len() {
+            if edges[k]>=old && edges[k]<=old+size {
+                mapped[k]=new+aligned_offset(line,row,edges[k]-old)
+            }
+        }
+        old+=size+1
+        new+=units(row)+1
+        if i>0 {text.push("\n")}
+        text.push(row)
+    }
+    if original==text {return .None}
+    for k in 0..edges.len() {
+        if edges[k]>=old {mapped[k]=new+(edges[k]-old)}
+    }
+    .Some(Change {start:offset,length:old-offset-1,text:move text,caret:mapped[0],selected:mapped[1]-mapped[0]})
+}
+
+// Only arm a table after a change, never just from moving through it.
+// Undo, redo and formatting the table we just left must not schedule an
+// edit to the table at the destination.
+priv fn table_exit(mut d:Document,tables:Vec<TableLines>,changed:bool,skip:bool) -> Option<TableLines> {
+    if skip {d.edited_table=0;return .None}
+    let pending=d.edited_table
+    if changed {
+        d.edited_table=0
+        if table_at(tables,d.line) is .Some(t) {d.edited_table=t.first}
+    }
+    if pending==0 {return .None}
+    let previous=table_at(tables,pending) ?? {d.edited_table=0;return .None}
+    if d.line>=previous.first && d.line<=previous.last {return .None}
+    if !changed {d.edited_table=0}
+    if previous.first!=pending {return .None}
+    .Some(previous)
+}
+
+priv fn align_after_exit(d:Document,t:TableLines) needs {Mac,Foundation,EditorKit} {
+    let e=Mac.views()
+    // Queued selection events may predate a newer keystroke or tab change.
+    if e.tab!=d.generation || EditorKit.marked(e.source) || EditorKit.marked(e.preview) {return}
+    let r=Mac.selection(e.source)
+    let line=cursor_position(e.source,r.start).start+1
+    if line>=t.first && line<=t.last {return}
+    if cocoa_text(EditorKit.string(e.source))!=d.source {return}
+    if align_table(d.source,t,r) is .Some(plan) {apply_change("align",plan)}
+}

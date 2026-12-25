@@ -54,6 +54,7 @@ priv struct EditorViews {
     visible:bool
     visual:bool
     fresh:bool
+    aligning:bool=false
 }
 
 priv fn clipped_range(r:CocoaRange,n:u64) -> CocoaRange {
@@ -72,7 +73,10 @@ priv fn post_editor(v:EditorViews,op:str,text:Cocoa,line:u64,column:u64) needs {
     EditorKit.put(event,ns(op),ns("op"))
     EditorKit.put(event,v.generation,ns("generation"))
     if text.raw!=0 {EditorKit.put(event,text,ns("text"))}
-    if op=="change" || op=="cursor" || op=="disclosure" {
+    if op=="change" && (v.aligning || (v.history.raw!=0 && (EditorKit.undoing(v.history) || EditorKit.redoing(v.history)))) {
+        EditorKit.put(event,EditorKit.integer(EditorKit.number_class(),1),ns("skipAlignment"))
+    }
+    if op=="change" || op=="cursor" || op=="disclosure" || op=="editProperties" {
         let numbers=EditorKit.number_class()
         EditorKit.put(event,EditorKit.integer(numbers,line),ns("line"))
         if column>0 {EditorKit.put(event,EditorKit.integer(numbers,column),ns("column"))}
@@ -94,6 +98,7 @@ priv fn select_text(v:EditorViews,range:CocoaRange,reveal:bool,spans:[u64],fence
     if v.visual && v.fresh {
         let mapped=translated_range(r,spans,fences,false)
         EditorKit.select(v.page,clipped_range(mapped,EditorKit.length(EditorKit.string(v.page))))
+        if reveal {EditorKit.reveal(v.page,EditorKit.selected(v.page))}
     }
     if reveal {EditorKit.reveal(v.source,r)}
     EditorKit.updating(false)
@@ -164,7 +169,7 @@ pub fn source_return(view:Cocoa,fresh:bool,fences:[u64]) -> bool {
     }
 }
 
-priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation,Canvas} {
     let selection=EditorKit.selected(v.source)
     let source=EditorKit.string(v.source)
     let length=EditorKit.length(input)
@@ -172,6 +177,25 @@ priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans
     if !visual_target(spans,fences,mut range,v.fresh,length>0,EditorKit.selected(v.page).start,
         EditorKit.length(EditorKit.string(v.page)),selection.start,selection.length,EditorKit.length(source)) {return}
     let raw=CocoaRange {start:range[0],length:range[1]}
+    // Generated labels have no Markdown counterpart. Only the YAML body
+    // is writable in the inline editor. Keep both delimiters intact.
+    let storage=EditorKit.storage(v.page)
+    let shown=Canvas.length(storage)
+    let replace_all=v.fresh && r.start==0 && r.length==shown
+    if shown>0 && !replace_all {
+        if Canvas.attribute(storage,ns("FBProperties"),0,0) is .Some(block) {
+            let end=EditorKit.range(block).length
+            if raw.start<end {
+                let yaml_range=Canvas.attribute(storage,ns("FBYAML"),0,0) ?? return
+                let body=EditorKit.range(yaml_range)
+                if raw.start<body.start || (v.fresh && raw.start+raw.length>body.start+body.length) {return}
+                let empty=body.length==0 && v.fresh && Canvas.char_at(source,body.start)!=10
+                let value=if empty {ns("${cocoa_text(input)}\n")} else {input}
+                edit_text(v,raw,value,CocoaRange {start:raw.start+length},mut draft)
+                return
+            }
+        }
+    }
     // Most keystrokes can directly replace the mapped range without copying a line.
     if raw.length==0 && length>0 && length<=3 {
         let key=cocoa_text(input)
@@ -195,6 +219,7 @@ priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences
     let start=if EditorKit.lookup(action,ns("start")) is .Some(n) {EditorKit.number(n)} else {0u64}
     match kind {
         "image" => {let _=document_picture(arg,Cocoa {},true);EditorKit.draw(false)}
+        "editProperties" => {if v.visual {post_editor(v,"editProperties",Cocoa {},start,0)}}
         "details" => post_editor(v,"disclosure",Cocoa {},start,0)
         "task" => {
             if v.fresh && start<EditorKit.length(EditorKit.string(v.source)) {
@@ -224,7 +249,7 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
     if draft.len()!=3 {return}
     let v=EditorViews {source,page:shown,history:Cocoa {raw:manager},generation,previous,visible,visual,fresh}
     let arg=Cocoa {raw:payload}
-    provide {EditorKit,Foundation,Pictures,std.sys.SystemFs} {
+    provide {EditorKit,Foundation,Canvas,Pictures,std.sys.SystemFs} {
         let name=cocoa_text(op)
         match name {
             "write" | "writePreview" => {
@@ -233,7 +258,10 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
                 post_editor(v,"write",Cocoa {},0,0)
             }
             "reveal" | "select" => select_text(v,r,name=="reveal",spans,fences)
-            "edit" => edit_text(v,r,arg,after,mut draft)
+            "edit" | "align" => {
+                v.aligning=name=="align"
+                edit_text(v,r,arg,after,mut draft)
+            }
             "input" => type_visual(v,r,arg,mut draft,spans,fences)
             "hit" => {if payload!=0 {editor_hit(v,arg,mut draft,spans,fences)}}
             "exit" => {

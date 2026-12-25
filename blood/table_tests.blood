@@ -1,0 +1,60 @@
+namespace fullbleed
+
+test "cell breaks stay in a single cell and do not act on fences or delimiters" {
+    let body="🩸\n\nA | B\n---|---\nx\\|y | z\n"
+    let a=units("🩸\n\nA | B\n---|---\n")
+    let plan=table_break(body,CocoaRange {start:a+1,length:2}) ?? {assert false;return}
+    assert plan.start==a+1 && plan.caret==a+5 && plan.length==2 && plan.text=="<br>"
+    assert table_break(body,CocoaRange {start:a+2,length:5}).is_none()
+    assert table_break(body,CocoaRange {start:a-3}).is_none()
+    assert table_break("x|y",CocoaRange {start:1}).is_none()
+    assert table_break("~~~\n$body\n~~~",CocoaRange {start:a+4}).is_none()
+    let page=document_page(Document {source:"|A|B|\n|---|---|\n|1<br>2<br />3|4|"})
+    assert page.layout.cells.len()==4
+    let text=""
+    for r in page.runs {text.push(r.text)}
+    assert text=="A\nB\n1\u{2028}2\u{2028}3\n4\n"
+}
+
+test "formatting preserves escaped pipes, colons, Unicode and the active selection" {
+    let prefix="🩸 first\n\n"
+    let raw="Name| A|B\n:---|:---:|---:\ncat|界界界|z\\|q\nA|B|C|extra\nD|E"
+    let body="$prefix$raw\n\nOther|Table\n---|---"
+    let start=units(prefix)
+    let selected=start+units("Name| A|B\n:---|:---:|---:\ncat|")
+    let plan=format_edit(body,selected,3,"formatTable","",false,0,0) ?? {assert false;return}
+    assert plan.start==start && plan.length==units(raw)
+    assert word_count(raw)==word_count(plan.text)
+    assert plan.text.starts_with("| Name | A      | B    |\n| :--- | :----: | ---: |\n| cat  | 界界界 | z\\|q |")
+    assert plan.text.contains("| extra |") && plan.text.ends_with("| D    | E      |      |")
+    assert plan.selected==3 && plan.caret==start+units("| Name | A      | B    |\n| :--- | :----: | ---: |\n| cat  | ")
+    assert format_edit(plan.text,4,0,"formatTable","",false,0,0).is_none()
+    assert format_edit(body,1,0,"formatTable","",false,0,0).is_none()
+    assert format_edit("~~~\n$raw\n~~~",7,0,"formatTable","",false,0,0).is_none()
+    assert pipe_cells("| a\\\\| b |").len()==2
+}
+
+test "formatting on exit only follows changes and preserves the destination" {
+    let s=SettingsContext {}
+    assert !s.prefs.align_tables
+    let enabled=change_setting(s,"align_tables",1) ?? {assert false;return}
+    assert enabled.prefs.align_tables && !s.prefs.align_tables
+    let d=Document {source:"Before\nA|B\n---|---\nx|y\nAfter",line:2}
+    let tables=typeset(d.source,0).tables
+    assert table_exit(mut d,tables,false,false).is_none()
+    d.line=5
+    assert table_exit(mut d,tables,false,false).is_none()
+    d.line=4
+    assert table_exit(mut d,tables,true,false).is_none()
+    d.line=2
+    assert table_exit(mut d,tables,false,false).is_none()
+    d.line=5
+    let table=table_exit(mut d,tables,false,false) ?? {assert false;return}
+    let plan=align_table(d.source,table,CocoaRange {start:units(d.source)-5,length:5}) ?? {assert false;return}
+    assert plan.caret==units("Before\n")+units(plan.text)+1 && plan.selected==5
+    assert table_exit(mut d,tables,false,false).is_none()
+    d.line=2
+    assert table_exit(mut d,tables,true,true).is_none()
+    d.line=1
+    assert table_exit(mut d,tables,false,false).is_none()
+}

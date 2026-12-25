@@ -120,7 +120,7 @@ priv fn paragraph(source:bool,z:f64) -> Cocoa needs {Typesetter,Foundation} {
 
 priv fn run_font(r:Run,z:f64,opening:bool) -> Cocoa needs {Typesetter} {
     if opening {return text_font(14.0*z,0.0,true,false)}
-    let fixed=r.kind=="code" || r.kind=="inline"
+    let fixed=r.kind=="code" || r.kind=="inline" || r.kind=="yaml"
     let weight:f64=if r.kind=="alert" {0.3} else if r.bold && !fixed {0.4} else {0.0}
     text_font(r.size.to_f64()*z,weight,fixed,r.italic)
 }
@@ -171,6 +171,7 @@ priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,
             Typesetter.attributes(s.source,attrs,raw)
         }
         if r.kind=="html" || r.kind=="details" || r.kind=="detailsEnd" {syntax_span(s.source,raw,"html")}
+        if r.kind=="yaml" {syntax_span(s.source,raw,"yaml")}
         if r.kind=="code" {syntax_span(s.source,raw,r.arg)}
         if r.kind=="diagram" {syntax_span(s.source,raw,"mermaid")}
     }
@@ -224,6 +225,7 @@ priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,
         } else if math {append_text(s.shown,Typesetter.substring(Canvas.string(s.source),raw),attrs)}
     } else {
         if !r.text.is_empty() {append_text(s.shown,ns(r.text),attrs)}
+        if r.kind=="yaml" {syntax_span(s.shown,CocoaRange {start,length:Canvas.length(s.shown)-start},"yaml")}
         if r.kind=="code" {
             syntax_span(s.shown,CocoaRange {start,length:Canvas.length(s.shown)-start},r.arg)
             if r.text.is_empty() || r.text.ends_with("\n") {append_text(s.shown,ns("\u{200b}"),attrs)}
@@ -251,6 +253,7 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
     for a in p.layout.actions {
         if a.run==draft || (a.kind=="language" && spans[4*a.run]==header) {continue}
         let range=displayed(spans,a.run,a.run+1)
+        if range.length==0 {continue}
         Typesetter.attribute(s.shown,ns("FBAction"),cocoa_json(std.json.encode(a)),range)
         Typesetter.attribute(s.shown,Typesetter.keys().cursor,Typesetter.hand(Typesetter.cursors()),range)
     }
@@ -316,6 +319,7 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
     let z=e.zoom
     let header=e.header
     let visual=e.visual
+    let editing=visual && p.editing_properties
     let shown=temporary(Typesetter.attributed())
     let cards=temporary(EditorHost.arrays())
     Mac.updating(true)
@@ -331,10 +335,17 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
     let attachments:Vec<bool> = []
     let pos:u64=0
     let start:u64=0
+    let yaml_start:u64=0
     for r in p.runs {
+        if r.kind=="yaml" {yaml_start=pos}
         let raw=CocoaRange {start:pos,length:r.n}
         let opening=r.kind=="language" && pos==header
-        if attachments.len()==draft {
+        if (r.kind=="editProperties" && !visual) || (editing && (r.kind=="propertyKey" || r.kind=="propertyValue" || r.kind=="propertyGap")) {
+            attachments.push(false)
+        } else if r.kind=="yaml" && !editing {
+            syntax_span(source,raw,"yaml")
+            attachments.push(false)
+        } else if attachments.len()==draft {
             // A Mermaid edit shows its source only for this layout.
             let code=r.clone()
             code.kind="code"
@@ -344,6 +355,13 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
             attachments.push(typeset_run(s,r,raw,start,opening,theme,p.notes))
         }
         let end=Canvas.length(shown)
+        if visual && r.kind=="propertyEnd" {
+            let first=CocoaRange {length:1}
+            Typesetter.attribute(shown,ns("FBProperties"),object_range(CocoaRange {length:pos+r.n}),first)
+            if editing {
+                Typesetter.attribute(shown,ns("FBYAML"),object_range(CocoaRange {start:yaml_start,length:pos-yaml_start}),first)
+            }
+        }
         spans.push(pos)
         spans.push(r.n)
         spans.push(start)

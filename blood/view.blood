@@ -89,7 +89,9 @@ priv fn bottom_bar(mut v:ui.View<Action>,s:State,t:Theme,x:f32,end:f32,h:f32) {
     let start=x+if editing {354.0} else {264.0}
     let space=end-88.0-start
     if space>=148.0 {
-        let text=if space>370.0 {"${d.words} words   ·   ${(d.words+219)/220} min read     Ln ${d.line}, Col ${d.column}    ${s.prefs.zoom}%"} else {"${d.words} words   ·   ${(d.words+219)/220} min read"}
+        let count=if d.words==1 {"1 word"} else {"${d.words} words"}
+        let text="$count   ·   ${(d.words+219)/220} min read"
+        if space>370.0 {text.push("     Ln ${d.line}, Col ${d.column}    ${s.prefs.zoom}%")}
         let size=v.measure_text(text,ui.Font.sized(11.5,ui.FACE_REGULAR))
         let pos=start+std.num.max(0.0f32,(space-size)*0.5)
         label(mut v,"words",text,pos,y,space,42.0,11.5,t.muted,ui.FACE_REGULAR)

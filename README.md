@@ -31,6 +31,10 @@ In Source, Split and Visual, press **Return** to continue a list at the same ind
 
 Type a slash at the beginning of a line to open a searchable insertion menu. Slash commands are on by default and can be disabled under **Settings → Editor**. For example, type `/table` and press Return to choose dimensions in the menu. Click a cell or use arrows and Return. The size excludes the header. Escape backs out. Try `/note`, `/mermaid`, `/code` or `/task` too.
 
+Start a document with YAML between `---` lines to show a collapsible **Properties** section in Preview and Visual. Type `/properties` or `/frontmatter` in Source or Visual, or choose **Format → Document Properties**, to create a block or jump to an existing one. In Visual, click **Edit YAML** to change the metadata inline, then **Done** to see the nested properties again. Source keeps your YAML, including comments and quotes.
+
+In a table cell, press **⌥Return** to insert `<br>` and keep writing in the same cell. **Format → Format Table** lines up the pipes in the current table, including when you’re editing in Visual. Turn on **Settings → Editor → Automatically align Markdown tables** to do this when you leave a table you’ve edited. It’s off by default.
+
 GitHub-style Markdown includes task lists, tables with column alignment, strikethrough, links, emoji and Note, Tip, Important, Warning and Caution callouts. Choose Format → Callout to wrap selected text. Click a Mermaid figure to zoom, or use Edit to change its source. Math uses dollar delimiters. Use `==highlight==` or `<mark>` to highlight text. The theme supplies the highlight color, even with a data-color attribute. Preview hides HTML comments and recognizes selected HTML such as colored spans, nested details and summary sections, and img tags.
 
 The native parser covers a subset of GFM. FullBleed implements its own diagram and equation layout. Complex Mermaid directives, custom TeX macros and arbitrary HTML/CSS have limited support. Try the [playground](examples/Playground.md), [formatting](examples/Formatting.md), [figures](examples/Figures.md), [highlighting](examples/Highlighting.md) and [reading](examples/Reading.md) examples.
