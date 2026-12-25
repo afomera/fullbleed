@@ -118,6 +118,16 @@ Use Apple silicon macOS with Blood 0.0.22, Xcode 26 or newer with `actool`, Rust
 - `python3 tests/scroll.py` steps through one and twelve copies of the playground in a separate offscreen app. It checks scroll offsets and reports full viewport redraw times with synchronized scrolling off and on.
 - `make finder-test` registers the local app with Launch Services and opens four temporary Markdown files in a separate test instance. It leaves default app preferences alone.
 
+### Experimental Intel Mac build
+
+Cross-compile on the same Apple silicon build host with Blood 0.0.22. The Intel app targets macOS 15 or later and uses the same resources as the Apple silicon app.
+
+- `make build-intel` creates `.build/intel/FullBleed.app` with diagnostics.
+- `make build-dist-intel` creates `.build/distribution-intel/FullBleed.app` with the distribution size optimizations. Both local apps are ad hoc signed.
+- `make smoke-intel` runs the editor, CLI and MCP tests under Rosetta. It checks the architecture of each disposable executable so an Apple silicon test binary can’t mask an Intel regression.
+
+For a hardware check, run the Intel app on an Intel Mac with macOS 15 or later. Check Metal rendering, open and save a file, verify table alignment, and test CLI access. The public download and release commands still target Apple silicon.
+
 ### Native app architecture
 
 [Blood](blood) owns document and tab state, the main UI, the [Markdown display list](blood/markdown.blood), [emoji](blood/emoji.blood), [math](blood/math.blood) and [diagrams](blood/diagrams.blood). Blood UI lays out the window and builds the [menu tree and default shortcuts](blood/menus.blood). The [slash menu](blood/commands.blood) uses `ui.kit.MenuState` for keyboard navigation.

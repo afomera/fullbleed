@@ -7,13 +7,20 @@ GRAMMAR := blood/.blood/syntax/rules.h
 SYNTAX_TEST := .build/libfullbleed_syntax.dylib
 RES = $(APP)/Contents/Resources
 APP_RESOURCES := .build/icon-output/Assets.car icons/languages.json .build/ThirdParty.txt
-.PHONY: build build-dist run test smoke finder-test
+INTEL_APP := .build/intel/FullBleed.app
+INTEL_BINS := .build/fullbleed-intel .build/fullbleed-dist-intel .build/fullbleed-test-intel
+.PHONY: build build-dist build-intel build-dist-intel run test smoke smoke-intel finder-test
 # Keep separate binaries so switching profiles never reuses the wrong diagnostics.
 build: .build/fullbleed $(APP_RESOURCES)
 build-dist: APP := .build/distribution/FullBleed.app
 build-dist: .build/fullbleed-dist $(APP_RESOURCES)
+build-intel: APP := $(INTEL_APP)
+build-intel: .build/fullbleed-intel $(APP_RESOURCES)
+build-dist-intel: APP := .build/distribution-intel/FullBleed.app
+build-dist-intel: .build/fullbleed-dist-intel $(APP_RESOURCES)
 
-build build-dist:
+build build-dist build-intel build-dist-intel:
+	$(if $(filter $(INTEL_BINS),$<),@test "$$(lipo -archs $<)" = x86_64)
 	mkdir -p $(APP)/Contents/MacOS $(RES)
 	$(RM) $(RES)/Languages.deflate $(RES)/Welcome.md
 	cp Info.plist $(APP)/Contents/
@@ -25,19 +32,23 @@ build build-dist:
 	codesign --force --sign - $(APP)
 	codesign --verify --strict $(APP)
 
-.build/fullbleed-dist: override APP_FLAGS += --strip-blame
-.build/fullbleed .build/fullbleed-dist: blood/*.blood blood/package.lock blood/*.m Makefile $(GRAMMAR)
+.build/fullbleed-dist .build/fullbleed-dist-intel: override APP_FLAGS += --strip-blame
+$(INTEL_BINS): override APP_FLAGS += --target x86_64-apple-darwin
+$(INTEL_BINS): BUILD_ENV := BLOOD_CPU=generic
+.build/fullbleed .build/fullbleed-dist .build/fullbleed-intel .build/fullbleed-dist-intel: blood/*.blood blood/package.lock blood/*.m Makefile $(GRAMMAR)
 	mkdir -p .build
-	cd blood && $(BLOOD) build $(APP_FLAGS) -o ../$@
+	cd blood && $(BUILD_ENV) $(BLOOD) build $(APP_FLAGS) -o ../$@
 
 # Build the automation callbacks only for the disposable UI test copies.
-.build/fullbleed-test: blood/*.blood blood/package.lock blood/*.m tests/*.m tests/settingsprobe.blood Makefile $(GRAMMAR)
-	mkdir -p .build/ui-test/.blood
-	cp -R blood/.blood/syntax .build/ui-test/.blood/
-	cp blood/*.blood blood/package.lock .build/ui-test/
-	cp tests/settingsprobe.blood .build/ui-test/
-	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > .build/ui-test/host.m
-	cd .build/ui-test && $(BLOOD) build $(APP_FLAGS) -o ../fullbleed-test
+.build/fullbleed-test: TEST_DIR := .build/ui-test
+.build/fullbleed-test-intel: TEST_DIR := .build/ui-test-intel
+.build/fullbleed-test .build/fullbleed-test-intel: blood/*.blood blood/package.lock blood/*.m tests/*.m tests/settingsprobe.blood Makefile $(GRAMMAR)
+	mkdir -p $(TEST_DIR)/.blood
+	cp -R blood/.blood/syntax $(TEST_DIR)/.blood/
+	cp blood/*.blood blood/package.lock $(TEST_DIR)/
+	cp tests/settingsprobe.blood $(TEST_DIR)/
+	printf '%s\n' '#define FULLBLEED_UI_TESTS 1' '#include "../../blood/host.m"' > $(TEST_DIR)/host.m
+	cd $(TEST_DIR) && $(BUILD_ENV) $(BLOOD) build $(APP_FLAGS) -o ../$(@F)
 
 .build/icon-output/Assets.car: fullbleed-icon.png icons/icon.json icon.py
 	python3 icon.py
@@ -75,6 +86,10 @@ test: syntax-test
 	cd blood && $(BLOOD) check && $(BLOOD) test && $(BLOOD) lint
 
 smoke: build
+smoke-intel: export APP := $(INTEL_APP)
+smoke-intel: export FULLBLEED_INTEL_TEST := 1
+smoke-intel: build-intel .build/fullbleed-test-intel
+smoke smoke-intel:
 	FULLBLEED_START_TEST=new python3 tests/smoke.py
 	FULLBLEED_START_TEST=recent FULLBLEED_SITE_THEME=Light python3 tests/smoke.py
 	FULLBLEED_START_TEST=skip python3 tests/smoke.py

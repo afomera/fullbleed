@@ -1,13 +1,11 @@
 namespace fullbleed
 
-// NSTextAlignment on Apple silicon.
-priv const center_alignment:u64=1
-priv const right_alignment:u64=2
-
 // The display list is independent of a particular width, zoom or draft.
 // Resolve each span only after TextKit accepts its text or attachment.
 priv extern service Typesetter {
     fn keys() -> AttributeKeys = "fullbleed_attribute_keys"
+    fn center_alignment() -> u64 = "fullbleed_align_center"
+    fn right_alignment() -> u64 = "fullbleed_align_right"
     @objc("capitalizedString") fn capitalized(text:Cocoa) -> Cocoa
     @objc_class("NSTextTable") fn tables() -> Cocoa
     @objc_class("NSTextTableBlock") fn table_blocks() -> Cocoa
@@ -251,6 +249,8 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
         Typesetter, Canvas, Foundation, LineIndex, Gallery
 } {
     let z=s.zoom
+    let center_alignment=Typesetter.center_alignment()
+    let right_alignment=Typesetter.right_alignment()
     for a in p.layout.actions {
         if a.run==draft || (a.kind=="language" && spans[4*a.run]==header) {continue}
         let range=displayed(spans,a.run,a.run+1)

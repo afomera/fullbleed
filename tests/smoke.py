@@ -9,8 +9,11 @@ import tempfile
 import time
 
 def test_app(root, callbacks=True):
-    if callbacks:
-        subprocess.run(['make', '-s', '.build/fullbleed-test'], check=True)
+    intel = os.getenv('FULLBLEED_INTEL_TEST') == '1'
+    binary = '.build/fullbleed-test-intel' if intel else '.build/fullbleed-test'
+    # smoke-intel builds its callback binary up front, in a separate tree.
+    if callbacks and not intel:
+        subprocess.run(['make', '-s', binary], check=True)
     app=root/'FullBleed.app'
     # Never let Launch Services send real theme links or files to a disposable app.
     source=Path(os.getenv('APP','FullBleed.app'))
@@ -22,7 +25,9 @@ def test_app(root, callbacks=True):
         info.pop(key,None)
     (app/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     if callbacks:
-        shutil.copy('.build/fullbleed-test',app/'Contents/MacOS/FullBleed')
+        shutil.copy(binary,app/'Contents/MacOS/FullBleed')
+    if intel:
+        assert subprocess.check_output(['lipo','-archs',app/'Contents/MacOS/FullBleed'],text=True).strip() == 'x86_64'
     subprocess.run(['codesign','--force','--sign','-',app], check=True)
     return app
 

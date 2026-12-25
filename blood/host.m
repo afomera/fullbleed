@@ -3,6 +3,24 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#if defined(__x86_64__)
+// Blood 0.0.22 uses Darwin's 64-bit inode layout but imports the legacy
+// x86_64 symbol names. Let the SDK select the matching $INODE64 functions.
+#include <sys/stat.h>
+#define FB_STAT_ENTRY(name, args) __attribute__((visibility("hidden"))) int fb_##name args __asm__("_" #name)
+FB_STAT_ENTRY(fstat, (int, struct stat *));
+FB_STAT_ENTRY(lstat, (const char *, struct stat *));
+FB_STAT_ENTRY(fstatat, (int, const char *, struct stat *, int));
+#undef FB_STAT_ENTRY
+int fb_fstat(int fd, struct stat *s) { return fstat(fd, s); }
+int fb_lstat(const char *path, struct stat *s) { return lstat(path, s); }
+int fb_fstatat(int fd, const char *path, struct stat *s, int flags) { return fstatat(fd, path, s, flags); }
+#endif
+
+// AppKit swaps these two enum values between arm64 and x86_64.
+uint64_t fullbleed_align_center(void) { return NSTextAlignmentCenter; }
+uint64_t fullbleed_align_right(void) { return NSTextAlignmentRight; }
+
 typedef uint64_t Key;
 extern void *blood_mac_nswindow(Key);
 static NSWindow *window;
