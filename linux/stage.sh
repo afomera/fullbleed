@@ -15,7 +15,7 @@ cmp blood/package.lock "$root/fetch/package.lock"
 
 rm -f "$workspace"/app/*.blood
 cp "$@" linux/*.blood "$workspace/app/"
-cp linux/images.c linux/appearance.c linux/print.c linux/accessibility.c "$workspace/app/"
+cp linux/images.c linux/appearance.c linux/print.c linux/accessibility.c linux/x11_ime.c "$workspace/app/"
 cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
 python3 linux/badges.py > "$workspace/app/badge_art.blood"
@@ -34,7 +34,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["fb_rx_*", "fb_syntax", "fb_picture_*", "fb_desktop_*"]
         linux: Link {
-            c_sources: ["tables.c","images.c","appearance.c","print.c","accessibility.c"]
+            c_sources: ["tables.c","images.c","appearance.c","print.c","accessibility.c","x11_ime.c"]
             c_flags: [$includes]
             libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
         }
@@ -53,7 +53,8 @@ END
 # Keep desktop input support local to the generated 0.0.23 host.
 if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock staged.lock ||
    ! cmp -s ../../../linux/desktop_input.patch staged.patch ||
-   ! cmp -s ../../../linux/window_frame.patch staged.frame; then
+   ! cmp -s ../../../linux/window_frame.patch staged.frame ||
+   ! cmp -s ../../../linux/x11_ime.patch staged.ime; then
     rm -rf pkg
     awk -F'"' '/hash: "blake3:/ {sub(/^blake3:/,"",$2); hash=$2} /path: "pkg\// {print hash,$2}' ../fetch/package.lock |
     while read -r hash dir; do
@@ -71,6 +72,8 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     rm -f pkg/regex/fast_lit_tests.blood pkg/regex/regex_teddy_tests.blood
     (cd ../../.. && git apply --directory=.build/linux/native linux/desktop_input.patch)
     (cd ../../.. && git apply --directory=.build/linux/native linux/window_frame.patch)
+    (cd ../../.. && git apply --directory=.build/linux/native linux/x11_ime.patch)
+    cp ../../../linux/x11_ime.patch staged.ime
     cp ../../../linux/window_frame.patch staged.frame
     cp ../../../linux/desktop_input.patch staged.patch
     cp ../fetch/package.lock staged.lock
