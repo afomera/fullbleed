@@ -13,3 +13,11 @@ if [ ! -s "$prefix-client-protocol.h" ] || [ ! -s "$prefix-protocol.c" ] ||
     wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
     wayland-scanner private-code "$xml" "$prefix-protocol.c"
 fi
+
+xml="$(pkg-config --variable=pkgdatadir wayland-protocols)/staging/xdg-activation/xdg-activation-v1.xml"
+prefix=pkg/ui/linux/third_party/xdg-activation-v1
+if [ ! -s "$prefix-client-protocol.h" ] || [ ! -s "$prefix-protocol.c" ] ||
+    [ "$xml" -nt "$prefix-client-protocol.h" ]; then
+    wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
+    wayland-scanner private-code "$xml" "$prefix-protocol.c"
+fi

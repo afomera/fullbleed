@@ -119,4 +119,7 @@ sleep 2
 grep 'wl_data_offer.*receive.*text/uri-list' "$HOME/app.log" || { tail -20 "$HOME/app.log"; exit 1; }
 "$app" read | grep -q 'Wayland file drop'
 echo 'Wayland file drop and opening a path with spaces passed.'
+timeout 12 env -u DISPLAY "$app" open "$HOME/Before.md"
+"$app" read | grep -q 'Before.md'
+echo 'Second Wayland launch opened the document in the original process.'
 SESSION

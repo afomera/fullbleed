@@ -45,7 +45,7 @@ priv fn checkbox(mut v:ui.View<Action>,t:Theme,checked:bool,index:u64) {
     v.spacer("inset$index",fixed(10.0),fixed(1.0))
 }
 
-priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,align:str,pictures:LinuxPictures) {
+priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,align:str,pictures:LinuxPictures,sel:ReadingSelection) {
     let line:u64=0
     let part:u64=0
     let room=w
@@ -116,22 +116,31 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
                 room-=width
                 if k=="footnote" || k=="link" {
                     v.stack("part$part",ui.Box {w:fixed(width),h:fixed(if k=="footnote" {24.0} else {size+4.0})}) {mut v =>
+                        reading_highlight(mut v,sel,t,j,i,span,font,0.0,size+4.0)
                         v.text("reference",span,st)
                         if k=="link" {fill(mut v,"underline",0.0,size+3.0,width,1.0,ink,0.0)}
                     }
-                    reference_hit(mut v,r,p,j)
+                    let note=if k=="footnote" {field_text(p.notes,r.arg)} else {""}
+                    reading_input(mut v,sel.dragging,std.u64.MAX,true,note)
                 } else if r.marked || r.strike || key || mono {
                     let bg=v.style(ui.Style {radius:if key {5.0} else {1.0},
                         bg:if r.marked {.Some(color(marked_bg(t)))} else if key {.Some(color(t.hover))}
                             else if mono {.Some(color(t.code))} else {.None},
                         border_w:if key {1.0} else {0.0},border:.Some(color(t.line))})
                     v.stack("part$part",ui.Box {style:bg,w:fixed(width),h:fixed(22.0)}) {mut v =>
+                        reading_highlight(mut v,sel,t,j,i,span,font,pad*0.5,22.0)
                         v.row("center",ui.Box {h:.Fill,align:.Center,pad:ui.Insets {left:pad*0.5}}) {mut v =>
                             v.text("value",span,st)
                         }
                         if r.strike {fill(mut v,"strike",0.0,11.0,width,1.25,t.muted,0.0)}
                     }
-                } else {v.text("part$part",span,st)}
+                } else {
+                    v.stack("part$part",ui.Box.fixed(width,size+4.0)) {mut v =>
+                        reading_highlight(mut v,sel,t,j,i,span,font,0.0,size+4.0)
+                        v.text("ink",span,st)
+                    }
+                }
+                v.text_fragment(ui.TextFragment {id:v.scope_id().child("part$part"),run:j,byte:i,length:n,face,size,inset:pad*0.5})
                 part+=1
                 i+=n
             }
@@ -147,13 +156,13 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
     v.end(move row)
 }
 
-priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictures:LinuxPictures) {
+priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictures:LinuxPictures,sel:ReadingSelection) {
     let i=start
     while i<end {
         if p.runs[i].folded || p.runs[i].kind=="detailsEnd" {i+=1;continue}
         if (p.runs[i].kind=="table" || p.runs[i].kind=="row") && !p.runs[i].folded {
             if table_row_index(p.layout.cells,i) is .Some(first) {
-                i=preview_table_row(mut v,p,t,w,first,pictures)
+                i=preview_table_row(mut v,p,t,w,first,pictures,sel)
                 continue
             }
         }
@@ -162,11 +171,8 @@ priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictu
             p.runs[i].kind!="propertyGap" && p.runs[i].kind!="propertyEnd" {i+=1}
         if i==a {v.spacer("gap$a",fixed(1.0),fixed(14.0))}
         else {
-            v.col("line$a",ui.Box {}) {mut v => paragraph(mut v,p,t,a,i,w,"",pictures)}
-            v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
-                if e.kind is .Down {button:.Left,clicks:2} {return .Send(Action {op:"editParagraph",index:a})}
-                .Pass
-            })
+            v.col("line$a",ui.Box {}) {mut v => paragraph(mut v,p,t,a,i,w,"",pictures,sel)}
+            reading_input(mut v,sel.dragging,a,false,"")
         }
         i+=1
     }
@@ -184,7 +190,7 @@ priv fn language_badge(mut v:ui.View<Action>,key:str,t:Theme,x:f32,y:f32,span:f3
     }
 }
 
-priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,syntax:LinuxSyntax,pictures:LinuxPictures) {
+priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,syntax:LinuxSyntax,pictures:LinuxPictures,sel:ReadingSelection) {
     let r=p.runs[card.end-1]
     let lang=syntax_title(syntax,r.arg)
     let bg=v.style(ui.Style {radius:11.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.code))})
@@ -221,6 +227,8 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,synt
                 let inset=if syntax.code_numbers {card.gutter.to_f32()+5.0} else {0.0f32}
                 for i in 0..lines.len() {
                     v.stack("row$i",ui.Box {h:fixed(22.0)}) {mut v =>
+                        v.text_fragment(ui.TextFragment {id:v.scope_id(),run:card.end-1,byte:start,length:lines[i].len(),face:ui.FACE_MONO,size:14.0,inset})
+                        reading_highlight(mut v,sel,t,card.end-1,start,lines[i],ui.Font.sized(14.0,ui.FACE_MONO),inset,22.0)
                         if syntax.code_numbers {
                             label(mut v,"no","${i+1}",0.0,0.0,inset-4.0,22.0,12.0,t.muted,ui.FACE_MONO)
                         }
@@ -237,7 +245,7 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,synt
     }
 }
 
-priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSyntax,pictures:LinuxPictures) {
+priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSyntax,pictures:LinuxPictures,sel:ReadingSelection) {
     let paper=v.style(ui.Style {bg:.Some(color(t.paper))})
     let w=std.num.max(80.0f32,width-60.0)
     v.scroll("preview",ui.Box {h:.Fill,style:paper}) {mut v =>
@@ -245,13 +253,13 @@ priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSy
             let i:u64=0
             for card in page.layout.cards {
                 if card.first<i {continue}
-                prose(mut v,page,t,i,card.first,w,pictures)
+                prose(mut v,page,t,i,card.first,w,pictures,sel)
                 let pad=if card.first==0 && page.runs[0].kind=="properties" {2.0f32} else if card.code {5.0f32} else {14.0f32}
                 v.col("block${card.first}",ui.Box {pad:ui.Insets {top:pad,bottom:4.0}}) {mut v =>
                     if card.first==0 && page.runs[0].kind=="properties" {
                         let plan=metadata_layout(page,w,false)
                         metadata_card(mut v,plan,t,w)
-                    } else if card.code {code_card(mut v,page,t,card,w,syntax,pictures)}
+                    } else if card.code {code_card(mut v,page,t,card,w,syntax,pictures,sel)}
                     else {
                         let tint=tone_color(card.tone,t)
                         let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(tint),0.028)),
@@ -259,7 +267,7 @@ priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSy
                         v.row("quote",ui.Box {style:st,pad:ui.Insets {left:14.0,top:9.0,bottom:9.0,right:14.0},gap:10.0}) {mut v =>
                             if card.symbol=="lightbulb" {icon(mut v,"bulb","lightbulb",0.0,5.0,17.0,tint)}
                             else {v.rect("bar",ui.Box {w:fixed(3.0),h:.Fill,style:v.style(ui.Style {bg:.Some(color(tint))})})}
-                            v.col("body",ui.Box {}) {mut v => prose(mut v,page,t,card.first,card.end,w-56.0,pictures)}
+                            v.col("body",ui.Box {}) {mut v => prose(mut v,page,t,card.first,card.end,w-56.0,pictures,sel)}
                         }
                     }
                 }
@@ -267,7 +275,8 @@ priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSy
                 while i<page.runs.len() && (page.runs[i].kind=="hide" || page.runs[i].kind=="quoteEnd") {i+=1}
                 if i<page.runs.len() && page.runs[i].kind=="break" {i+=1}
             }
-            prose(mut v,page,t,i,page.runs.len(),w,pictures)
+            prose(mut v,page,t,i,page.runs.len(),w,pictures,sel)
         }
+        reading_input(mut v,sel.dragging,std.u64.MAX,false,"")
     }
 }

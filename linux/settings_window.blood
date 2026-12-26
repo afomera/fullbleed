@@ -47,7 +47,9 @@ priv fn preferences_frame(mut s:Linux,mut win:ui.Window,mut scene:ui.Scene<Actio
             s.d.status="Unable to open Settings"
             return
         }
-        scene=ui.Scene.new<Action>(940.0,690.0)
+        let initial=restore_window(mut win,s.settings.windows.saved.settings,700,360)
+        s.settings.windows.last.settings=initial.clone()
+        scene=ui.Scene.new<Action>(if initial.w==0 {940.0} else {initial.w.to_f32()},if initial.h==0 {690.0} else {initial.h.to_f32()})
         let _=win.font(ui.FACE_USER,"Inter",ui.FACE_REGULAR)
         let _=win.font(ui.FACE_USER+1u8,"Inter",ui.FACE_BOLD)
     } else if s.settings.raise_window {

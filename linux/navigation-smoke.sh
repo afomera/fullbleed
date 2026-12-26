@@ -4,7 +4,7 @@
 set -eu
 unset WAYLAND_DISPLAY DISPLAY FULLBLEED_SOCKET
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" 2>/dev/null || { sleep .5; rm -rf "$tmp"; }' EXIT
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config"
 export FULLBLEED_FILE_DIALOG=path FULLBLEED_SOCKET="$tmp/agent.sock"
 mkdir -p "$XDG_CONFIG_HOME/fullbleed" "$tmp/Writing"

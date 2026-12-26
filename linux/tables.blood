@@ -21,7 +21,7 @@ priv fn cell_pad(width:f32) -> f32 {
     std.num.max(1.0f32,std.num.min(11.0f32,(width-18.0)*0.20))
 }
 
-priv fn preview_table_row(mut v:ui.View<Action>,p:Page,t:Theme,w:f32,first:u64,pictures:LinuxPictures) -> u64 {
+priv fn preview_table_row(mut v:ui.View<Action>,p:Page,t:Theme,w:f32,first:u64,pictures:LinuxPictures,sel:ReadingSelection) -> u64 {
     let cell=p.layout.cells[first]
     let count=cell.columns
     let width=(w-1.0)/count.to_f32()
@@ -36,7 +36,7 @@ priv fn preview_table_row(mut v:ui.View<Action>,p:Page,t:Theme,w:f32,first:u64,p
                 v.rect("line$i",ui.Box {w:fixed(1.0),h:.Fill,style:grid})
                 v.col("column$i",ui.Box {w:fixed(width-1.0),min_h:39.0,
                     pad:ui.Insets {top:8.0,bottom:8.0,left:pad,right:pad}}) {mut v =>
-                    paragraph(mut v,p,t,c.first,c.end-1,std.num.max(1.0f32,width-pad*2.0-1.0),c.align,pictures)
+                    paragraph(mut v,p,t,c.first,c.end-1,std.num.max(1.0f32,width-pad*2.0-1.0),c.align,pictures,sel)
                 }
             }
             v.rect("end",ui.Box {w:fixed(1.0),h:.Fill,style:grid})

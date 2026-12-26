@@ -46,15 +46,11 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
-    if s.rows.len()>count {
-        let thumb=std.num.max(22.0f32,h*count.to_f32()/s.rows.len().to_f32())
-        fill(mut v,"scrollbar",w-6.0,(h-thumb)*top.to_f32()/(s.rows.len()-count).to_f32(),4.0,thumb,t.hover,2.0)
-    }
-    if !s.settings.prefs.wrap && s.longest>s.cols {
-        let track=std.num.max(24.0f32,w-source_inset(s)-12.0)
-        let thumb=std.num.max(22.0f32,track*s.cols.to_f32()/s.longest.to_f32())
-        let left=source_inset(s)+(track-thumb)*s.d.source_left.to_f32()/(s.longest-s.cols).to_f32()
-        fill(mut v,"horizontal",left,h-6.0,thumb,4.0,t.muted,2.0)
+    let wide=!s.settings.prefs.wrap && s.longest>s.cols
+    scroll_track(mut v,s,"source",w-12.0,0.0,if wide {h-12.0} else {h},top.to_f32(),count.to_f32(),s.rows.len().to_f32())
+    if wide {
+        let left=source_inset(s)
+        scroll_track(mut v,s,"horizontal",left,h-12.0,w-left-12.0,s.d.source_left.to_f32(),s.cols.to_f32(),s.longest.to_f32())
     }
     v.end(move area)
     v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
@@ -73,7 +69,8 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         }
         if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"release"})}
         let press=e.kind is .Down {button:.Left,clicks:_}
-        if press || (s.dragging && e.kind is .Move) {
+        if s.dragging && e.kind is .Move {return .Send(selection_drag(e.x,e.y,w,h))}
+        if press {
             let row=std.num.min(s.rows.len()-1,top+(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64())
             let col=(std.num.max(0.0f32,e.x-source_inset(s))/std.num.max(cell,1.0f32)+0.5).to_u64()
             let op=if e.kind is .Down {button:.Left,clicks:3} {"sourceLine"}
@@ -197,7 +194,7 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
                         v.rect("rule",ui.Box {w:if vertical {.Fill} else {fixed(1.0)},h:if vertical {fixed(1.0)} else {.Fill},style:line})
                     }
                     if s.mode=="read" || (split && (i==0)==reverse) {
-                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:fixed(ph)}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures)}
+                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:fixed(ph)}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures,s.selection);preview_scrollbar(mut v,s,pw,ph)}
                     } else {source(mut v,s,t,sw,sh)}
                 }
             }

@@ -30,7 +30,7 @@ priv fn draw_external(s:Linux,mut v:ui.View<Action>) {
         }
         settings_shortcuts(mut v,s)
         if s.detached=="read" {
-            v.stack("preview${s.tabs.id}",ui.Box.fill()) {mut v => preview(mut v,s.page,t,w,s.syntax,s.pictures)}
+            v.stack("preview${s.tabs.id}",ui.Box.fill()) {mut v => preview(mut v,s.page,t,w,s.syntax,s.pictures,s.selection);preview_scrollbar(mut v,s,w,h)}
             if s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
             note_tip(mut v,s,w,h)
         } else {
@@ -83,12 +83,14 @@ priv fn move_textures(mut p:LinuxPictures,mut old:ui.Window) needs {ui.WindowHos
     p.zoom=""
 }
 
-priv fn prepare_detached(mut s:Linux,mut win:ui.Window,mut pane:ui.Window,mut scene:ui.Scene<Action>) -> bool needs {ui.WindowHost} {
+priv fn prepare_detached(mut s:Linux,mut win:ui.Window,mut pane:ui.Window,mut scene:ui.Scene<Action>) -> bool needs {ui.WindowHost,DesktopInput} {
     if !s.detached.is_empty() && !pane.is_open() {
         pane=ui.Window.open(620.0,680.0,"FullBleed",if s.palette.dark {.Dark} else {.Light},
             .Standard {min_w_pt:360.0,min_h_pt:300.0})
         if pane.is_open() {
-            scene=ui.Scene.new<Action>(620.0,680.0)
+            let initial=restore_window(mut pane,s.settings.windows.saved.pane,360,300)
+            s.settings.windows.last.pane=initial.clone()
+            scene=ui.Scene.new<Action>(if initial.w==0 {620.0} else {initial.w.to_f32()},if initial.h==0 {680.0} else {initial.h.to_f32()})
             if s.settings.prefs.scale!=100 {let _=pane.set_ui_scale(s.settings.prefs.scale*10)}
             let _=pane.font(ui.FACE_USER,"Inter",ui.FACE_REGULAR)
             let _=pane.font(ui.FACE_USER+1u8,"Inter",ui.FACE_BOLD)

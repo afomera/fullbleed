@@ -28,6 +28,7 @@ priv struct LinuxPreferences {
 
 priv struct LinuxSettings {
     frame:WindowFrame=WindowFrame {}
+    windows:WindowSizes=WindowSizes {}
     night:bool=false
     builder:AppearanceState=AppearanceState {}
     gallery_offset:u64=0

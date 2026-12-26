@@ -9,12 +9,19 @@ diff -U1 -r a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
 diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c
-@@ -522,2 +522,21 @@
+@@ -522,2 +522,28 @@
 
 +// Blood draws the fallback title bar. Move and resize require the serial
 +// from the pointer press, before events cross the application queue.
 +uint64_t fb_desktop_frame(uint64_t host, uint64_t height, uint64_t buttons, uint64_t op) {
 +    BORROW_SHELL(s, host);
++    // Read the current normal client size in desktop points on either backend.
++    if (op == 3) {
++        if (!s || s->dead || s->maximized || s->acked_full || s->fullscreen) return 0;
++        float z = ui_scale_of(s);
++        return ((uint64_t)lroundf(s->w_pt * z) << 32) |
++                         (uint32_t)lroundf(s->h_pt * z);
++    }
 +    if (!s || s->dead || !s->xdg_top || s->server_frame || s->acked_full) return 0;
 +    s->frame_height = height;
 +    s->frame_buttons = buttons;
@@ -93,3 +100,25 @@ diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 +    ((LinuxShell *)d)->server_frame = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 +}
  static const struct zxdg_toplevel_decoration_v1_listener deco_l = { .configure = deco_configure };
+diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1522,2 +1522,18 @@
+             const xcb_property_notify_event_t *pn = (const xcb_property_notify_event_t *)ev;
++            // Preserve the normal size across both WM-initiated and app-initiated changes.
++            if (pn->window == s->xwin && pn->atom == s->net_state) {
++                xcb_get_property_reply_t *p = xcb_get_property_reply(s->xcb,
++                    xcb_get_property(s->xcb, 0, s->xwin, s->net_state, XCB_ATOM_ATOM, 0, 64), NULL);
++                if (p) {
++                    s->maximized = s->fullscreen = false;
++                    const xcb_atom_t *atoms = xcb_get_property_value(p);
++                    xcb_atom_t horz = intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_HORZ");
++                    xcb_atom_t vert = intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_VERT");
++                    for (int i = 0; i < xcb_get_property_value_length(p) / 4; ++i) {
++                        if (atoms[i] == horz || atoms[i] == vert) s->maximized = true;
++                        if (atoms[i] == s->net_full) s->fullscreen = true;
++                    }
++                    free(p);
++                }
++            }
+             if (cs && cs->reading && cs->read_incr && pn->window == s->xwin && pn->atom == cs->atom_prop && pn->state == XCB_PROPERTY_NEW_VALUE) {

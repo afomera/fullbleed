@@ -1,0 +1,102 @@
+namespace fullbleed
+
+// Keep desktop points independent of document zoom and output pixel density.
+// Let the window manager place windows on the current workspace.
+@derive(std.Json)
+priv struct ClientSize {w:u64=0,h:u64=0}
+
+@derive(std.Json)
+priv struct SavedWindows {
+    document:ClientSize=ClientSize {}
+    settings:ClientSize=ClientSize {}
+    pane:ClientSize=ClientSize {}
+}
+
+priv struct WindowSizes {
+    saved:SavedWindows=SavedWindows {}
+    last:SavedWindows=SavedWindows {}
+    due:u64=0
+}
+
+priv fn load_windows(dir:str) -> SavedWindows needs {std.sys.Fs} {
+    if dir.is_empty() {return SavedWindows {}}
+    let data=std.sys.Fs.read_regular_bounded_nofollow("$dir/windows.json",4096) ?? return SavedWindows {}
+    std.json.decode_bytes<SavedWindows>(data) ?? SavedWindows {}
+}
+
+priv fn save_windows(mut sizes:WindowSizes,dir:str) needs {std.sys.Fs} {
+    if sizes.due==0 || dir.is_empty() {return}
+    sizes.due=0
+    std.sys.Fs.make_dir_all(dir) ?? return
+    std.sys.Fs.write_atomic("$dir/windows.json",std.json.encode_pretty(sizes.saved)) ?? return
+}
+
+priv fn normal_size(win:ui.Window) -> ClientSize needs {DesktopInput} {
+    if !win.is_open() {return ClientSize {}}
+    let value=DesktopInput.frame(win.core.host_handle(),0,0,3)
+    ClientSize {w:value>>32,h:value & 0xffffffffu64}
+}
+
+priv fn fit_window(saved:ClientSize,initial:ClientSize,minimum:ClientSize,w:f32,h:f32) -> ClientSize {
+    let size=if saved.w>=minimum.w && saved.w<=8192 && saved.h>=minimum.h && saved.h<=8192 {saved} else {initial}
+    // Leave room for server decorations and desktop panels on compositors
+    // exposing the full output instead of the work area.
+    if w>24.0 {size.w=std.num.min(size.w,std.num.max(minimum.w,(w-24.0).to_u64()))}
+    if h>48.0 {size.h=std.num.min(size.h,std.num.max(minimum.h,(h-48.0).to_u64()))}
+    size
+}
+
+priv fn restore_window(mut win:ui.Window,saved:ClientSize,min_w:u64,min_h:u64) -> ClientSize needs {ui.WindowHost,DesktopInput} {
+    let initial=normal_size(win)
+    if initial.w==0 || initial.h==0 {return initial}
+    let display=win.window_display() ?? return initial
+    let area=display.visible_rect()
+    let size=fit_window(saved,initial,ClientSize {w:min_w,h:min_h},area.w,area.h)
+    if size.w!=initial.w || size.h!=initial.h {win.set_logical_size(size.w.to_u32(),size.h.to_u32())}
+    size
+}
+
+priv fn remember_window(mut saved:ClientSize,mut last:ClientSize,size:ClientSize) -> bool {
+    if size.w==0 || size.h==0 || size.w>8192 || size.h>8192 {return false}
+    // Integer point rounding during a zoom change can move either edge by one.
+    if size.w+1>=last.w && last.w+1>=size.w && size.h+1>=last.h && last.h+1>=size.h {return false}
+    last=size
+    saved=size
+    true
+}
+
+priv fn track_windows(mut sizes:WindowSizes,dir:str,win:ui.Window,settings:ui.Window,pane:ui.Window,now:u64) needs {std.sys.Fs,DesktopInput} {
+    let a=remember_window(mut sizes.saved.document,mut sizes.last.document,normal_size(win))
+    let b=remember_window(mut sizes.saved.settings,mut sizes.last.settings,normal_size(settings))
+    let c=remember_window(mut sizes.saved.pane,mut sizes.last.pane,normal_size(pane))
+    if a || b || c {sizes.due=now+350000000}
+    if sizes.due!=0 && now>=sizes.due {save_windows(mut sizes,dir)}
+}
+
+test "normal window sizes fit a smaller desktop and do not track zoom rounding or maximization" {
+    let first=ClientSize {w:1260,h:830}
+    let minimum=ClientSize {w:540,h:300}
+    let saved=ClientSize {w:1600,h:1100}
+    let last=fit_window(saved,first,minimum,1024.0,768.0)
+    assert last.w==1000 && last.h==720
+    assert !remember_window(mut saved,mut last,ClientSize {})
+    assert !remember_window(mut saved,mut last,ClientSize {w:1001,h:719})
+    assert saved.w==1600 && saved.h==1100
+    assert remember_window(mut saved,mut last,ClientSize {w:900,h:600})
+    assert saved.w==900 && saved.h==600
+    assert fit_window(ClientSize {w:999999,h:200},first,minimum,1920.0,1080.0).w==1260
+}
+
+test "window preferences preserve independent desktop dimensions and ignore malformed files" {
+    provide {std.sys.MemFs} {
+        let sizes=WindowSizes {due:1}
+        sizes.saved.document=ClientSize {w:820,h:480}
+        sizes.saved.settings=ClientSize {w:800,h:450}
+        sizes.saved.pane=ClientSize {w:570,h:410}
+        save_windows(mut sizes,"/config")
+        let restored=load_windows("/config")
+        assert restored.document.w==820 && restored.settings.h==450 && restored.pane.w==570
+        std.sys.Fs.write_atomic("/config/windows.json","{") ?? {assert false;return}
+        assert load_windows("/config").document.w==0
+    }
+}

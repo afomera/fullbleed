@@ -21,6 +21,7 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 
 ## Files and tabs
 
+- Opening existing Markdown files from your file manager or `fullbleed open` routes them to the running window on the same display and settings profile. Unsaved drafts stay open even with tabs off. A separate window opens if the running app is busy with a dialog or the session has no usable `XDG_RUNTIME_DIR`. This handoff only accepts local Markdown paths and works with CLI and MCP access disabled.
 - Click **…** in the toolbar or press **F10** to search commands. Type a few letters, choose a result with the arrow keys and press Return. Escape closes the menu. The shortcuts shown here follow your settings.
 - Use **Ctrl+O** to open a file, **Ctrl+Shift+O** to add a folder to Locations and **Ctrl+Shift+S** for Save As. FullBleed calls KDialog on KDE or Zenity on other desktops and tries the other helper when unavailable. Without either helper you can enter paths directly. Set `FULLBLEED_FILE_DIALOG=path` to use this mode explicitly. The path field requires a new filename when saving a copy.
 - Enable **Settings → General → Open documents in tabs** to keep your current file open when choosing another. **Ctrl+N** creates a document. **Ctrl+T** always adds a tab. Drag tabs to reorder them and use **Ctrl+Tab** or **Ctrl+Shift+Tab** to cycle.
@@ -49,6 +50,9 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 
 ## Panes and export
 
+- Select text in Preview and press **Ctrl+C** to copy it without Markdown formatting. **Ctrl+A** selects the rendered text. When copying a table, tabs separate its columns. Double-click a paragraph to edit its source.
+- Drag the scrollbar or click its track in Source, Visual or Preview. With wrapping off, Source also has a horizontal scrollbar. Hold a selection near an edge to keep scrolling. In Preview, **Page Up** and **Page Down** keep two lines of overlap. **Home** and **End** jump to either end of the document.
+- The document, Settings and detached pane windows remember their sizes independently. FullBleed fits them to the available desktop, down to their minimum sizes. The window manager controls placement and focus.
 - **Ctrl+Shift+R** swaps panes. **Ctrl+Shift+P** opens Preview in a separate window and **Ctrl+Shift+W** detaches the editor. Close the second window or use **Ctrl+Shift+D** to dock again. Synchronized scrolling follows the relative position in both panes.
 - **Ctrl+=**, **Ctrl+-** and **Ctrl+0** enlarge, shrink and reset both windows’ content. Zoom ranges from 80% to 150% and persists across launches.
 - **Ctrl+P** opens the GTK print dialog. **Ctrl+Shift+Y** saves a PDF directly and also works on older GTK installations. **Ctrl+Shift+E** exports HTML. All three use the current draft, including unsaved edits, and cached images. Unavailable images fall back to their descriptions or links.
@@ -92,7 +96,7 @@ The smoke test launches a disposable document on a private Xvfb display with iso
 
 The smoke suite also opens disposable copies of every Markdown file in `examples/` and a Unicode document with CRLF endings. It switches views, appends text via the CLI, saves using the keyboard, undoes and saves again. Both saves are compared byte for byte. Run `sh linux/roundtrip.sh` to repeat just this check against an existing build.
 
-The desktop suite checks command search and file-manager requests on a private bus, GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition, Wayland maximize and restore, and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks. For Japanese composition on X11, install `ibus` and `ibus-anthy` and run `sh linux/x11_ime-smoke.sh`. To test in headless Sway, install Sway and wtype, then run `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` as a non-root user.
+The desktop suite checks rendered selection and clipboard transfers, scrolling, window restoration and file launches with agent access disabled. It also checks command search and file-manager requests on a private bus, GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition, Wayland maximize and restore, and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks. For Japanese composition on X11, install `ibus` and `ibus-anthy` and run `sh linux/x11_ime-smoke.sh`. To test in headless Sway, install Sway and wtype, then run `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` as a non-root user.
 
 With Docker, run `make linux-docker` from macOS or Linux to build and run all three targets in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
 
@@ -106,11 +110,10 @@ On X11 and Wayland desktops that supply window controls, FullBleed keeps the des
 
 ### Remaining differences from macOS
 
-- **Preview selection.** You can copy a code block, follow links and jump to Source. Selecting rendered prose across paragraphs and copying it still requires switching to an editor.
-- **Editor selection.** Dragging beyond the viewport needs continuous edge scrolling while the pointer stays still. Source and Visual also draw their own scroll indicators, with no draggable thumb.
-- **Window management.** Settings and detached panes reopen at their initial sizes. Opening another document through a separate file-manager launch starts a new process. To keep files in the same window, drop them into FullBleed or use **Open file** with tabs enabled.
+- **Preview selection.** Copy produces plain text. Text drawn inside images, math and diagrams has no independent selection handles.
+- **Window management.** FullBleed restores sizes. The desktop decides where to place a window and whether to activate it after another process opens a file.
 - **Input and accessibility.** See [Input and accessibility](#input-and-accessibility) for the supported input methods and screen-reader controls. Real-world Orca and multi-window testing remain priorities.
 
 ### Build workaround
 
-Blood 0.0.23 rejects the Linux UI backend's ELF assembly when compiled as an external dependency. `stage.sh` assembles a local workspace under `.build/linux/native` from packages verified against `blood/package.lock`. It applies the Linux input, zoom and window frame patches only to this staged copy and omits upstream tests requiring the separate verify package. The original sources and the global package cache stay unchanged.
+Blood 0.0.23 rejects the Linux UI backend's ELF assembly when compiled as an external dependency. `stage.sh` assembles a local workspace under `.build/linux/native` from packages verified against `blood/package.lock`. It applies the Linux input, zoom, window management and text selection patches only to this staged copy and omits upstream tests requiring the separate verify package. The original sources and the global package cache stay unchanged.

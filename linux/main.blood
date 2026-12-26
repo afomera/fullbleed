@@ -3,6 +3,7 @@ namespace fullbleed
 priv struct Linux {
     frame:WindowFrame=WindowFrame {}
     external_frame:WindowFrame=WindowFrame {}
+    selection:ReadingSelection=ReadingSelection {}
     composition:Composition=Composition {}
     menu:CommandMenu=CommandMenu {}
     note:NoteTip=NoteTip {}
@@ -54,6 +55,7 @@ priv struct Linux {
     row_limit:u64=0
     longest:u64=0
     dragging:bool=false
+    scroll:EditorScroll=EditorScroll {}
     confirm:bool=false
     pending:Vec<Action> =[]
 }
@@ -76,6 +78,7 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
     }
     s.cols=cols
     if dirty {
+        s.selection=ReadingSelection {}
         s.page=metadata_page(mut s)
         s.offsets=[]
         let i:u64=0
@@ -117,6 +120,8 @@ priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Ac
 }
 
 priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process,PictureHost,PrintDialog,std.sys.Clock} {
+    if a.op.starts_with("scroll:") && scroll_action(mut s,a,win) {return true}
+    if a.op!="agent" {s.scroll.edge=SelectionEdge {}}
     if composition_action(mut s,a) {return true}
     if !s.theme_link.items.is_empty() {return theme_link_action(mut s,a)}
     s.note=NoteTip {}
@@ -256,6 +261,15 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
 }
 
 priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,PrintDialog,std.sys.Process,std.sys.Clock,std.os.Libc,DesktopInput,DesktopAccess,DesktopTheme} {
+    let launches=AgentListener {}
+    let incoming=AgentChannel {}
+    let endpoint=if paths.len()==1 && paths[0].starts_with("fullbleed:") {""} else {desktop_endpoint()}
+    let primary=agent_access(mut launches.sockets.slice_mut(0,2),endpoint,true)
+    if !primary && !d.fresh && forward_launch(endpoint,paths) {return 0}
+    defer {
+        close_client(mut incoming)
+        let _=agent_access(mut launches.sockets.slice_mut(0,2),endpoint,false)
+    }
     let palette=std.json.decode<Theme>(linux_theme()) ?? return 1
     // pkg/ui derives the Wayland application ID from the initial title.
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:540.0,min_h_pt:300.0})
@@ -263,12 +277,16 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
     defer win.close()
     let _=win.font(ui.FACE_USER,"Inter",ui.FACE_REGULAR)
     if !win.font(ui.FACE_USER+1u8,"Inter",ui.FACE_BOLD) {let _=win.font(ui.FACE_USER+1u8,"DejaVu Sans",ui.FACE_BOLD)}
-    let scene=ui.Scene.new<Action>(1260.0,830.0)
     let cwd=std.sys.cwd() ?? ""
     let home=std.sys.Env.var("HOME") ?? ""
     let s=Linux {d:move d,palette:move palette,cwd,home}
     if !s.d.path.starts_with("/") {s.d.path=std.path.join(s.cwd,s.d.path)}
     init_settings(mut s)
+    s.settings.windows.saved=load_windows(s.settings.dir)
+    let initial=restore_window(mut win,s.settings.windows.saved.document,540,300)
+    s.settings.windows.last.document=initial.clone()
+    defer save_windows(mut s.settings.windows,s.settings.dir)
+    let scene=ui.Scene.new<Action>(if initial.w==0 {1260.0} else {initial.w.to_f32()},if initial.h==0 {830.0} else {initial.h.to_f32()})
     let scale=s.settings.prefs.scale
     if scale!=100 {let _=win.set_ui_scale(scale*10)}
     if s.d.untitled && paths.len()==1 && paths[0].starts_with("fullbleed:") {
@@ -329,6 +347,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         }
         if !changes.is_empty() {scene.invalidate();secondary.invalidate()}
         let now=std.sys.Clock.now()
+        track_windows(mut s.settings.windows,s.settings.dir,win,preferences,pane,now)
         if s.copied_until!=0 && now>=s.copied_until {s.copied_until=0;pref_scene.invalidate()}
         if s.settings.prefs.theme=="System" && now>=check_at {
             check_at=now+400000000
@@ -349,9 +368,18 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         queue_drops(mut s)
         accessibility_tick(mut s,win,pane,preferences)
         linux_access(mut s,socket)
+        if primary && s.pending.is_empty() && poll_channel(launches,mut incoming) {
+            let text=incoming.input.to_str() ?? ""
+            let accepted=receive_launch(mut s,text,win)
+            agent_reply(mut incoming,if accepted {"opened"} else {"busy"})
+            let _=poll_channel(launches,mut incoming)
+        }
         if s.access>0 && s.theme_link.items.is_empty() && s.pending.is_empty() && poll_channel(s.listener,mut s.channel) {
             let text=s.channel.input.to_str() ?? ""
             s.pending.push(Action {op:"agent",text:move text})
+        }
+        if s.scroll.edge.last!=0 && now>=s.scroll.edge.last+16000000 && s.pending.is_empty() {
+            s.pending.push(Action {op:"scroll:tick"})
         }
         let batch=std.mem.take(mut s.pending)
         for a in batch {
@@ -361,6 +389,29 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
                 continue
             }
             if menu_action(mut s,a) {focus=true;continue}
+            if a.op=="scroll:end" && !s.scroll.axis.is_empty() {
+                // A scrollbar captures the pointer. Hand keyboard focus back
+                // to that pane without moving its caret or revealing it.
+                let reading=s.scroll.axis=="preview"
+                let outside=if reading {s.detached=="read"} else {s.detached=="write"}
+                let main=ui.key("desktop").child("main")
+                let root=if outside {main} else {main.child("body").child("panes")}
+                let id=if reading {root.child("preview${s.tabs.id}").child("preview").child("page")} else {root.child("source")}
+                if outside {secondary.input_with(mut s,.Focus {id},detached_view,queue)}
+                else {scene.input_with(mut s,.Focus {id},draw,queue)}
+            }
+            if a.op.starts_with("reading") {
+                // Keep the same clipboard owner as Paste, even for a detached
+                // Preview. X11 cannot synchronously fetch from our other window.
+                if s.detached=="read" && a.op!="readingCopy" {selection_action(mut s,a,secondary,pane)}
+                else {selection_action(mut s,a,scene,win)}
+                if a.op=="readingDrag" {
+                    s.panes.drag_x=a.index.to_f32()
+                    s.panes.drag_y=a.target.to_f32()
+                    if s.panes.drag_at==0 {s.panes.drag_at=now}
+                }
+                continue
+            }
             let previous_rev=s.d.doc.rev()
             let consumed=if s.detached=="read" {language_action(mut s,a,secondary)} else {language_action(mut s,a,scene)}
             if !consumed && !dispatch(mut s,a,win) {return 0}
@@ -378,8 +429,9 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             } else if a.op=="styleFolder" && s.popup.kind=="folder" {
                 if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0-s.frame.height}
             }
-            focus=true
-            let reveal=!s.tabs.switched && !a.op.starts_with("scroll") && a.op!="release" && !a.op.starts_with("pane") && !a.op.starts_with("drop") && a.op!="swap"
+            if !a.op.starts_with("scroll") && a.op!="agent" {focus=true}
+            // A CLI/MCP read must not snap a scrolled document back to the caret.
+            let reveal=!s.tabs.switched && (a.op!="agent" || previous_rev!=s.d.doc.rev()) && !a.op.starts_with("scroll") && a.op!="release" && !a.op.starts_with("pane") && !a.op.starts_with("drop") && a.op!="swap"
             refresh(mut s,vp.w,vp.h,reveal)
             if format_on_exit(mut s,a.op,previous_rev) {refresh(mut s,vp.w,vp.h,reveal)}
             // Two tabs can use identical relative URLs in different folders.
@@ -396,13 +448,14 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         let kind=scene.step_host_with(s,mut win,draw)
         let prior_top=s.top
         let editor_height=if s.detached=="write" {s.pane_h} else {source_height(s,vp.h-content_top(s)-42.0)}
-        if s.detached!="read" {sync_panes(mut s,mut scene,editor_height)}
+        if s.detached!="read" {sync_panes(mut s,mut scene,win,editor_height,now)}
         pane_pointer(s,scene,mut win)
         if focus && !s.starting && s.popup.kind!="folder" {
             let id=if s.menu.open {command_field()}
                 else if s.syntax.menu.open {language_field()}
                 else if s.tool=="find" {linux_find_field(s.find)}
                 else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" || s.tool=="export" || s.tool=="print" {ui.key("desktop").child("main").child("tools").child("bar").child("query")}
+                else if s.mode=="read" {ui.key("desktop").child("main").child("body").child("panes").child("preview${s.tabs.id}").child("preview").child("page")}
                 else {ui.key("desktop").child("main").child("body").child("panes").child("source")}
             scene.input_with(mut s,.Focus {id},draw,queue)
             if s.tool=="find" && s.find.bar.focus {
@@ -419,7 +472,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         if pane.is_open() {
             detached_frame(mut s,mut pane,mut secondary,mut events.slice_mut(0,48),images || !batch.is_empty() || prior_top!=s.top)
             if s.detached=="read" {
-                sync_panes(mut s,mut secondary,editor_height)
+                sync_panes(mut s,mut secondary,pane,editor_height,now)
                 if prior_top!=s.top {scene.invalidate()}
             }
             let outside=secondary.vp()
@@ -432,6 +485,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         }
         preferences_frame(mut s,mut preferences,mut pref_scene,mut events.slice_mut(0,48),!changes.is_empty() || !batch.is_empty())
         let wait:u64=if scene.wants_frame_now() || !s.pending.is_empty() || !s.settings.pending.is_empty() {0}
+            else if s.scroll.edge.last!=0 || (s.selection.dragging && s.panes.drag_at!=0) {16}
             else if pane.is_open() || preferences.is_open() || s.channel.client>=0 {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},draw,queue) {
             s.pending.push(Action {op:"quit"})

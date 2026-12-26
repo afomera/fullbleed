@@ -1,0 +1,160 @@
+namespace fullbleed
+
+// Offsets refer to rendered UTF-8 within each parser run. They remain valid
+// across rewraps and never alias the source editor's Markdown selection.
+priv struct ReadingPoint {run:u64=0,byte:u64=0}
+priv struct ReadingSelection {
+    anchor:ReadingPoint=ReadingPoint {}
+    caret:ReadingPoint=ReadingPoint {}
+    dragging:bool=false
+    focused:bool=false
+    link:bool=false
+}
+
+priv fn ordered_reading(sel:ReadingSelection) -> (ReadingPoint,ReadingPoint) {
+    let a=sel.anchor
+    let b=sel.caret
+    if a.run<b.run || (a.run==b.run && a.byte<=b.byte) {(a,b)} else {(b,a)}
+}
+
+priv fn reading_text(r:Run) -> str {
+    if r.kind=="keycap" {return r.text.replace(" ","")}
+    if r.kind=="cell" {return "\t"}
+    if r.kind=="html" && r.text=="\u{2028}" {return "\n"}
+    r.text.clone()
+}
+
+priv fn selected_reading(p:Page,sel:ReadingSelection) -> str {
+    let (a,b)=ordered_reading(sel)
+    let out=""
+    for j in a.run..std.num.min(b.run+1,p.runs.len()) {
+        let r=p.runs[j]
+        let k=r.kind
+        if r.folded || k=="hide" || k=="comment" || k=="yaml" || k=="editProperties" || k=="quote" ||
+            k=="language" || k=="image" || k=="detailsEnd" || (k=="break" && j>0 && p.runs[j-1].kind=="language") {continue}
+        let text=reading_text(r)
+        let lo=if j==a.run {a.byte} else {0}
+        let hi=if j==b.run {b.byte} else {text.len()}
+        if lo<hi && hi<=text.len() {out.push(text[lo..hi])}
+    }
+    move out
+}
+
+priv fn reading_highlight(mut v:ui.View<Action>,sel:ReadingSelection,t:Theme,run:u64,byte:u64,text:str,font:ui.Font,left:f32,h:f32) {
+    if !sel.focused {return}
+    let (a,b)=ordered_reading(sel)
+    if run<a.run || run>b.run {return}
+    let start=if run==a.run {std.num.max(a.byte,byte)-byte} else {0}
+    let end=if run==b.run {std.num.min(text.len(),std.num.max(b.byte,byte)-byte)} else {text.len()}
+    if start>=end {return}
+    let x=v.measure_text(text[0..start],font)
+    let width=v.measure_text(text[0..end],font)-x
+    if width>0.0 {fill(mut v,"selection",left+x,0.0,width,h,t.selected,1.0)}
+}
+
+priv fn reading_hit(p:Page,scene:ui.Scene<Action>,win:ui.Window,x:f32,y:f32) -> Option<ReadingPoint> needs {ui.WindowHost} {
+    let best=1.0e30f32
+    let candidate:Option<ui.TextFragment> =.None
+    let local=0.0f32
+    for part in scene.text_fragments() {
+        let rect=scene.fragment_rect(part) ?? continue
+        let left=rect.x+part.inset
+        let dx=std.num.max(0.0f32,std.num.max(left-x,x-rect.x-rect.w))
+        let dy=std.num.max(0.0f32,std.num.max(rect.y-y,y-rect.y-rect.h))
+        let distance=dx+dy*4096.0
+        if distance<best {
+            best=distance
+            candidate=.Some(part)
+            local=x-left
+            if best==0.0 {break}
+        }
+    }
+    let hit=candidate ?? return .None
+    if hit.run>=p.runs.len() {return .None}
+    let text=reading_text(p.runs[hit.run])
+    if hit.byte+hit.length>text.len() {return .None}
+    let off=visual_fit(win,text[hit.byte..hit.byte+hit.length],local,hit.size,hit.face,true)
+    .Some(ReadingPoint {run:hit.run,byte:hit.byte+off})
+}
+
+priv fn reading_input(mut v:ui.View<Action>,dragging:bool,paragraph:u64,reference:bool,note:str) {
+    v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+        if e.kind is .Key {key:k,repeat:_} {
+            if e.mods.ctrl || e.mods.cmd {
+                if !e.mods.shift && k is .Char {ch:'c'} {return .Send(Action {op:"readingCopy"})}
+                if !e.mods.shift && k is .Char {ch:'a'} {return .Send(Action {op:"readingAll"})}
+                return .Pass
+            }
+            let text=match k {
+                .Home => "home"
+                .End => "end"
+                .Up => "up"
+                .Down => "down"
+                .PageUp => "pageUp"
+                .PageDown => "pageDown"
+                _ => return .Pass
+            }
+            return .Send(Action {op:"scrollReading",text})
+        }
+        if e.kind is .Blur {return .Send(Action {op:"readingBlur"})}
+        if e.kind is .Cancel {return .Send(Action {op:"readingCancel"})}
+        if !dragging && !note.is_empty() {
+            if e.kind is .Move {
+                return .Send(Action {op:"noteTip",text:note.clone(),index:std.num.max(0.0f32,e.rect.x).to_u64(),target:std.num.max(0.0f32,e.rect.y).to_u64()})
+            }
+            if e.kind is .Leave {return .Send(Action {op:"noteTip"})}
+        }
+        if paragraph!=std.u64.MAX && e.kind is .Down {button:.Left,clicks:2} {return .Send(Action {op:"editParagraph",index:paragraph})}
+        let down=e.kind is .Down {button:.Left,clicks:_}
+        let up=e.kind is .Up {button:.Left}
+        if down || up || (dragging && e.kind is .Move) {
+            let op=if down {if e.mods.shift {"readingExtend"} else {"readingStart"}} else if up {"readingEnd"} else {"readingDrag"}
+            return .Send(Action {op,text:if reference {"link"} else {""},index:std.num.max(0.0f32,e.x+e.rect.x).to_u64(),target:std.num.max(0.0f32,e.y+e.rect.y).to_u64()})
+        }
+        .Pass
+    })
+}
+
+priv fn selection_action(mut s:Linux,a:Action,scene:ui.Scene<Action>,win:ui.Window) needs {ui.WindowHost} {
+    if a.op=="readingBlur" {s.selection=ReadingSelection {};return}
+    if a.op=="readingCancel" {s.selection.dragging=false;return}
+    if a.op=="readingAll" {
+        s.selection=ReadingSelection {focused:true,caret:ReadingPoint {run:s.page.runs.len()}}
+        return
+    }
+    if a.op=="readingCopy" {
+        let value=selected_reading(s.page,s.selection)
+        if !value.is_empty() && win.clipboard_write(value) {s.d.status="Copied"}
+        return
+    }
+    let down=a.op=="readingStart" || a.op=="readingExtend"
+    if !down && !s.selection.dragging {return}
+    s.selection.dragging=a.op!="readingEnd"
+    let point=reading_hit(s.page,scene,win,a.index.to_f32(),a.target.to_f32()) ?? return
+    // Delay link activation until release so dragging a URL copies its label.
+    if down {
+        s.note=NoteTip {}
+        s.selection.link=a.op=="readingStart" && a.text=="link"
+    } else if point.run!=s.selection.anchor.run || point.byte!=s.selection.anchor.byte {
+        s.selection.link=false
+    } else if a.op=="readingEnd" && s.selection.link && a.text=="link" {
+        s.pending.push(Action {op:"followLink",index:point.run})
+    }
+    if a.op=="readingStart" || !s.selection.focused {s.selection.anchor=point.clone()}
+    s.selection.caret=point
+    s.selection.focused=true
+}
+
+test "Preview copy follows rendered order, formatting, table cells and code" {
+    let p=presented_page("# Heading\n\nHello **there** [café](https://example.org)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```rb\nputs 42\n```",1,false,[])
+    let text=selected_reading(p,ReadingSelection {caret:ReadingPoint {run:p.runs.len()}})
+    assert text.contains("Heading\n\nHello there café")
+    assert text.contains("A\tB\n1\t2")
+    assert text.contains("puts 42") && !text.contains("example.org") && !text.contains("rb")
+}
+
+test "Preview copy respects reversed Unicode endpoints and collapsed runs" {
+    let p=Page {generation:1,runs:[Run {kind:"text",n:6,text:"hello "},Run {kind:"text",n:1,text:"!",folded:true},Run {kind:"text",n:5,text:"café!"}]}
+    let range=ReadingSelection {anchor:ReadingPoint {run:2,byte:5},caret:ReadingPoint {byte:3}}
+    assert selected_reading(p,range)=="lo café"
+}

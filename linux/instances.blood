@@ -1,0 +1,62 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct DesktopOpen {uris:str,token:str=""}
+
+// File-manager launches use their own per-display, per-profile endpoint.
+// Only reuse the transport. Agent permissions and requests never go here.
+priv fn desktop_endpoint() -> str needs {std.sys.Env} {
+    let runtime=std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let display=std.sys.Env.var("WAYLAND_DISPLAY") ?? std.sys.Env.var("DISPLAY") ?? ""
+    if !runtime.starts_with("/") || display.is_empty() {return ""}
+    let key=ui.key(display).child(settings_directory()).bits
+    let path=std.path.join(runtime,"fullbleed-open-$key/open.sock")
+    if path.len()>107 {""} else {move path}
+}
+
+priv fn launch_uris(paths:Vec<str>,cwd:str) -> str {
+    if paths.is_empty() || paths.len()>32 {return ""}
+    let request=""
+    for path in paths {
+        if path.is_empty() || path.len()>4095 {return ""}
+        let absolute=if path.starts_with("/") {path.clone()} else {std.path.join(cwd,path)}
+        request.push(location_uri(absolute))
+        request.push("\r\n")
+        if request.len()>65536 {return ""}
+    }
+    if drop_paths(request).is_empty() {""} else {move request}
+}
+
+priv fn forward_launch(path:str,paths:Vec<str>) -> bool needs {std.os.Libc,std.sys.FsSys,std.sys.Env} {
+    if path.is_empty() || paths.is_empty() {return false}
+    let request=launch_uris(paths,std.sys.cwd() ?? return false)
+    if request.is_empty() {return false}
+    let fd=std.os.unix_connect_nonblocking(path) ?? return false
+    defer std.os.close_quiet(move fd)
+    if !same_user(fd) {return false}
+    let token=std.sys.Env.var("XDG_ACTIVATION_TOKEN") ?? ""
+    (exchange(fd,std.json.encode(DesktopOpen {uris:move request,token:move token})) ?? "")=="opened"
+}
+
+priv fn receive_launch(mut s:Linux,request:str,win:ui.Window) -> bool needs {std.sys.Fs,ui.WindowHost,DesktopInput} {
+    // A launch during a modal operation can still use its own window.
+    if request.len()>70000 || s.confirm || !s.theme_link.items.is_empty() || s.syntax.menu.open ||
+        !s.tool.is_empty() || !s.composition.text.is_empty() {return false}
+    let launch=std.json.decode<DesktopOpen>(request) ?? return false
+    let paths=drop_paths(launch.uris)
+    if paths.is_empty() {return false}
+    let drafts=dropped_drafts(paths) ?? return false
+    s.menu=CommandMenu {}
+    open_drafts(mut s,move drafts,win)
+    DesktopInput.activate(win.core.host_handle(),launch.token)
+    s.pending.push(Action {op:"accessMove"})
+    true
+}
+
+test "Linux desktop launches resolve names at the sender and only relay Markdown paths" {
+    let paths=drop_paths(launch_uris(["../First #1.md","/Other/É %.md","../First #1.md"],"/work/drafts"))
+    assert paths.len()==2 && paths[0]=="/work/First #1.md" && paths[1]=="/Other/É %.md"
+    assert launch_uris(["fullbleed://themes/dark"],"/work").is_empty()
+    assert launch_uris(["note.md","picture.png"],"/work").is_empty()
+    assert launch_uris(["note.md\nfile:///tmp/extra.md"],"/work").is_empty()
+}

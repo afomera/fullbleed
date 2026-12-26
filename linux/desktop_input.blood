@@ -1,6 +1,7 @@
 namespace fullbleed
 
 priv extern service DesktopInput {
+    fn activate(handle:u64,token:[u8]) = "fb_desktop_activate"
     fn frame(handle:u64,height:u64,buttons:u64,op:u64) -> u64 = "fb_desktop_frame"
     fn take(mut bytes:[u8]) -> u64 = "fb_desktop_drop"
 }
@@ -66,15 +67,19 @@ priv fn open_drop(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Fs,ui.Windo
     let paths=drop_paths(a.text)
     if paths.is_empty() {s.d.status="Drop local Markdown files";return}
     let drafts=dropped_drafts(paths) ?? {s.d.status="Could not open dropped files";return}
-    let tabs=s.settings.prefs.tabs || paths.len()>1 || s.d.dirty
+    open_drafts(mut s,move drafts,win)
+}
+
+priv fn open_drafts(mut s:Linux,move drafts:Vec<Draft>,win:ui.Window) needs {std.sys.Fs,ui.WindowHost} {
+    let tabs=s.settings.prefs.tabs || drafts.len()>1 || s.d.dirty
     s.popup=Popover {}
     s.pictures.zoom=""
     s.tool=""
     s.query=""
     s.starting=false
-    for path in paths {
+    while !drafts.is_empty() {
         let next=drafts.try_remove(0) ?? break
-        if lookup_file(s,path) is .Some(i) {switch_tab(mut s,i)}
+        if lookup_file(s,next.path) is .Some(i) {switch_tab(mut s,i)}
         else {
             let another=tabs && !pristine_tab(s)
             load_tab(mut s,move next,another)

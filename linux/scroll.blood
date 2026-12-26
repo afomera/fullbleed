@@ -1,0 +1,196 @@
+namespace fullbleed
+
+priv struct EditorScroll {
+    axis:str=""
+    grab:f32=0.0
+    preview:Option<f32> =.None
+    edge:SelectionEdge=SelectionEdge {}
+}
+
+priv struct SelectionEdge {
+    x:f32=0.0
+    y:f32=0.0
+    w:f32=0.0
+    h:f32=0.0
+    last:u64=0
+    // Source scrolls by whole cells. Carry fractional movement between frames.
+    rows:f32=0.0
+    cols:f32=0.0
+}
+
+priv fn thumb_target(pos:f32,grab:f32,travel:f32,extent:f32) -> f32 {
+    if travel<=0.0 {return 0.0}
+    std.num.clamp((pos-grab)/travel,0.0f32,1.0f32)*extent
+}
+
+// Keep the visible thumb slim but provide a wider pointer target. The track
+// captures the drag so a pointer outside the pane can reach either endpoint.
+priv fn scroll_track(mut v:ui.View<Action>,s:Linux,axis:str,x:f32,y:f32,length:f32,offset:f32,visible:f32,total:f32) {
+    if total<=visible || visible<=0.0 || length<=1.0 {return}
+    let horizontal=axis=="horizontal"
+    let extent=total-visible
+    let thumb=std.num.max(std.num.min(24.0f32,length*0.5),length*visible/total)
+    let travel=length-thumb
+    let start=travel*std.num.clamp(offset/extent,0.0f32,1.0f32)
+    let active=s.scroll.axis==axis
+    let thickness=if active {7.0f32} else {4.0f32}
+    let pad=(12.0-thickness)*0.5
+    let tint=if active {s.palette.ink} else {s.palette.muted}
+    let style=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(s.palette.hover))})
+    v.stack("track-$axis",at(x,y,if horizontal {length} else {12.0},if horizontal {12.0} else {length})) {mut v =>
+        v.stack("hit",ui.Box {h:.Fill,style}) {mut v =>
+            if horizontal {fill(mut v,"thumb",start,pad,thumb,thickness,tint,pad)}
+            else {fill(mut v,"thumb",pad,start,thickness,thumb,tint,pad)}
+        }
+        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+            if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"scroll:end"})}
+            let down=e.kind is .Down {button:.Left,clicks:_}
+            if !down && !(active && e.kind is .Move) {return .Pass}
+            let pos=if horizontal {e.x} else {e.y}
+            let inside=pos>=start && pos<=start+thumb
+            let grab=if !down {s.scroll.grab} else if inside {pos-start} else {thumb*0.5}
+            let dest=if down && inside {offset} else {thumb_target(pos,grab,travel,extent)}
+            .Send(Action {op:"scroll:drag",text:axis.clone(),index:(dest+0.5).to_u64(),target:(grab*1000.0).to_u64()})
+        })
+    }
+}
+
+priv fn edge_speed(at:f32,length:f32,zone:f32) -> f32 {
+    let size=std.num.min(length*0.5,zone)
+    if size<=0.0 {return 0.0}
+    std.num.clamp(at/size-1.0,-1.0f32,0.0f32)+std.num.clamp((at-length)/size+1.0,0.0f32,1.0f32)
+}
+
+// Capture pane-local coordinates and dimensions, including detached Source.
+priv fn selection_drag(x:f32,y:f32,w:f32,h:f32) -> Action {
+    let width=std.num.clamp(w,1.0f32,65535.0f32)
+    let height=std.num.clamp(h,1.0f32,65535.0f32)
+    Action {op:"scroll:select",index:std.num.clamp(x,0.0f32,width).to_u64()*65536+std.num.clamp(y,0.0f32,height).to_u64(),
+        target:width.to_u64()*65536+height.to_u64()}
+}
+
+priv fn step_cells(current:u64,limit:u64,delta:f32,mut carry:f32) -> u64 {
+    let amount=delta+carry
+    let whole=(if amount<0.0 {0.0-amount} else {amount}).to_u64()
+    carry=if amount<0.0 {amount+whole.to_f32()} else {amount-whole.to_f32()}
+    if amount<0.0 {current-std.num.min(current,whole)} else {std.num.min(current+whole,limit)}
+}
+
+priv fn extend_at_edge(mut s:Linux,win:ui.Window,now:u64) needs {ui.WindowHost} {
+    let e=s.scroll.edge
+    let elapsed=if e.last==0 || now<e.last {0.0f32} else {std.num.min(64000000u64,now-e.last).to_f32()/1000000000.0}
+    let dy=edge_speed(e.y,e.h,28.0)
+    let repeat=false
+    if s.mode=="visual" {
+        if s.visual.lines.is_empty() {s.scroll.edge=SelectionEdge {};return}
+        let limit=std.num.max(0.0f32,s.visual.total-e.h)
+        s.visual.scroll=std.num.clamp(s.visual.scroll+dy*elapsed*850.0,0.0f32,limit)
+        repeat=(dy<0.0 && s.visual.scroll>0.0) || (dy>0.0 && s.visual.scroll<limit)
+        let i=visual_target(s,e.x,e.y+s.visual.scroll)
+        let line=s.visual.lines[i]
+        let caret=visual_hit(s,win,line,e.x)
+        s.visual.virtual_cell=line.cell
+        select_to(mut s.d,caret,true)
+    } else {
+        let count=capacity(e.h)
+        let limit=s.rows.len()-std.num.min(count,s.rows.len())
+        s.top=step_cells(s.top,limit,dy*elapsed*36.0,mut s.scroll.edge.rows)
+        repeat=(dy<0.0 && s.top>0) || (dy>0.0 && s.top<limit)
+        let inset=source_inset(s)
+        if !s.settings.prefs.wrap && s.longest>s.cols {
+            let dx=edge_speed(e.x-inset,e.w-inset,26.0)
+            let max_left=s.longest-s.cols
+            s.d.source_left=step_cells(s.d.source_left,max_left,dx*elapsed*72.0,mut s.scroll.edge.cols)
+            repeat=repeat || (dx<0.0 && s.d.source_left>0) || (dx>0.0 && s.d.source_left<max_left)
+        }
+        let row=std.num.min(s.rows.len()-1,s.top+std.num.min(count-1,(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64()))
+        let col=(std.num.max(0.0f32,e.x-inset)/std.num.max(s.cell,1.0f32)+0.5).to_u64()
+        let caret=offset(s.d.doc.text(),source_view_row(s,s.rows[row]),col)
+        select_to(mut s.d,caret,true)
+    }
+    s.scroll.edge.last=if repeat {now} else {0}
+}
+
+priv fn scroll_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Clock} {
+    if a.op=="scroll:tick" || a.op=="scroll:select" {
+        if !s.dragging || s.confirm || s.starting {s.scroll.edge=SelectionEdge {};return true}
+        if a.op=="scroll:select" {
+            s.scroll.edge.x=(a.index/65536).to_f32()
+            s.scroll.edge.y=(a.index%65536).to_f32()
+            s.scroll.edge.w=(a.target/65536).to_f32()
+            s.scroll.edge.h=(a.target%65536).to_f32()
+        }
+        extend_at_edge(mut s,win,std.sys.Clock.now())
+        return true
+    }
+    if a.op=="scroll:end" {s.scroll.axis="";return true}
+    if a.op=="scroll:drag" {
+        s.scroll.axis=a.text.clone()
+        s.scroll.grab=a.target.to_f32()/1000.0
+        if a.text=="preview" {s.scroll.preview=.Some(a.index.to_f32())}
+        else if a.text=="visual" {s.visual.scroll=a.index.to_f32()}
+        else if a.text=="horizontal" {s.d.source_left=a.index}
+        else {s.top=a.index}
+        return true
+    }
+    false
+}
+
+test "Linux track jump, thumb grip and outside drag reach exact scroll limits" {
+    assert thumb_target(150.0,50.0,400.0,1600.0)==400.0
+    assert thumb_target(110.0,10.0,400.0,1600.0)==400.0
+    assert thumb_target(-20.0,10.0,400.0,1600.0)==0.0
+    assert thumb_target(500.0,10.0,400.0,1600.0)==1600.0
+    assert thumb_target(10.0,0.0,0.0,1600.0)==0.0
+}
+
+test "Linux Source edge drag accelerates, preserves sub-cell motion, and stops at boundaries" {
+    assert edge_speed(100.0,200.0,20.0)==0.0
+    assert edge_speed(10.0,200.0,20.0)==-0.5
+    assert edge_speed(190.0,200.0,20.0)==0.5
+    assert edge_speed(-20.0,200.0,20.0)==-1.0 && edge_speed(201.0,200.0,20.0)==1.0
+    let carry=0.0f32
+    assert step_cells(10,15,0.5,mut carry)==10 && carry==0.5
+    assert step_cells(10,15,0.5,mut carry)==11 && carry==0.0
+    assert step_cells(14,15,6.0,mut carry)==15
+    assert step_cells(1,15,-8.0,mut carry)==0
+}
+
+test "Linux Source drag selection advances both axes without changing anchor, document or undo history" {
+    provide {ui.WindowHost,SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("test.md","0123456789 abcdefghijklmnopqrstuvwxyz\n1\n2\n3\n4\n5\n6\n7\n8",false),mode:"write",palette:move t}
+        s.settings.prefs.wrap=false
+        refresh(mut s,260.0,200.0,false)
+        let win=ui.Window.headless(.Dark)
+        s.scroll.edge=SelectionEdge {x:260.0,y:104.0,w:260.0,h:104.0,last:1}
+        extend_at_edge(mut s,win,50000001)
+        assert s.top==1 && s.d.source_left==3
+        assert s.d.sel.anchor==0 && s.d.sel.caret==s.rows[3].end
+        extend_at_edge(mut s,win,100000001)
+        assert s.top==3 && s.d.source_left==7 && s.d.sel.caret==s.rows[5].end
+        s.scroll.edge.x=0.0
+        s.scroll.edge.y=0.0
+        for i in 1..5 {extend_at_edge(mut s,win,100000001+i*50000000)}
+        assert s.top==0 && s.d.source_left==0 && s.scroll.edge.last==0
+        assert s.d.sel.anchor==0 && s.d.sel.caret==0 && !s.d.dirty
+    }
+}
+
+test "Linux Visual edge drag follows rendered rows while the pointer stays still" {
+    provide {ui.WindowHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("test.md","a\nb\nc\nd\ne\nf\ng\nh\ni",false),mode:"visual",palette:move t}
+        let win=ui.Window.headless(.Dark)
+        for i in 0..9 {
+            s.visual.lines.push(VisualLine {start:2*i,end:2*i+1,x:20.0,y:i.to_f32()*24.0,height:24.0,first:0,last:0})
+        }
+        s.visual.total=216.0
+        s.scroll.edge=SelectionEdge {x:120.0,y:88.0,w:260.0,h:88.0,last:1}
+        extend_at_edge(mut s,win,50000001)
+        assert s.visual.scroll>42.0 && s.d.sel.caret==11
+        extend_at_edge(mut s,win,100000001)
+        assert s.visual.scroll>=84.0 && s.d.sel.caret==15
+        assert s.d.sel.anchor==0 && !s.d.dirty
+    }
+}

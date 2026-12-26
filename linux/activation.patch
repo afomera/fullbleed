@@ -1,0 +1,50 @@
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -139,2 +139,3 @@
+     bool                  wl_scale_pending; // a new buffer scale waits for a buffer that fits it
++    struct xdg_activation_v1 *activation;
+     struct xdg_wm_base   *xdg_base;
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -722,4 +722,30 @@
+ }
++#include "third_party/xdg-activation-v1-client-protocol.h"
++#include "third_party/xdg-activation-v1-protocol.c"
+ #include "wayland_linux.c"
+ #include "x11_linux.c"
++
++// Request activation from the desktop, which decides whether to grant it.
++void fb_desktop_activate(uint64_t host, const uint8_t *token, uint64_t n) {
++    BORROW_SHELL(s, host);
++    if (!s || s->dead) return;
++    if (s->kind == UI_SURFACE_XCB && s->xcb && s->xwin) {
++        xcb_client_message_event_t msg = {0};
++        msg.response_type = XCB_CLIENT_MESSAGE;
++        msg.format = 32;
++        msg.window = s->xwin;
++        msg.type = intern(s->xcb, "_NET_ACTIVE_WINDOW");
++        msg.data.data32[0] = 1; // application
++        xcb_send_event(s->xcb, 0, s->xroot,
++            XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
++            (const char *)&msg);
++        xcb_flush(s->xcb);
++    } else if (s->activation && s->wl_surf && n && n <= 2048) {
++        char value[2049];
++        memcpy(value, token, n);
++        value[n] = 0;
++        xdg_activation_v1_activate(s->activation, value, s->wl_surf);
++        wl_display_flush(s->wl_dpy);
++    }
++}
+ #endif
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -989,2 +989,4 @@
+         if (s->wl_comp) s->wl_comp_ver = bind_ver;
++    } else if (strcmp(iface, xdg_activation_v1_interface.name) == 0 && !s->activation) {
++        s->activation = wl_registry_bind(reg, name, &xdg_activation_v1_interface, 1);
+     } else if (strcmp(iface, xdg_wm_base_interface.name) == 0 && !s->xdg_base) {
+@@ -1139,2 +1141,3 @@
+     if (s->deco_mgr) { zxdg_decoration_manager_v1_destroy(s->deco_mgr); s->deco_mgr = NULL; }
++    if (s->activation) { xdg_activation_v1_destroy(s->activation); s->activation = NULL; }
+     if (s->xdg_base) { xdg_wm_base_destroy(s->xdg_base); s->xdg_base = NULL; }

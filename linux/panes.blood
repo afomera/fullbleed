@@ -10,6 +10,24 @@ priv struct PaneState {
     rows:u64=0
     offset:f32=0.0
     extent:f32=0.0
+    visible:f32=0.0
+    shown:f32=0.0
+    total:f32=0.0
+    drag_x:f32=0.0
+    drag_y:f32=0.0
+    drag_at:u64=0
+}
+
+priv fn preview_scrollbar(mut v:ui.View<Action>,s:Linux,w:f32,h:f32) {
+    scroll_track(mut v,s,"preview",w-12.0,0.0,h,s.panes.shown,s.panes.visible,s.panes.total)
+}
+
+priv fn reading_target(op:str,offset:f32,height:f32,extent:f32) -> Option<f32> {
+    let step=std.num.max(22.0f32,height-44.0)
+    let target=if op=="pageUp" {offset-step} else if op=="pageDown" {offset+step}
+        else if op=="home" || op=="docStart" {0.0f32} else if op=="end" || op=="docEnd" {extent}
+        else if op=="up" {offset-22.0} else if op=="down" {offset+22.0} else {return .None}
+    .Some(std.num.clamp(target,0.0f32,extent))
 }
 
 priv fn source_width(s:Linux,w:f32) -> f32 {
@@ -22,9 +40,10 @@ priv fn source_height(s:Linux,h:f32) -> f32 {
 
 // Mirror the scroll target (not the animated position), and remember the
 // resulting pair to keep rounding in the source's row grid from feeding back.
-priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
-    if (s.panes.jump==std.u64.MAX && (!s.settings.prefs.sync || (s.mode!="split" && s.detached.is_empty()))) || s.confirm {
+priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,win:ui.Window,editor_height:f32,now:u64) needs {ui.WindowHost} {
+    if (s.mode!="read" && s.mode!="split" && s.detached!="read") || s.confirm {
         s.panes.tracking=false
+        s.scroll.preview=.None
         return
     }
     let root=if s.detached=="read" {ui.key("desktop").child("main")} else {ui.key("desktop").child("main").child("body").child("panes")}
@@ -32,20 +51,53 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
     let frame=scene.rect_of(id) ?? return
     let page=scene.rect_of(id.child("page")) ?? return
     let extent=std.num.max(0.0f32,page.h-frame.h)
-    let count=capacity(editor_height)
-    let rows=s.rows.len()-std.num.min(count,s.rows.len())
-    let offset=scene.scroll_of(id)
+    let requested=std.mem.take(mut s.scroll.preview)
+    // Hit-test newly revealed text even after the pointer stops moving.
+    if s.selection.dragging && s.panes.drag_at!=0 {
+        let y=std.num.clamp(s.panes.drag_y,frame.y,frame.y+frame.h)
+        let speed=edge_speed(y-frame.y,frame.h,30.0)
+        if speed!=0.0 {
+            let elapsed=std.num.min(now-s.panes.drag_at,50000000u64)
+            let offset=scene.scroll_of(id)
+            let target=std.num.clamp(offset+elapsed.to_f32()*0.00000085*speed,0.0f32,extent)
+            if target!=offset {requested=.Some(target)}
+            if reading_hit(s.page,scene,win,s.panes.drag_x,y) is .Some(hit) {
+                if hit.run!=s.selection.caret.run || hit.byte!=s.selection.caret.byte {
+                    s.selection.caret=hit
+                    scene.invalidate()
+                }
+            }
+        }
+        s.panes.drag_at=now
+    } else {s.panes.drag_at=0}
     if s.panes.jump!=std.u64.MAX {
         let index=s.panes.jump
         s.panes.jump=std.u64.MAX
         let line=scene.rect_of(id.child("page").child("line$index")) ?? return
         let target=std.num.clamp(line.y-page.y-22.0,0.0f32,extent)
-        if scene.eph.scroll_by(id,target-offset,extent,scene.now_ns) {scene.invalidate()}
-    } else if rows==0 || extent<1.0 {s.panes.tracking=false;return}
-    else if !s.panes.tracking || s.panes.tab!=s.tabs.id || s.panes.rows!=rows || s.panes.top!=s.top || s.panes.extent!=extent {
+        requested=.Some(target)
+    }
+    if requested is .Some(target) {
+        let shown=scene.eph.scroll_at(id,scene.now_ns).x
+        if scene.eph.scroll_by(id,target-shown,extent,scene.now_ns) {scene.invalidate()}
+    }
+    if s.panes.visible!=frame.h || s.panes.total!=page.h || s.panes.shown!=scene.scroll_of(id) {
+        s.panes.visible=frame.h
+        s.panes.total=page.h
+        s.panes.shown=scene.scroll_of(id)
+        scene.invalidate()
+    }
+    let count=capacity(editor_height)
+    let rows=s.rows.len()-std.num.min(count,s.rows.len())
+    let offset=scene.scroll_of(id)
+    if !s.settings.prefs.sync || (s.mode!="split" && s.detached.is_empty()) || rows==0 || extent<1.0 {
+        s.panes.tracking=false
+        return
+    }
+    if requested.is_none() && (!s.panes.tracking || s.panes.tab!=s.tabs.id || s.panes.rows!=rows || s.panes.top!=s.top || s.panes.extent!=extent) {
         let target=scroll_target(rows.to_f64(),extent.to_f64(),s.top.to_f64(),offset.to_f64(),1.0).to_f32()
         if target!=offset && scene.eph.scroll_by(id,target-offset,extent,scene.now_ns) {scene.invalidate()}
-    } else if s.panes.offset!=offset {
+    } else if requested.is_some() || s.panes.offset!=offset {
         let target=scroll_target(extent.to_f64(),rows.to_f64(),offset.to_f64(),s.top.to_f64(),1.0).to_u64()
         if target!=s.top {s.top=target;scene.invalidate()}
     }
@@ -68,6 +120,15 @@ priv fn pane_pointer(s:Linux,scene:ui.Scene<Action>,mut win:ui.Window) needs {ui
 }
 
 priv fn pane_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
+    if a.op=="scrollReading" || (s.mode=="read" && s.detached.is_empty() && s.tool.is_empty()) {
+        let op=if a.op=="scrollReading" {a.text} else {a.op}
+        let offset=s.scroll.preview ?? s.panes.shown
+        let extent=std.num.max(0.0f32,s.panes.total-s.panes.visible)
+        if reading_target(op,offset,s.panes.visible,extent) is .Some(target) {
+            s.scroll.preview=.Some(target)
+            return true
+        }
+    }
     if a.op=="paneMenu" {s.panes.menu=!s.panes.menu;return true}
     if a.op=="pane:close" {return true}
     if a.op=="pane:begin" {s.resizing=true;return true}

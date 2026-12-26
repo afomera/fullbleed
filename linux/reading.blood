@@ -2,20 +2,6 @@ namespace fullbleed
 
 priv struct NoteTip {text:str="",x:f32=0.0,y:f32=0.0}
 
-priv fn reference_hit(mut v:ui.View<Action>,r:Run,p:Page,index:u64) {
-    let note=if r.kind=="footnote" {field_text(p.notes,r.arg)} else {""}
-    v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
-        if !note.is_empty() {
-            if e.kind is .Move {
-                return .Send(Action {op:"noteTip",text:note.clone(),index:std.num.max(0.0f32,e.rect.x).to_u64(),target:std.num.max(0.0f32,e.rect.y).to_u64()})
-            }
-            if e.kind is .Leave || e.kind is .Cancel {return .Send(Action {op:"noteTip"})}
-        }
-        if e.kind is .Down {button:.Left,clicks:_} {return .Send(Action {op:"followLink",index})}
-        .Pass
-    })
-}
-
 priv fn note_tip(mut v:ui.View<Action>,s:Linux,w:f32,h:f32) {
     let tip=s.note
     if tip.text.is_empty() {return}
@@ -66,6 +52,34 @@ priv fn desktop_open(url:str) -> bool needs {std.sys.Process} {
     result.status is .Code {code:0}
 }
 
+// Resolve Markdown targets relative to the document, not the process or
+// the image loader. Escape only the base directory, which is a disk path.
+priv fn linked_document(url:str,document:str,home:str) -> Option<str> {
+    if url.is_empty() || url.starts_with("//") {return .None}
+    for ch in url.chars() {if ch<32 || ch==127 {return .None}}
+    let uri=if url.starts_with("file:/") {url.clone()}
+        else if url.contains(":") {return .None}
+        else if url.starts_with("/") {"file://$url"}
+        else {
+            let base=if url.starts_with("~/") {home.clone()} else {std.path.parent(document) ?? return .None}
+            if !base.starts_with("/") {return .None}
+            let relative=if url.starts_with("~/") {url[2..url.len()].clone()} else {url.clone()}
+            std.path.join(location_uri(base),relative)
+        }
+    let paths=drop_paths(uri)
+    if paths.len()==1 {.Some(paths[0].clone())} else {.None}
+}
+
+test "Markdown links resolve escaped file names without allowing other schemes" {
+    let doc="/tmp/#1 %20/note.md"
+    assert (linked_document("A%20B.md",doc,"") ?? "")=="/tmp/#1 %20/A B.md"
+    assert (linked_document("../Other.md",doc,"") ?? "")=="/tmp/Other.md"
+    assert (linked_document("file:///tmp/One.md",doc,"") ?? "")=="/tmp/One.md"
+    for bad in ["javascript:bad.md","file://elsewhere/One.md","//host/a.md","photo.png","%00.md"] {
+        assert linked_document(bad,doc,"").is_none()
+    }
+}
+
 priv fn reading_action(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Process,std.sys.Fs,ui.WindowHost} {
     if a.index>=s.page.runs.len() || a.index>=s.offsets.len() {return}
     if a.op=="editParagraph" {
@@ -85,10 +99,7 @@ priv fn reading_action(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Proces
     if remote_source(url) || url.starts_with("mailto:") {
         if !desktop_open(url) {s.d.status="Could not open the link"}
     } else {
-        let path=picture_file(url,s.d.path,s.home)
-        let parts=file_name(path).split(".")
-        if !url.contains(":") && path.starts_with("/") && parts.len()>1 && markdown_extension(std.text.ascii_lower_str(parts[parts.len()-1])) && (std.sys.Fs.exists(path) ?? false) {
-            open_note(mut s,path,win)
-        } else {s.d.status="Link target unavailable"}
+        let path=linked_document(url,s.d.path,s.home) ?? {s.d.status="Link target unavailable";return}
+        open_note(mut s,path,win)
     }
 }
