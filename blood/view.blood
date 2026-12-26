@@ -63,7 +63,7 @@ priv fn render(s:State,mut v:ui.View<Action>) {
     // vp() would allow relayout to reuse the old coordinates.
     let w=v.width()
     let h=v.height()
-    if s.starting {start_screen(mut v,s,t,w,h);return}
+    if s.starting {start_screen(mut v,s.recent,s.start_keys,s.logo,s.prefs.start_screen,t,w,h);return}
     let side=sidebar_width(s,w)
     let right=outline_width(s,w)
     let end=w-right

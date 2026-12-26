@@ -28,17 +28,6 @@ pub fn local_palettes() -> Cocoa {
     }
 }
 
-// Create exclusively, so an existing file is never overwritten and rollback
-// only touches files created by the current install, even for a partial write.
-priv fn create_palette(path:str,entry:Theme) -> bool needs {std.sys.Fs} {
-    let fd=std.sys.Fs.open(path,.CreateNew) ?? return false
-    let written=try std.sys.Fs.write_all(fd,std.json.encode_pretty(entry))
-    let closed=try std.sys.Fs.close(move fd)
-    if written.is_ok() && closed.is_ok() {return true}
-    let _=try std.sys.Fs.remove(path)
-    false
-}
-
 priv fn save_palettes(paths:Vec<str>,entries:Vec<Theme>) -> str needs {std.sys.Fs} {
     if paths.len()!=entries.len() {return "Invalid theme batch."}
     for i in 0..entries.len() {

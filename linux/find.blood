@@ -1,0 +1,235 @@
+namespace fullbleed
+
+// FindBar is shared with the Mac editor. Here both the document and the
+// regex engine use byte offsets. A snapshot belongs to exactly one revision.
+priv struct LinuxFind {
+    bar:FindBar=FindBar {}
+    revision:u64=0
+    replacement:bool=false
+    origin:u64=0
+}
+
+priv fn linux_find_field(f:LinuxFind) -> ui.Id {
+    ui.key("main").child("find").child(if f.replacement {"replacement"} else {"query"}).child("field")
+}
+
+priv fn linux_find_input(mut s:Linux,a:Action) {
+    if a.op=="find:query" {s.find.bar.query=a.text.clone()}
+    else {s.find.bar.replacement=a.text.clone()}
+}
+
+priv fn quoted_pattern(query:str) -> str {
+    let pattern=""
+    for c in query.chars() {
+        let part=std.text.from_scalar(c)
+        if "\\^$$.*+?()[]{}|".contains(part) {pattern.push("\\")}
+        pattern.push(part)
+    }
+    move pattern
+}
+
+priv fn collect_hit(mut f:FindBar,body:str,row:[Option<regex.Span>]) -> Option<u64> {
+    let .Some(first)=row[0] else {return .None}
+    f.stride=row.len()*2
+    if f.spans.len()/f.stride>=100000 || f.spans.len()+f.stride>1000000 {return .None}
+    for part in row {
+        if part is .Some(hit) {
+            // Raw byte PCRE modes must never split a UTF-8 scalar.
+            if hit.lo>hit.hi || !body.is_char_boundary(hit.lo) || !body.is_char_boundary(hit.hi) {return .None}
+            f.spans.push(hit.lo)
+            f.spans.push(hit.hi-hit.lo)
+        } else {f.spans.push(0);f.spans.push(0)}
+    }
+    let at=first.hi
+    if at==first.lo {
+        at+=1
+        while at<body.len() && !body.is_char_boundary(at) {at+=1}
+    }
+    .Some(at)
+}
+
+priv fn search_hits(mut f:FindBar,body:str) -> str {
+    if f.query.len()>4096 {return "Refine query"}
+    if f.exact && !f.regex {
+        let at=0u64
+        while at<body.len() {
+            let pos=body.find_from(f.query,at) ?? break
+            if f.spans.len()>=200000 {return "Refine query"}
+            f.spans.push(pos)
+            f.spans.push(f.query.len())
+            at=pos+f.query.len()
+        }
+        return ""
+    }
+    let pattern=if f.regex {f.query.clone()} else {quoted_pattern(f.query)}
+    // Pike tracks Unicode scalars and case folding, with reusable scratch.
+    // Reserve byte-oriented PCRE for lookarounds and backreferences.
+    let flags=if f.exact {"(?m)"} else {"(?im)"}
+    if (try regex.pike_unicode("$flags$pattern")) is .Ok(pike) {
+        let work=pike.work()
+        let row:Vec<Option<regex.Span>> = []
+        let at=0u64
+        while at<=body.len() {
+            let .Some(cap)=regex.captures_bytes(pike,mut work,body,at) else {break}
+            row.clear()
+            for i in 0..cap.len() {row.push(cap.get(i))}
+            at=collect_hit(mut f,body,row) ?? return "Refine query"
+        }
+        return ""
+    }
+    let engine=regex.compile_pcre_with(pattern,regex.PcreOptions {case_insensitive:!f.exact,multi_line:true}) ?? return "Invalid regex"
+    let scratch=engine.scratch()
+    let at=0u64
+    while at<=body.len() {
+        let hits=engine.try_captures_at_scratch(body,at,mut scratch) ?? return "Refine query"
+        let .Some(row)=hits else {break}
+        at=collect_hit(mut f,body,row) ?? return "Refine query"
+    }
+    ""
+}
+
+priv fn find_scan(mut f:FindBar,body:str,origin:u64) {
+    f.state=FindState {}
+    f.stride=2
+    f.spans=[]
+    f.length=0
+    if f.query.is_empty() {return}
+    let error=search_hits(mut f,body)
+    if !error.is_empty() {f.state.status=move error;f.spans=[];return}
+    f.length=f.spans.len()
+    f.state=find_state(f.spans,f.stride,origin,0,false)
+}
+
+priv fn reveal_hit(mut s:Linux) {
+    let f=s.find.bar
+    if f.length==0 {return}
+    let at=f.state.index*f.stride
+    let start=f.spans[at]
+    let anchor=ui.doc.boundary(s.d.doc.text(),start,.Before)
+    let caret=if f.spans[at+1]==0 {anchor} else {ui.doc.boundary(s.d.doc.text(),start+f.spans[at+1],.After)}
+    s.d.sel=ui.doc.Selection {anchor,caret}
+}
+
+priv fn linux_scan(mut s:Linux,reveal:bool) {
+    if s.mode=="read" {s.mode="split"}
+    s.find.revision=s.d.doc.rev()
+    let origin=s.find.origin
+    find_scan(mut s.find.bar,s.d.doc.text(),origin)
+    if reveal {reveal_hit(mut s)}
+}
+
+priv fn refresh_linux_find(mut s:Linux) {
+    if s.tool!="find" {
+        if s.find.bar.open {s.find.bar.open=false;s.find.bar.spans=[];s.find.bar.length=0}
+    } else if s.find.revision!=s.d.doc.rev() {
+        s.find.origin=s.d.sel.caret
+        linux_scan(mut s,false)
+    }
+}
+
+// All replacements use a single snapshot and a single undo transaction.
+// Stop before growing a buffer beyond the document's save limit.
+priv fn find_edit(f:FindBar,body:str,all:bool,crlf:bool) -> Option<Change> {
+    if f.length==0 {return .None}
+    let first=if all {0} else {f.state.index}
+    let end=if all {f.length/f.stride} else {first+1}
+    // ui.doc expands edits to whole graphemes. Keep any unmatched part of
+    // the first and last cluster when replacing a single capture.
+    let a=f.spans[first*f.stride]
+    let start=if all {0} else {ui.doc.boundary(body,a,.Before)}
+    let stop=if all {body.len()} else {ui.doc.boundary(body,a+f.spans[first*f.stride+1],.After)}
+    let len=stop-start
+    let kept=body.len()-len
+    if crlf {kept+=std.bytes.count_byte(body[0..start],10u8)+std.bytes.count_byte(body[stop..body.len()],10u8)}
+    if kept>4194304 {return .None}
+    let limit=4194304-kept
+    let text=""
+    let cursor=start
+    for i in first..end {
+        let row=f.spans[i*f.stride..(i+1)*f.stride]
+        if row[0]<cursor || row[0]-cursor>limit-text.len() {return .None}
+        text.push(body[cursor..row[0]])
+        if f.regex {
+            if !expand_template(mut text,body,[],row,f.replacement,limit) {return .None}
+        } else {
+            if f.replacement.len()>limit-text.len() {return .None}
+            text.push(f.replacement)
+        }
+        cursor=row[0]+row[1]
+    }
+    if stop-cursor>limit-text.len() {return .None}
+    text.push(body[cursor..stop])
+    if crlf && std.bytes.count_byte(text,10u8)>limit-text.len() {return .None}
+    .Some(Change {start,length:len,text:move text,caret:0})
+}
+
+priv fn linux_find_action(mut s:Linux,a:Action) -> bool {
+    let op=a.op
+    if op=="find" {
+        let start=std.num.min(s.d.sel.anchor,s.d.sel.caret)
+        let end=std.num.max(s.d.sel.anchor,s.d.sel.caret)
+        if start<end && end-start<=4096 && s.find.bar.query.is_empty() {
+            let value=s.d.doc.text()[start..end]
+            if !value.contains("\n") {s.find.bar.query=value.clone()}
+        }
+        s.tool="find"
+        s.find.bar.open=true
+        s.find.bar.focus=true
+        s.find.origin=start
+        s.find.replacement=false
+        linux_scan(mut s,true)
+        return true
+    }
+    if !op.starts_with("find:") {
+        if s.tool=="find" && (op=="place" || op=="extend" || op=="visualPlace" || op=="visualExtend" || op=="visualWord" || op=="read") {s.tool=""}
+        return false
+    }
+    if s.tool!="find" {return true}
+    if op=="find:done" {s.tool="";return true}
+    if op=="find:query" || op=="find:replacement" {
+        s.find.replacement=op=="find:replacement"
+        if !s.find.replacement {linux_scan(mut s,true)}
+        return true
+    }
+    if op=="find:regex" || op=="find:case" {
+        if op=="find:regex" {s.find.bar.regex=!s.find.bar.regex}
+        else {s.find.bar.exact=!s.find.bar.exact}
+        s.find.replacement=false
+        linux_scan(mut s,true)
+        return true
+    }
+    if s.find.bar.length==0 {return true}
+    if op=="find:prev" || op=="find:next" {
+        let index=s.find.bar.state.index
+        s.find.bar.state=find_state(s.find.bar.spans,s.find.bar.stride,index,if op=="find:prev" {-1} else {1},false)
+        s.find.replacement=false
+        reveal_hit(mut s)
+    } else if op=="find:replace" || op=="find:all" {
+        let all=op=="find:all"
+        let count=s.find.bar.length/s.find.bar.stride
+        let edit=find_edit(s.find.bar,s.d.doc.text(),all,s.d.crlf) ?? {s.find.bar.state.status="Too large";return true}
+        s.d.sel=ui.doc.Selection {anchor:edit.start,caret:edit.start+edit.length}
+        apply_edit(mut s.d,.Replace {selection:s.d.sel,text:edit.text.clone()})
+        if all {select_to(mut s.d,0,false)}
+        s.find.origin=if all {0} else {s.d.sel.caret}
+        if edit.length==0 {s.find.origin+=1}
+        linux_scan(mut s,!all)
+        if all {s.find.bar.state.status="$count replaced"}
+    }
+    true
+}
+
+priv fn find_marks(mut v:ui.View<Action>,s:Linux,t:Theme,r:Row,y:f32,i:u64) {
+    let f=s.find.bar
+    if !f.state.source {return}
+    for hit in 0..f.length/f.stride {
+        let a=f.spans[hit*f.stride]
+        if a>r.end {break}
+        let b=a+f.spans[hit*f.stride+1]
+        if b<r.start || (a!=b && b<=r.start) {continue}
+        let left=column(s.d.doc.text(),r,a)
+        let right=column(s.d.doc.text(),r,b)
+        fill(mut v,"hit$i-$hit",source_inset(s)+s.cell*left.to_f32(),y,std.num.max(2.0f32,s.cell*(right-left).to_f32()),22.0,
+            if a==b {t.accent} else {marked_bg(t)},3.0)
+    }
+}

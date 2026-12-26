@@ -1,10 +1,18 @@
 #!/bin/sh
 set -eu
 printf 'namespace fullbleed\n'
-for name in Dark Light; do
-    fn=linux_theme
-    if [ "$name" = Light ]; then fn=linux_light_theme; fi
-    printf 'priv fn %s() -> str {"' "$fn"
-    tr -d '\n' < "themes/$name.json" | sed 's/\\/\\\\/g; s/"/\\"/g'
+embed() {
+    printf 'priv fn %s() -> str {"' "$1"
+    tr -d '\n' | sed 's/\\/\\\\/g; s/"/\\"/g'
     printf '"}\n'
-done
+}
+embed linux_theme < themes/Dark.json
+embed linux_light_theme < themes/Light.json
+# Minimal source checkouts can still build with just the two default themes.
+if [ -f site/themes/palettes.json ]; then
+    embed linux_stock < site/themes/palettes.json
+    embed linux_contrast < site/themes/contrast.json
+else
+    printf '{}' | embed linux_stock
+    printf '[]' | embed linux_contrast
+fi

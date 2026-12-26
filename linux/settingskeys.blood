@@ -20,11 +20,22 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"write",title:"Source",chord:"1"},
         LinuxCommand {op:"split",title:"Split",chord:"2"},
         LinuxCommand {op:"read",title:"Preview",chord:"3"},
-        LinuxCommand {op:"visual",title:"Visual",chord:"4"}
+        LinuxCommand {op:"visual",title:"Visual",chord:"4"},
+        LinuxCommand {op:"sidebar",title:"Toggle sidebar",chord:"B"},
+        LinuxCommand {op:"format",title:"Formatting toolbar",chord:"F"},
+        LinuxCommand {op:"swap",title:"Swap panes",chord:"R"},
+        LinuxCommand {op:"stats",title:"Document statistics",chord:"/"},
+        LinuxCommand {op:"mark:bold",title:"Bold",chord:"b"},
+        LinuxCommand {op:"mark:italic",title:"Italic",chord:"i"},
+        LinuxCommand {op:"mark:strike",title:"Strikethrough",chord:"X"},
+        LinuxCommand {op:"mark:link",title:"Link",chord:"k"},
+        LinuxCommand {op:"mark:code",title:"Inline code",chord:"e"},
+        LinuxCommand {op:"codePicker",title:"Code block language",chord:"L"},
+        LinuxCommand {op:"mark:callout:NOTE",title:"Note callout",chord:"A"}
     ]
 }
 
-priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,"}
+priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,/"}
 
 priv fn commands(p:LinuxPreferences) -> Vec<LinuxCommand> {
     let list=default_commands()
@@ -66,13 +77,15 @@ priv fn shortcut_key(mut v:ui.View<Action>,chord:str,a:Action) {
 }
 
 priv fn settings_shortcuts(mut v:ui.View<Action>,s:Linux) {
-    if !s.settings.open {
+    if !s.settings.open && !s.starting {
         v.key(.Tab,ui.Mods {cmd:true},Action {op:"nextTab"})
         v.key(.Tab,ui.Mods {cmd:true,shift:true},Action {op:"prevTab"})
     }
     for c in commands(s.settings.prefs) {
         if s.settings.open && c.op!="settings" {continue}
-        shortcut_key(mut v,c.chord,Action {op:c.op.clone()})
+        if s.starting && c.op!="settings" && c.op!="open" && c.op!="openFolder" && c.op!="new" && c.op!="newTab" && c.op!="quit" {continue}
+        let action=if c.op.starts_with("mark:") {Action {op:"mark",text:c.op[5..c.op.len()].clone()}} else {Action {op:c.op.clone()}}
+        shortcut_key(mut v,c.chord,action)
     }
 }
 
@@ -98,6 +111,7 @@ priv fn binding_rows(settings:LinuxSettings) -> Vec<SettingRow> {
     for c in commands(settings.prefs) {
         if c.op=="settings" {rows.push(SettingRow {kind:"section",title:"FullBleed"})}
         if c.op=="write" {rows.push(SettingRow {kind:"section",title:"View"})}
+        if c.op=="mark:bold" {rows.push(SettingRow {kind:"section",title:"Format"})}
         rows.push(SettingRow {kind:"bind",title:c.title.clone(),key:c.op.clone(),
             label:if settings.recording==c.op {"Press Ctrl + …"} else {display_chord(c.chord)}})
     }

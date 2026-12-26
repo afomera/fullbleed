@@ -18,36 +18,11 @@ priv fn theme_library(local:Vec<Theme>,stock:Vec<Theme>) -> Vec<Theme> {
     move out
 }
 
-priv fn theme_namesake(library:Vec<Theme>,name:str) -> Option<Theme> {
-    for t in library {if std.text.eq_fold(t.name,name) {return .Some(t.clone())}}
-    .None
-}
-
-priv fn theme_save(library:Vec<Theme>,draft:Theme,title:str) -> str {
-    let name=title.trim()
-    let invalid="Enter a name between 1 and 80 characters."
-    if name.is_empty() || units(name)>80 {return problem(invalid)}
-    for i in 0..name.len() {
-        let c=name.byte(i)
-        if c<32 || c==127 || (c==194 && i+1<name.len() && name.byte(i+1)<160) {return problem(invalid)}
-    }
-    if std.text.eq_fold(name,"System") || theme_namesake(library,name).is_some() {
-        return problem("That name is already in use. Choose a different name.")
-    }
-    let entry=draft.clone()
-    entry.name=name.clone()
-    if !valid(entry.clone()) {return problem("Enter a hex color like #FF708F.")}
-    "{\"draft\":${std.json.encode(entry)}}"
-}
-
 @derive(std.Json)
 priv struct ThemeInstall {writes:Vec<Theme>,names:Vec<str>,error:str=""}
 
 @derive(std.Json)
 priv struct ThemeSnapshot {local:Vec<Theme>,stock:Vec<Theme>,rules:Vec<ContrastRule>}
-
-@derive(std.Json)
-priv struct ThemeRequest {draft:Option<Theme> = .None,error:str=""}
 
 // All install entry points use the same conflict rules and rollback boundary.
 priv fn install_themes(local:Vec<Theme>,incoming:Vec<Theme>) -> ThemeInstall needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {

@@ -18,6 +18,11 @@ cp "$@" linux/*.blood "$workspace/app/"
 cp linux/images.c "$workspace/app/"
 cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
+{
+    printf 'namespace fullbleed\npriv fn launch_art() -> str {"'
+    if [ -f site/assets/app.png ]; then base64 <site/assets/app.png | tr -d '\n'; fi
+    printf '"}\n'
+} > "$workspace/app/launch_art.blood"
 cd "$workspace"
 pixbuf=$(pkg-config --cflags-only-I gdk-pixbuf-2.0)
 includes=$(printf '%s\n' "$pixbuf" | awk '{ for(i=1;i<=NF;i++) printf "\"%s\",", $i }')

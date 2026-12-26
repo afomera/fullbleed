@@ -63,6 +63,13 @@ priv fn syntax_tokens(tag:str,text:str) -> Vec<SyntaxRange> needs {SyntaxHost} {
     move ranges
 }
 
+// The picker can be the first use of the catalog on an empty document.
+priv fn ensure_languages(mut syntax:LinuxSyntax) needs {SyntaxHost} {
+    if !syntax.rows.is_empty() {return}
+    syntax.rows=language_rows(syntax_data(":languages",""))
+    syntax.titles=language_titles(syntax.rows)
+}
+
 priv fn refresh_syntax(mut syntax:LinuxSyntax,page:Page,doc:ui.doc.Document,offsets:Vec<u64>) needs {SyntaxHost} {
     let source=doc.text()
     let prev=std.mem.take(mut syntax.blocks)
@@ -75,10 +82,7 @@ priv fn refresh_syntax(mut syntax:LinuxSyntax,page:Page,doc:ui.doc.Document,offs
             "yaml"=>"yaml"
             _=>continue
         }
-        if syntax.rows.is_empty() && (r.kind=="diagram" || r.kind=="code") {
-            syntax.rows=language_rows(syntax_data(":languages",""))
-            syntax.titles=language_titles(syntax.rows)
-        }
+        if r.kind=="diagram" || r.kind=="code" {ensure_languages(mut syntax)}
         let at=offsets[i]
         let end=if i+1<offsets.len() {offsets[i+1]} else {source.len()}
         if end<=at || end-at>250000 {continue}

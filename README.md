@@ -2,7 +2,7 @@
 
 A macOS Markdown editor and viewer. Open **FullBleed.app** or use `make run`. The start screen lets you create a document, open a file or folder, or pick a recent document. Check **Don’t show again** to start with a blank draft on future launches. Opening a file from Finder skips this screen.
 
-The [Linux development build](linux/README.md) supports Source and Visual editing, live preview, syntax highlighting, rich tables, images, tabs, desktop file dialogs, saved folders and settings. The features below describe the macOS app.
+The [Linux development build](linux/README.md) supports Source and Visual editing, live preview, syntax highlighting, rich tables, images, tabs, desktop file dialogs, saved folders, slash commands, regex find and replace, and a theme builder. The features below describe the macOS app.
 
 ## Working with documents
 

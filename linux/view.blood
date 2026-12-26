@@ -33,6 +33,7 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             let x=33.0-v.measure_text("${r.line}",ui.Font.sized(12.0,ui.FACE_MONO))
             label(mut v,"no$i","${r.line}",x,y,44.0,22.0,12.0,if active {t.accent} else {t.muted},ui.FACE_MONO)
         }
+        if s.tool=="find" {find_marks(mut v,s,t,r,y,i)}
         if a<b && a<=r.end && b>r.start {
             let left=column(text,r,a)
             let right=column(text,r,b)
@@ -67,6 +68,7 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
 
 priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
     let t=s.palette
+    if s.tool=="find" {find_bar(mut v,s.find.bar,t,left,toolbar_bottom(s),w);return}
     v.stack("tools",at(left+14.0,toolbar_bottom(s),w-28.0,44.0)) {mut v =>
         v.row("bar",ui.Box {h:.Fill,align:.Center,gap:6.0}) {mut v =>
             if s.tool=="format" {
@@ -85,13 +87,12 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
                 }
                 v.spacer("rest",.Fill,fixed(1.0))
             } else {
-                let open=s.tool=="open"
                 let save=s.tool=="saveAs"
                 let st=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:6.0,pad:ui.Insets.all(6.0)})
-                v.field("query",if s.tool=="folder" {"Folder path"} else if open || save {"File path"} else {"Find in Markdown"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
+                v.field("query",if s.tool=="folder" {"Folder path"} else {"File path"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
                     |move value| Action {op:"query",text:move value})
                 v.key(.Enter,ui.Mods {},Action {op:"submit"})
-                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if save {"Save"} else if open {"Open"} else {"Next"},t,true,false)
+                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if save {"Save"} else {"Open"},t,true,false)
             }
             control(mut v,"hide","Done",t,false,false)
         }
@@ -129,6 +130,12 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
     if s.settings.open {draw_settings(s,mut v);return}
     let w=v.width()
     let h=v.height()
+    if s.starting {
+        settings_shortcuts(mut v,s)
+        v.key(.Enter,ui.Mods {},Action {op:"new"})
+        start_screen(mut v,s.library.recent,launch_keys(s.settings.prefs),s.logo,s.settings.prefs.start_screen,t,w,h)
+        return
+    }
     let top=content_top(s)
     let side=panel_width(s,w)
     let left=sidebar_size(s,w)
@@ -222,8 +229,9 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
         }
         button(mut v,t,"outline","list.bullet.indent","",end-81.0,y+6.0,32.0,right>0.0)
         button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.tool=="find")
+        if s.popup.kind=="slash" {slash_panel(mut v,s,t,w,h)}
         if s.popup.kind=="folder" {style_panel(mut v,s,t,left,w,h)}
-        if s.syntax.menu.open {language_panel(mut v,s.syntax,t,w,h)}
+        if s.syntax.menu.open {language_panel(mut v,s,t,w,h)}
         if s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
     }
 }

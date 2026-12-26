@@ -111,6 +111,8 @@ priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool) {
 priv fn key_action(key:ui.KeyIn,mods:ui.Mods) -> ui.Reply<Action> {
     if mods.cmd || mods.ctrl {
         if key is .Char {ch:c} {
+            // Give shifted commands (e.g. strikethrough) to the shortcut map.
+            if mods.shift && c!='z' {return .Pass}
             let op=if c=='a' {"all"} else if c=='z' {if mods.shift {"redo"} else {"undo"}}
                 else if c=='y' {"redo"} else if c=='c' {"copy"} else if c=='x' {"cut"}
                 else if c=='v' {"paste"} else {return .Pass}

@@ -1,0 +1,57 @@
+namespace fullbleed
+
+test "Linux find escapes literal punctuation, honors case and clears stale matches" {
+    let body="A.á a.á aaa"
+    let f=FindBar {query:"a.",replacement:"$$1"}
+    find_scan(mut f,body,2)
+    assert f.state.status=="2 of 2" && f.spans[2]==5
+    let edit=find_edit(f,body,true,false) ?? {assert false;return}
+    assert edit.text=="$$1á $$1á aaa"
+    f.exact=true
+    find_scan(mut f,body,0)
+    assert f.state.status=="1 of 1" && f.spans[0]==5
+    f.regex=true
+    f.query="["
+    find_scan(mut f,body,0)
+    assert f.state.status=="Invalid regex" && !f.state.editable && f.spans.is_empty()
+    assert find_edit(f,body,true,false) is .None
+}
+
+test "Linux find wraps, expands captures and replaces all in a single undo" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("note.md","🩸v12 V3",false),palette:move t}
+    s.find.bar=FindBar {query:"v([0-9]+)",regex:true,replacement:"[$$1]"}
+    assert linux_find_action(mut s,Action {op:"find"})
+    assert s.d.sel.anchor==4 && s.d.sel.caret==7
+    assert linux_find_action(mut s,Action {op:"find:prev"})
+    assert s.d.sel.anchor==8 && s.d.sel.caret==10
+    assert linux_find_action(mut s,Action {op:"find:next"})
+    assert s.d.sel.anchor==4
+    assert linux_find_action(mut s,Action {op:"find:all"})
+    assert s.d.doc.text()=="🩸[12] [3]" && s.d.dirty && s.find.bar.state.status=="2 replaced"
+    apply_edit(mut s.d,.Undo)
+    refresh_linux_find(mut s)
+    assert !s.d.dirty && s.d.doc.text()=="🩸v12 V3" && s.find.bar.state.editable
+    assert linux_find_action(mut s,Action {op:"find:done"})
+    refresh_linux_find(mut s)
+    assert s.tool.is_empty() && s.find.bar.spans.is_empty()
+}
+
+test "Linux zero-width regex advances across Unicode and single replace preserves combining marks" {
+    let f=FindBar {query:"(?=.)",regex:true,replacement:"!"}
+    find_scan(mut f,"🩸a",0)
+    let edit=find_edit(f,"🩸a",true,false) ?? {assert false;return}
+    assert edit.text=="!🩸!a"
+    f.query="."
+    find_scan(mut f,"🩸a",0)
+    assert f.state.status=="1 of 2" && f.spans[1]==4
+    f.query="é"
+    find_scan(mut f,"Éclair",0)
+    assert f.state.status=="1 of 1" && f.spans[1]==2
+    f.query="a"
+    find_scan(mut f,"a\u{301}",0)
+    let single=find_edit(f,"a\u{301}",false,false) ?? {assert false;return}
+    assert single.length==3 && single.text=="!\u{301}"
+    let out=""
+    assert !expand_template(mut out,"🩸",[],[0,4],"$$0$$0",7)
+}

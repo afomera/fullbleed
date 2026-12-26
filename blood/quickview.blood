@@ -1,0 +1,81 @@
+namespace fullbleed
+
+priv fn popover_frame(p:Popover,w:f32,h:f32) -> ui.Rect {
+    let folder=p.kind=="folder"
+    let width=if folder {291.0f32} else {230.0f32}
+    let count=if p.kind=="slash" {std.num.min(quick_matches(p.query).len(),QUICK_PAGE)} else {0}
+    let height=if folder {312.0f32} else if p.cols>0 {220.0f32} else {12.0+29.0*count.to_f32()}
+    ui.Rect {x:std.num.clamp(p.x,4.0,std.num.max(4.0f32,w-width-4.0)),
+        y:std.num.clamp(p.y,4.0,std.num.max(4.0f32,h-height-4.0)),w:width,h:height}
+}
+
+priv fn grid_input(move e:ui.InputEvent) -> ui.Reply<Action> {
+    let commit=e.kind is .Up {button:_}
+    if !commit && !(e.kind is .Move) && !(e.kind is .Down {button:_}) {return .Pass}
+    if e.x<0.0 || e.y<0.0 || e.x>=e.rect.w || e.y>=e.rect.h {return .Pass}
+    let cell=e.x.to_u64()/CELL+GRID_WIDTH*(e.y.to_u64()/CELL)
+    .Send(Action {op:if commit {"gridPick"} else {"gridHover"},index:cell})
+}
+
+priv fn render_quick(mut v:ui.View<Action>,p:Popover,t:Theme) {
+    if p.cols>0 {
+        let c=if p.cols==1 {"column"} else {"columns"}
+        let r=if p.rows==1 {"row"} else {"rows"}
+        label(mut v,"size","${p.cols} $c × ${p.rows} $r",15.0,6.0,200.0,24.0,13.0,t.ink,ui.FACE_SEMIBOLD)
+        for y in 0..GRID_HEIGHT {
+            for x in 0..GRID_WIDTH {
+                let active=x<p.cols && y<p.rows
+                let st=v.style(ui.Style {radius:3.0,border_w:1.0,
+                    bg:.Some(color(if active {t.selected} else {t.hover})),
+                    border:.Some(color(if active {t.accent} else {t.line}))})
+                v.stack("cell-$x-$y",at((GRID_X+1+CELL*x).to_f32(),(GRID_Y+1+CELL*y).to_f32(),16.0,16.0)) {mut v =>
+                    v.rect("cell",ui.Box {style:st,h:.Fill})
+                }
+            }
+        }
+        v.stack("grid",at(GRID_X.to_f32(),GRID_Y.to_f32(),(CELL*GRID_WIDTH).to_f32(),(CELL*GRID_HEIGHT).to_f32())) {mut v =>
+            v.rect("hit",ui.Box.fill())
+            v.on_input(grid_input)
+        }
+        label(mut v,"hint","Plus a header  ·  Esc to go back",15.0,194.0,200.0,20.0,11.0,t.muted,ui.FACE_REGULAR)
+        return
+    }
+    let items=quick_matches(p.query)
+    let first=quick_top(p.index)
+    for i in first..std.num.min(items.len(),first+QUICK_PAGE) {
+        let item=items[i]
+        let on=i==p.index
+        let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover)),bg:if on {.Some(color(t.selected))} else {.None}})
+        v.stack("command-$i",at(6.0,6.0+29.0*(i-first).to_f32(),218.0,29.0)) {mut v =>
+            v.stack("row",ui.Box {style:st,h:.Fill}) {mut v =>
+                v.on_click(Action {op:"quickPick",index:i-first})
+                v.describe(if on {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},item[0])
+                icon(mut v,"icon",item[1],9.0,6.5,16.0,if on {t.accent} else {t.muted})
+                label(mut v,"name",item[0],35.0,0.0,180.0,29.0,13.0,t.ink,ui.FACE_REGULAR)
+            }
+        }
+    }
+}
+
+priv fn render_popover(mut v:ui.View<Action>,p:Popover,t:Theme,w:f32,h:f32,detached:bool) {
+    if p.kind.is_empty() || p.detached!=detached {return}
+    let b=popover_frame(p,w,h)
+    // Only the folder chooser is modal. A window-sized slash overlay
+    // would steal keyboard input from the underlying text view.
+    let layer=v.style(ui.Style {overlay:p.kind=="folder",blocks_input:true})
+    v.stack("overlay",ui.Box {style:layer,h:.Fill}) {mut v =>
+        if p.kind=="folder" {
+            v.rect("outside",ui.Box.fill())
+            v.on_click(Action {op:"hidePopover"})
+            v.key(.Escape,ui.Mods {},Action {op:"hidePopover"})
+        }
+        v.stack("anchor",at(b.x,b.y,b.w,b.h)) {mut v =>
+            let panel=v.style(ui.Style {overlay:p.kind!="folder",blocks_input:true,bg:.Some(color(t.panel)),border:.Some(color(t.line)),border_w:1.0,
+                radius:11.0,shadow_blur:14.0,shadow_dy:5.0,shadow_alpha:0.2})
+            v.stack("panel",ui.Box {style:panel,h:.Fill}) {mut v =>
+                if p.kind=="folder" {render_folder_options(mut v,p,t)}
+                else {render_quick(mut v,p,t)}
+            }
+        }
+    }
+}

@@ -17,6 +17,34 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
         stroke(mut c,[2.0,2.0,13.0,2.0,14.0,3.0,14.0,12.0,13.0,13.0,2.0,13.0,1.0,12.0,1.0,3.0,2.0,2.0],st)
         let x:f32=if sym=="sidebar.left" {5.0} else {7.5}
         c.line(pt(x,2.0),pt(x,13.0),st)
+    } else if sym=="square" || sym=="tablecells" {
+        stroke(mut c,[3.0,1.5,13.0,1.5,14.5,3.0,14.5,13.0,13.0,14.5,3.0,14.5,1.5,13.0,1.5,3.0,3.0,1.5],st)
+        if sym=="tablecells" {
+            c.line(pt(1.5,6.0),pt(14.5,6.0),st)
+            c.line(pt(1.5,10.0),pt(14.5,10.0),st)
+            c.line(pt(8.0,1.5),pt(8.0,14.5),st)
+        }
+    } else if sym=="exclamationmark.circle" || sym=="octagon" {
+        if sym=="octagon" {stroke(mut c,[5.0,1.0,11.0,1.0,15.0,5.0,15.0,11.0,11.0,15.0,5.0,15.0,1.0,11.0,1.0,5.0,5.0,1.0],st)}
+        else {c.arc(pt(8.0,8.0),6.8,0.0,6.284,st)}
+        stroke(mut c,[8.0,4.0,8.0,9.0],st)
+        stroke(mut c,[8.0,11.0,8.0,12.0],st)
+    } else if sym=="checklist" || sym=="list.number" {
+        c.line(pt(7.0,4.0),pt(15.0,4.0),st)
+        c.line(pt(7.0,12.0),pt(15.0,12.0),st)
+        if sym=="checklist" {
+            stroke(mut c,[1.0,4.0,2.5,5.5,5.0,2.0],st)
+            c.arc(pt(3.0,12.0),2.0,0.0,6.284,st)
+        } else {
+            stroke(mut c,[1.0,3.0,3.0,1.5,3.0,6.5],st)
+            stroke(mut c,[1.0,10.5,2.0,9.5,4.0,9.5,4.5,11.0,1.0,14.5,5.0,14.5],st)
+        }
+    } else if sym=="text.quote" {
+        c.line(pt(2.0,1.0),pt(2.0,15.0),st)
+        for i in 0..3 {
+            let y=3.0+i.to_f32()*5.0
+            c.line(pt(5.0,y),pt(if i==2 {11.0} else {15.0},y),st)
+        }
     } else if sym=="plus" {
         stroke(mut c,[2.0,8.0,14.0,8.0],st)
         stroke(mut c,[8.0,2.0,8.0,14.0],st)
@@ -36,7 +64,7 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
     } else if sym=="magnifyingglass" {
         c.arc(pt(6.5,6.5),5.0,0.0,6.284,st)
         stroke(mut c,[10.0,10.0,15.0,15.0],st)
-    } else if sym=="list.bullet.indent" {
+    } else if sym=="list.bullet.indent" || sym=="list.bullet" || sym=="list.bullet.rectangle" {
         for i in 0..3 {
             let y=3.0+i.to_f32()*5.0
             c.line(pt(1.0,y),pt(3.0,y),st)
@@ -100,7 +128,7 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
         if sym=="hammer" {stroke(mut c,[5.0,3.0,9.0,1.0,16.0,8.0,13.0,11.0,5.0,3.0],st)}
         else {stroke(mut c,[6.0,7.0,13.0,1.0,16.0,4.0,10.0,11.0,6.0,7.0],st)}
         stroke(mut c,[8.0,6.0,1.0,13.0,3.0,15.0,10.0,8.0],st)
-    } else if sym=="chevron.left.forwardslash.chevron.right" {
+    } else if sym=="chevron.left.forwardslash.chevron.right" || sym=="curlybraces.square" {
         stroke(mut c,[5.0,4.0,1.0,8.0,5.0,12.0],st)
         stroke(mut c,[10.0,1.0,6.0,15.0],st)
         stroke(mut c,[11.0,4.0,15.0,8.0,11.0,12.0],st)
@@ -150,7 +178,7 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
         stroke(mut c,[1.0,14.0,8.0,1.0,15.0,14.0,1.0,14.0],st)
         stroke(mut c,[8.0,6.0,8.0,10.0],st)
         stroke(mut c,[8.0,11.0,8.0,12.0],st)
-    } else if sym.starts_with("doc") {
+    } else if sym.starts_with("doc") || sym=="note.text" {
         stroke(mut c,[3.0,1.0,9.0,1.0,13.0,5.0,13.0,14.5,3.0,14.5,3.0,1.0],st)
         stroke(mut c,[9.0,1.0,9.0,5.0,13.0,5.0],st)
         if sym!="doc" {
@@ -164,7 +192,7 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
     } else if sym=="copy" {
         stroke(mut c,[5.0,5.0,14.0,5.0,14.0,14.0,5.0,14.0,5.0,5.0],st)
         stroke(mut c,[3.0,10.0,2.0,10.0,2.0,2.0,10.0,2.0,10.0,3.0],st)
-    } else if sym=="mermaid" {
+    } else if sym=="mermaid" || sym=="point.3.connected.trianglepath.dotted" {
         let branch=ui.canvas.StrokeStyle {ink,width:3.0}
         c.quad_bezier(pt(2.5,4.0),pt(8.0,5.0),pt(8.0,13.0),branch)
         c.quad_bezier(pt(13.5,4.0),pt(8.0,5.0),pt(8.0,13.0),branch)
@@ -178,7 +206,15 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
 }
 
 priv fn icon(mut v:ui.View<Action>,key:str,sym:str,x:f32,y:f32,n:f32,c:str) {
-    if sym=="textformat" {label(mut v,key,"Aa",x-1.0,y-1.0,n+4.0,n,13.0,c,ui.FACE_MEDIUM);return}
+    if sym=="checkmark.square.fill" {
+        v.stack(key,at(x,y,n,n)) {mut v =>
+            fill(mut v,"box",1.0,1.0,14.0,14.0,c,3.0)
+            v.canvas_static("check",ui.Size {w:n,h:n}) {mut ctx => glyph(mut ctx,"check",color("#ffffff"))}
+        }
+        return
+    }
+    if sym=="function" {label(mut v,key,"ƒ",x+4.0,y,n,n,15.0,c,ui.FACE_MEDIUM);return}
+    if sym=="textformat" || sym=="textformat.size" {label(mut v,key,"Aa",x-1.0,y-1.0,n+4.0,n,13.0,c,ui.FACE_MEDIUM);return}
     v.stack(key,at(x,y,n,n)) {mut v =>
         v.canvas_static("glyph",ui.Size {w:n,h:n}) {mut ctx => glyph(mut ctx,sym,color(c))}
     }

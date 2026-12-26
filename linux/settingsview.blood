@@ -5,6 +5,7 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<
     if page=="General" {
         return [
             SettingRow {kind:"section",title:"Documents"},
+            setting_switch("start_screen","Show start screen on launch",p.start_screen),
             SettingRow {kind:"segments",key:"initial",title:if narrow {"Start in"} else {"Open documents in"},
                 options:["Edit","Split","Preview"],width:249,value:if p.initial=="read" {2} else if p.initial=="split" {1} else {0}},
             SettingRow {kind:"segments",key:"editor",title:if narrow {"Editor"} else {"Default editor"},
@@ -19,6 +20,7 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<
     if page=="Editor" {
         return [
             SettingRow {kind:"section",title:"Writing"},
+            setting_switch("slash",if narrow {"Enable / commands"} else {"Enable / commands in Source and Visual"},p.slash),
             setting_switch("numbers","Show line numbers in Source",p.numbers),
             setting_switch("current","Highlight the current line",p.current),
             SettingRow {kind:"section",title:"Code blocks"},
@@ -54,13 +56,22 @@ priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32
 
 priv fn linux_appearance(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,columns:u64) {
     let card=(w+10.0)/columns.to_f32()-10.0
-    let rows=(s.settings.library.len()+columns-1)/columns
-    label(mut v,"title","Theme library",3.0,0.0,w-110.0,32.0,13.5,t.ink,ui.FACE_SEMIBOLD)
-    settings_button(mut v,t,"reload","Reload",w-84.0,2.0,84.0,true,Action {op:"reloadThemes"})
+    let count=s.settings.library.len()
+    let size=columns*2
+    let offset=if s.settings.gallery_offset<count {s.settings.gallery_offset/size*size} else {0u64}
+    let rows=std.num.min(2u64,(count-offset+columns-1)/columns)
+    let pages=(count+size-1)/size
+    label(mut v,"title","Theme library",3.0,0.0,w-209.0,32.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    if pages>1 {
+        settings_button(mut v,t,"previous","‹",w-205.0,2.0,30.0,offset>0,Action {op:"appearance:page",index:offset-std.num.min(offset,size)})
+        label(mut v,"page","${offset/size+1} / $pages",w-166.0,0.0,54.0,32.0,12.0,t.muted,ui.FACE_MEDIUM)
+        settings_button(mut v,t,"next","›",w-120.0,2.0,30.0,offset+size<count,Action {op:"appearance:page",index:offset+size})
+    }
+    settings_button(mut v,t,"reload","Reload",w-80.0,2.0,80.0,true,Action {op:"reloadThemes"})
     for r in 0..rows {
         v.stack("row$r",at(0.0,42.0+108.0*r.to_f32(),w,98.0)) {mut v =>
             for j in 0..columns {
-                let i=r*columns+j
+                let i=offset+r*columns+j
                 if i>=s.settings.library.len() {break}
                 let theme=s.settings.library[i]
                 appearance_card(mut v,t,"card$i",theme.name,theme,theme,(card+10.0)*j.to_f32(),card,t.name==theme.name,i)
@@ -68,15 +79,55 @@ priv fn linux_appearance(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,columns:u64
         }
     }
     let y=48.0+108.0*rows.to_f32()
-    label(mut v,"previewTitle","Preview",3.0,y,w-6.0,32.0,13.5,t.ink,ui.FACE_SEMIBOLD)
-    let st=v.style(ui.Style {bg:.Some(color(t.panel)),border_w:1.0,border:.Some(color(t.line)),radius:11.0})
-    v.stack("sample",at(0.0,y+32.0,w,128.0)) {mut v =>
-        v.stack("inset",ui.Box {style:st,h:.Fill,pad:ui.Insets.all(12.0)}) {mut v => appearance_sample(mut v,t,w-24.0)}
+    v.stack("builder",at(0.0,y,w,linux_builder_height(s.settings.builder,w))) {mut v =>
+        linux_builder(mut v,s,t,w)
     }
+}
+
+priv fn linux_builder_height(b:AppearanceState,w:f32) -> f32 {
+    let h:f32=448.0
+    if w<400.0 {h+=55.0}
+    if b.picking.is_some() {h+=184.0}
+    if b.review {
+        h+=55.0
+        for rule in linux_rules() {h+=28.0*(rule.on.len()*rule.colors.len()).to_f32()}
+    }
+    h
+}
+
+priv fn linux_builder(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32) {
+    let b=s.settings.builder
+    let values=if b.values.is_empty() {appearance_values(t)} else {b.values.clone()}
+    let model=appearance_preview(t,values,linux_rules()) ?? return
+    let controls:f32=if w<400.0 {197.0} else {142.0}
+    let y=162.0+controls+if b.picking.is_some() {184.0} else {0.0}
+    label(mut v,"builderHeading","Create a theme",2.0,0.0,128.0,28.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    label(mut v,"base",t.name,133.0,0.0,w-223.0,28.0,12.0,t.muted,ui.FACE_REGULAR)
+    settings_button(mut v,t,"reset","Reset",w-80.0,0.0,80.0,true,Action {op:"appearance:reset"})
+    fill(mut v,"builderPanel",0.0,34.0,w,y+55.0,t.panel,9.0)
+    v.stack("preview",at(12.0,44.0,w-24.0,104.0)) {mut v => appearance_sample(mut v,model.draft,w-24.0)}
+    v.stack("controls",at(0.0,158.0,w,controls)) {mut v => appearance_colors(mut v,t,b,values,t,w)}
+    if b.picking.is_some() {
+        v.stack("picker",at(0.0,158.0+controls,w,174.0)) {mut v => appearance_picker(mut v,t,b.picker,w)}
+    }
+    if !model.checks.is_empty() {
+        let bw:f32=if w<400.0 {88.0} else {142.0}
+        label(mut v,"feedback",model.feedback,12.0,y,w-bw-28.0,28.0,12.0,if model.valid {t.muted} else {t.accent},ui.FACE_MEDIUM)
+        settings_button(mut v,t,"contrast",if w<400.0 {"Contrast"} else if b.review {"Hide contrast"} else {"Check contrast"},w-bw-12.0,y,bw,model.valid || b.review,Action {op:"appearance:review"})
+    }
+    fill(mut v,"seam",12.0,y+37.0,w-24.0,1.0,t.line,0.0)
+    label(mut v,"nameLabel","Name",12.0,y+49.0,43.0,28.0,12.0,t.ink,ui.FACE_MEDIUM)
+    appearance_field(mut v,t,"title","Theme name",b.name,56.0,y+49.0,w-156.0,0,true)
+    settings_button(mut v,t,"saveTheme","Save",w-90.0,y+49.0,78.0,model.valid,Action {op:"appearance:save"})
+    let note=if b.error.is_empty() {"Saving creates a new theme and keeps the original."} else {b.error.clone()}
+    label(mut v,"note",note,3.0,y+93.0,w-6.0,20.0,12.0,if b.error.is_empty() {t.muted} else {t.accent},ui.FACE_REGULAR)
     if s.settings.dir!="" {
-        let path=std.path.join(s.settings.dir,"themes")
-        label(mut v,"help","Add FullBleed theme files here, then reload.",3.0,y+170.0,w-6.0,20.0,12.0,t.muted,ui.FACE_REGULAR)
-        label(mut v,"path",path,3.0,y+192.0,w-6.0,20.0,12.0,t.ink,ui.FACE_MONO)
+        label(mut v,"path",std.path.join(s.settings.dir,"themes"),3.0,y+113.0,w-6.0,20.0,12.0,t.muted,ui.FACE_MONO)
+    }
+    if b.review {
+        v.stack("checks",at(0.0,y+144.0,w,55.0+28.0*model.checks.len().to_f32())) {mut v =>
+            appearance_contrast(mut v,t,model,w)
+        }
     }
 }
 
@@ -93,14 +144,19 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
     let height:f32=16.0
     for row in rows {height+=setting_height(row,width)}
     let columns:u64=if width>560.0 && s.settings.library.len()>2 {3} else {2}
-    if page=="Appearance" {height=275.0+108.0*((s.settings.library.len()+columns-1)/columns).to_f32()}
+    if page=="Appearance" {
+        let count=s.settings.library.len()
+        let size=columns*2
+        let offset=if s.settings.gallery_offset<count {s.settings.gallery_offset/size*size} else {0u64}
+        height=48.0+108.0*std.num.min(2u64,(count-offset+columns-1)/columns).to_f32()+linux_builder_height(s.settings.builder,width)
+    }
     let bg=v.style(ui.Style {bg:.Some(color(t.paper))})
     v.stack("settings",ui.Box {h:.Fill,style:bg}) {mut v =>
         if s.settings.recording!="" {
             v.key(.Escape,ui.Mods {},Action {op:"bind"})
             capture_shortcut(mut v)
         } else {
-            v.key(.Escape,ui.Mods {},Action {op:"settings"})
+            v.key(.Escape,ui.Mods {},Action {op:if page=="Appearance" && s.settings.builder.picking.is_some() {"appearance:cancel"} else {"settings"}})
             settings_shortcuts(mut v,s)
         }
         settings_sidebar(mut v,s.settings.nav,t,side,h)

@@ -3,6 +3,7 @@ namespace fullbleed
 priv struct LanguageMenu {
     open:bool=false
     run:u64=0
+    command:str=""
     selected:u64=0
     filter:str=""
     x:f32=0.0
@@ -51,16 +52,24 @@ priv fn language_action(mut s:Linux,a:Action,scene:ui.Scene<Action>) -> bool {
     if !s.syntax.menu.open {return false}
     if a.op=="languageMove" {s.syntax.menu.selected=a.index;return true}
     let run=s.syntax.menu.run
+    let command=s.syntax.menu.command.clone()
     s.syntax.menu=LanguageMenu {}
     if a.op=="pickLanguage" && a.index<s.syntax.rows.len() {
         let key=s.syntax.rows[a.index][1].clone()
-        set_language(mut s,run,key)
+        if run==std.u64.MAX {slash_insert(mut s.d,command,"fence",key,0,0)}
+        else {set_language(mut s,run,key)}
     }
     a.op!="quit"
 }
 
-priv fn language_panel(mut v:ui.View<Action>,syntax:LinuxSyntax,t:Theme,w:f32,h:f32) {
-    let m=syntax.menu
+priv fn language_panel(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
+    let syntax=s.syntax
+    let m=syntax.menu.clone()
+    if m.run==std.u64.MAX {
+        let anchor=slash_anchor(s,w)
+        m.x=anchor.x
+        m.y=anchor.y
+    }
     let results=language_matches(syntax.rows,m.filter)
     let count=results.len()
     let above=m.y-14.0

@@ -1,0 +1,157 @@
+namespace fullbleed
+
+// Called just after editing, while the offsets still describe the source
+// before the keystroke. The line start has not moved on a fresh slash.
+priv fn update_slash(mut s:Linux,a:Action) {
+    let open=s.popup.kind=="slash"
+    if open {
+        if a.op!="insert" && a.op!="back" && a.op!="space" {return}
+        s.popup=Popover {}
+    } else if !s.popup.kind.is_empty() || a.op!="insert" || a.text!="/" {return}
+    if !s.settings.prefs.slash || s.confirm || s.settings.open || s.syntax.menu.open || s.mode=="read" {return}
+    if !s.tool.is_empty() && s.tool!="format" {return}
+    let pos=s.d.sel.caret
+    if pos==0 || pos!=s.d.sel.anchor {return}
+    let text=s.d.doc.text()
+    let start=pos
+    while start>0 && text.byte(start-1)!=10 {start-=1}
+    let line=quick_query(text[start..pos],open) ?? return
+    if !open {
+        if front_matter(text) is .Some(meta) {if start<meta.after {return}}
+        for card in s.page.layout.cards {
+            if !card.code {continue}
+            if start<s.offsets[card.first] {break}
+            let i=card.end
+            if i<s.page.runs.len() && s.page.runs[i].kind=="hide" {i+=1}
+            if i>=s.offsets.len() || start<s.offsets[i] {return}
+        }
+    }
+    let query=line[1..line.len()].clone()
+    if quick_matches(query).is_empty() {return}
+    s.popup=Popover {kind:"slash",query:move query}
+}
+
+// The shared Markdown engine uses UTF-16 positions. Include the command
+// in the replacement so undo restores the user's original single line.
+priv fn slash_insert(mut d:Draft,line:str,op:str,language:str,cols:u64,rows:u64) {
+    let text=d.doc.text()
+    let end=std.num.max(d.sel.caret,d.sel.anchor)
+    let begin=std.num.min(d.sel.caret,d.sel.anchor)
+    let quick=!line.is_empty()
+    if quick {
+        if begin!=end || end<line.len() || text[end-line.len()..end]!=line {return}
+        begin=end-line.len()
+    }
+    let start=units(text[0..begin])
+    let plan=if op=="properties" {property_change(text,false,start,line)}
+        else {markdown_format(text,start,units(text[begin..end]),op,language,quick,cols,rows)}
+    let change=plan ?? return
+    d.sel=ui.doc.Selection {anchor:byte_at_unit(text,change.start),caret:byte_at_unit(text,change.start+change.length)}
+    insert(mut d,change.text)
+    d.sel=ui.doc.Selection {anchor:byte_at_unit(d.doc.text(),change.caret),caret:byte_at_unit(d.doc.text(),change.caret+change.selected)}
+}
+
+priv fn slash_action(mut s:Linux,a:Action) -> bool {
+    if a.op=="codePicker" && !s.confirm && !s.settings.open && s.popup.kind!="folder" {
+        if s.mode=="read" {s.mode="split"}
+        s.popup=Popover {}
+        s.syntax.menu=LanguageMenu {open:true,run:std.u64.MAX}
+        return true
+    }
+    if s.popup.kind!="slash" || a.op=="insert" || a.op=="space" || a.op=="back" {return false}
+    let key:u64=match a.op {
+        "hide"=>53,"enter"=>36,"tab"=>48,"left"=>123,"right"=>124,"down"=>125,"up"=>126,_=>0
+    }
+    let grid=a.op=="gridPick" || a.op=="gridHover"
+    let point=grid || a.op=="quickPick"
+    let x=if grid {(GRID_X+CELL*(a.index%GRID_WIDTH)).to_f64()} else {10.0}
+    let y=if grid {(GRID_Y+CELL*(a.index/GRID_WIDTH)).to_f64()} else {6.0+29.0*a.index.to_f64()}
+    let line="/${s.popup.query}"
+    let step=quick_step(line,point,key,x,y,s.popup.index,s.popup.cols,s.popup.rows)
+    if step.op=="show" && a.op!="gridPick" {
+        s.popup.index=step.index
+        s.popup.cols=step.cols
+        s.popup.rows=step.rows
+        return true
+    }
+    s.popup=Popover {}
+    if step.op=="pass" || step.op=="leave" {return false}
+    if step.op=="dismiss" {return true}
+    if step.op=="fence" {
+        s.syntax.menu=LanguageMenu {open:true,run:std.u64.MAX,command:move line}
+    } else {
+        slash_insert(mut s.d,line,if grid {"table"} else {step.op},"",step.cols,step.rows)
+    }
+    true
+}
+
+priv fn slash_anchor(s:Linux,w:f32) -> ui.Rect {
+    let x=sidebar_size(s,w)
+    let y=content_top(s)
+    if s.mode=="visual" && !s.visual.lines.is_empty() {
+        let line=s.visual.lines[visual_at(s.visual,s.d.sel.caret)]
+        return ui.Rect {x:x+line.x,y:y+line.y-s.visual.scroll,w:0.0,h:line.height}
+    }
+    if s.mode=="split" && s.settings.prefs.reverse {
+        let body=w-panel_width(s,w)
+        x+=body-source_width(s,body)
+    }
+    let row=row_at(s.rows,s.d.sel.caret)
+    ui.Rect {x:x+source_inset(s),y:y+26.0+(row.to_f32()-s.top.to_f32())*22.0,w:0.0,h:22.0}
+}
+
+priv fn slash_panel(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
+    let p=s.popup.clone()
+    let anchor=slash_anchor(s,w)
+    let height=popover_frame(p,w,h).h
+    p.x=anchor.x
+    p.y=if anchor.y+anchor.h+height+5.0<=h || anchor.y<height {anchor.y+anchor.h+5.0} else {anchor.y-height-5.0}
+    render_popover(mut v,p,t,w,h,false)
+}
+
+test "slash insertion maps Unicode positions, supports both table inputs and restores the command on undo" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("test.md","🩸\n  ",false),palette:move t}
+    select_to(mut s.d,s.d.doc.len(),false)
+    for key in ["/","t","a","b"] {
+        insert(mut s.d,key)
+        update_slash(mut s,Action {op:"insert",text:key.clone()})
+    }
+    assert s.popup.kind=="slash" && s.popup.query=="tab"
+    assert slash_action(mut s,Action {op:"enter"})
+    assert slash_action(mut s,Action {op:"right"})
+    assert s.popup.cols==4 && s.popup.rows==3
+    assert slash_action(mut s,Action {op:"hide"})
+    assert slash_action(mut s,Action {op:"quickPick",index:0})
+    assert slash_action(mut s,Action {op:"gridHover",index:23})
+    assert s.popup.cols==4 && s.popup.rows==3
+    assert slash_action(mut s,Action {op:"gridPick",index:23})
+    assert s.d.doc.text()=="🩸\n  ${table_text(4,3)}"
+    assert s.d.doc.text()[s.d.sel.anchor..s.d.sel.caret]=="Column 1"
+    apply_edit(mut s.d,.Undo)
+    assert s.d.doc.text()=="🩸\n  /tab"
+}
+
+test "slash commands respect settings, Escape and fenced code" {
+    provide {SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("test.md","",false),palette:move t,mode:"visual"}
+        let key=Action {op:"insert",text:"/"}
+        insert(mut s.d,"/")
+        s.settings.prefs.slash=false
+        update_slash(mut s,key)
+        assert s.popup.kind==""
+        s.settings.prefs.slash=true
+        update_slash(mut s,key)
+        assert slash_action(mut s,Action {op:"hide"})
+        insert(mut s.d,"note")
+        update_slash(mut s,Action {op:"insert",text:"note"})
+        assert s.popup.kind=="" && s.d.doc.text()=="/note"
+        insert(mut s.d,"\n```php\n\n```")
+        refresh(mut s,1000.0,500.0,false)
+        select_to(mut s.d,s.d.doc.len()-4,false)
+        insert(mut s.d,"/")
+        update_slash(mut s,key)
+        assert s.popup.kind==""
+    }
+}

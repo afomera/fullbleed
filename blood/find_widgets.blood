@@ -1,0 +1,123 @@
+namespace fullbleed
+
+priv struct FindState {
+    index:u64=0
+    status:str=""
+    source:bool=false
+    preview:bool=false
+    editable:bool=false
+}
+
+priv fn find_state(spans:[u64],stride:u64,pos:u64,step:i64,read:bool) -> FindState {
+    if stride<2 || spans.len()<stride {return FindState {status:"No matches"}}
+    let count=spans.len()/stride
+    let index:u64=0
+    if step==0 {
+        while index<count && spans[index*stride]<pos {index+=1}
+        if index==count {index=0}
+    } else if step<0 {index=(pos+count-1)%count}
+    else {index=(pos+1)%count}
+    FindState {index,status:"${index+1} of $count",source:count<2000,preview:count<250,editable:!read}
+}
+
+// Keep only the active matches. Query, replacement and match options persist
+// across openings. Offsets use UTF-16 on macOS and UTF-8 bytes on Linux.
+priv struct FindBar {
+    open:bool=false
+    revision:str=""
+    focus:bool=false
+    regex:bool=false
+    exact:bool=false
+    replaced:bool=false
+    query:str=""
+    replacement:str=""
+    spans:Vec<u64> = []
+    stride:u64=2
+    length:u64=0
+    state:FindState=FindState {}
+}
+
+priv fn find_field(mut v:ui.View<Action>,t:Theme,id:str,hint:str,value:str,y:f32,w:f32,query:bool) {
+    v.stack(id,at(12.0,y,w,28.0)) {mut v =>
+        let st=v.style(ui.Style {bg:.Some(color(t.paper)),radius:7.0,border:.Some(color(t.line)),border_w:1.0,
+            pad:ui.Insets {left:10.0,right:8.0,top:6.0,bottom:6.0},hover_border:.Some(color(t.muted)),
+            focus_for:v.scope_id().child("field"),color:.Some(color(if value.is_empty() {t.muted} else {t.ink})),
+            font:ui.Font.sized(13.0,ui.FACE_REGULAR)})
+        v.field("field",hint,value,ui.FieldSpec {w:fixed(w),h:fixed(28.0),style:st},
+            |move val| Action {op:if query {"find:query"} else {"find:replacement"},text:move val})
+        v.on_key(.Enter,ui.Mods {},Action {op:if query {"find:next"} else {"find:replace"}})
+        if query {v.on_key(.Enter,ui.Mods {shift:true},Action {op:"find:prev"})}
+    }
+}
+
+priv fn find_toggle(mut v:ui.View<Action>,t:Theme,op:str,title:str,x:f32,w:f32,on:bool) {
+    v.stack(op,at(x,7.0,w,28.0)) {mut v =>
+        let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),
+            pad:ui.Insets {top:6.0,bottom:6.0},radius:7.0,color:.Some(color(if on {t.accent} else {t.ink})),
+            bg:.Some(color(if on {t.selected} else {t.panel})),hover_bg:.Some(color(t.hover)),focus_for:v.scope_id().child("toggle")})
+        v.button_box("toggle",title,.Fill,.Fill,st,Action {op:op.clone()})
+        v.describe_switch(on)
+    }
+}
+
+priv fn find_bar(mut v:ui.View<Action>,f:FindBar,t:Theme,x:f32,y:f32,w:f32) {
+    v.stack("find",at(x,y,w,74.0)) {mut v =>
+        v.key(.Escape,ui.Mods {},Action {op:"find:done"})
+        fill(mut v,"bg",0.0,0.0,w,74.0,t.panel,0.0)
+        fill(mut v,"bottom",0.0,73.0,w,1.0,t.line,0.0)
+        let width=w-297.0
+        find_field(mut v,t,"query","Find in Markdown",f.query,7.0,width,true)
+        find_field(mut v,t,"replacement",if f.regex {"Replace with ($$1, $$2…)"} else {"Replace with"},f.replacement,39.0,width,false)
+        find_toggle(mut v,t,"find:case","Match Case",w-277.0,96.0,f.exact)
+        find_toggle(mut v,t,"find:regex","Regex",w-177.0,66.0,f.regex)
+        settings_button(mut v,t,"prev","↑",w-105.0,7.0,43.0,f.length>0,Action {op:"find:prev"})
+        settings_button(mut v,t,"next","↓",w-56.0,7.0,44.0,f.length>0,Action {op:"find:next"})
+        label(mut v,"status",f.state.status,w-273.0,39.0,85.0,28.0,11.5,t.muted,ui.FACE_MEDIUM)
+        settings_button(mut v,t,"replace","Replace",w-185.0,39.0,69.0,f.state.editable,Action {op:"find:replace"})
+        settings_button(mut v,t,"all","All",w-110.0,39.0,38.0,f.state.editable,Action {op:"find:all"})
+        settings_button(mut v,t,"done","Done",w-66.0,39.0,54.0,true,Action {op:"find:done"})
+    }
+}
+
+priv fn find_byte(offsets:[u64],at:u64) -> u64 {
+    if offsets.len()==0 {at} else {offsets[at]}
+}
+
+// Cocoa templates consume at most as many digits as the capture count.
+// An unmatched group expands to nothing. A backslash quotes one character.
+priv fn expand_template(mut out:str,body:str,offsets:[u64],row:[u64],value:str,budget:u64) -> bool {
+    let digits:u64=1
+    let groups=row.len()/2-1
+    while groups>=10 {groups/=10;digits+=1}
+    let i:u64=0
+    while i<value.len() {
+        let c=value.byte(i)
+        if c==36 && i+1<value.len() && value.byte(i+1)>=48 && value.byte(i+1)<=57 {
+            i+=1
+            let capture:u64=0
+            for _ in 0..digits {
+                if i>=value.len() || value.byte(i)<48 || value.byte(i)>57 {break}
+                capture=capture*10+value.byte(i).to_u64()-48
+                i+=1
+            }
+            if capture<row.len()/2 {
+                let start=row[2*capture]
+                let length=row[2*capture+1]
+                if length>0 {
+                    let a=find_byte(offsets,start)
+                    let b=find_byte(offsets,start+length)
+                    if b-a>budget-out.len() {return false}
+                    out.push(body[a..b])
+                }
+            }
+        } else {
+            if c==92 {i+=1;if i==value.len() {break}}
+            let start=i
+            i+=1
+            while i<value.len() && !value.is_char_boundary(i) {i+=1}
+            if i-start>budget-out.len() {return false}
+            out.push(value[start..i])
+        }
+    }
+    true
+}

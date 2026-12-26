@@ -33,18 +33,6 @@ priv fn tool_keys(tool:Tool) -> Vec<str> {
     if tool.fields.is_empty() {return []}
     tool.fields.split(" ")
 }
-priv fn palette_keys() -> Vec<str> {
-    "bar panel editor paper ink muted line hover selected accent button buttonText violet blue green gold code".split(" ")
-}
-priv fn quote_json(value:str) -> str {std.json.encode(value)}
-priv fn field_text(obj:std.json.Value,key:str) -> str {
-    let .Str {value}=obj.get(key) ?? std.json.Value.Null else {return ""}
-    value.clone()
-}
-priv fn problem(message:str) -> str {
-    "{\"error\":${quote_json(message)}}"
-}
-
 priv fn cli_ready(fd:std.os.Fd,events:i16) -> bool needs {std.os.Libc} fails {std.os.Errno} {
     let batch=std.os.poll_batch(fd.borrow().raw_fd(),events)
     std.os.Libc.poll(mut batch,std.ffi.CNfds.from_u64(1),10000)?>0

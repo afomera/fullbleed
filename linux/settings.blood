@@ -7,6 +7,8 @@ priv struct LinuxPreferences {
     initial:str="split"
     tabs:bool=false
     remote_images:bool=true
+    start_screen:bool=true
+    slash:bool=true
     numbers:bool=true
     code_numbers:bool=true
     current:bool=true
@@ -17,6 +19,8 @@ priv struct LinuxPreferences {
 }
 
 priv struct LinuxSettings {
+    builder:AppearanceState=AppearanceState {}
+    gallery_offset:u64=0
     dir:str=""
     open:bool=false
     nav:SettingsNavigationState=SettingsNavigationState {}
@@ -90,6 +94,7 @@ priv fn discover_themes(dir:str) -> Vec<Theme> needs {std.sys.Fs} {
 
 priv fn reload_themes(mut s:Linux) needs {std.sys.Fs} {
     s.settings.library=discover_themes(s.settings.dir)
+    linux_gallery(mut s.settings.library)
     for t in s.settings.library {
         if t.name==s.settings.prefs.theme {s.palette=t.clone();return}
     }
@@ -117,6 +122,7 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
         return true
     }
     if !s.settings.open {return false}
+    if linux_theme_action(mut s,a) {return true}
     if a.op=="quit" {s.settings.open=false;s.settings.recording="";return true}
     if a.op=="select" || a.op=="back" || a.op=="forward" {
         s.settings.recording=""
@@ -149,6 +155,8 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
             s.settings.prefs.initial=if a.index==0 {"write"} else if a.index==1 {"split"} else {"read"}
         } else if a.text=="tabs" {s.settings.prefs.tabs=on}
         else if a.text=="remote_images" {s.settings.prefs.remote_images=on}
+        else if a.text=="start_screen" {s.settings.prefs.start_screen=on}
+        else if a.text=="slash" {s.settings.prefs.slash=on}
         else if a.text=="numbers" {s.settings.prefs.numbers=on}
         else if a.text=="code_numbers" {s.settings.prefs.code_numbers=on}
         else if a.text=="current" {s.settings.prefs.current=on}

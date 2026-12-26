@@ -1,7 +1,7 @@
 namespace fullbleed
 
 priv fn toolbar_bottom(s:Linux) -> f32 {if show_tabs(s) {93.0} else {55.0}}
-priv fn content_top(s:Linux) -> f32 {toolbar_bottom(s)+if s.tool=="" {0.0} else {45.0}}
+priv fn content_top(s:Linux) -> f32 {toolbar_bottom(s)+if s.tool=="" {0.0} else if s.tool=="find" {74.0} else {45.0}}
 priv fn sidebar_size(s:Linux,w:f32) -> f32 {
     if !s.sidebar {return 0.0}
     std.num.clamp(s.library.width.to_f32(),184.0,std.num.max(184.0f32,w-440.0-if s.outline {184.0} else {0.0}))
@@ -27,14 +27,6 @@ priv fn open_note(mut s:Linux,path:str,win:ui.Window) needs {std.sys.Fs,ui.Windo
     }
     record_note(mut s)
     tab_title(s,win)
-}
-
-priv fn find_next(mut s:Linux) {
-    if s.query.is_empty() {return}
-    let pos=s.d.doc.text().find_from(s.query,s.d.sel.caret) ?? (s.d.doc.text().find_from(s.query,0) ?? {s.d.status="No matches";return})
-    s.d.status=""
-    s.d.sel=ui.doc.Selection {anchor:pos,caret:pos+s.query.len()}
-    if s.mode=="read" {s.mode="split"}
 }
 
 priv fn format_selection(mut d:Draft,mark:str) {

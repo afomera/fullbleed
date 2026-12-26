@@ -68,3 +68,115 @@ test "slash commands filter both labels and commands, and wrap navigation" {
     assert quick_move("/",0,false)==quick_matches("").len()-1
     assert quick_move("/",quick_matches("").len()-1,true)==0
 }
+
+priv const QUICK_PAGE:u64=7
+priv const GRID_WIDTH:u64=10
+priv const GRID_HEIGHT:u64=8
+priv const CELL:u64=20
+priv const GRID_X:u64=15
+priv const GRID_Y:u64=34
+
+priv fn quick_top(index:u64) -> u64 {
+    if index>=QUICK_PAGE {index+1-QUICK_PAGE} else {0}
+}
+
+@derive(std.Json)
+priv struct QuickStep {
+    op:str="pass"
+    index:u64=0
+    cols:u64=0
+    rows:u64=0
+}
+
+// Return a document command only after acceptance. Arrow keys can grow
+// tables beyond the visible grid, up to the limits of the Markdown builder.
+priv fn quick_step(line:str,point:bool,key:u64,x:f64,y:f64,index:u64,cols:u64,rows:u64) -> QuickStep {
+    let state=QuickStep {op:"show",index,cols,rows}
+    if point {
+        if cols>0 {
+            let dx=x-GRID_X.to_f64()
+            let dy=y-GRID_Y.to_f64()
+            if dx<0.0 || dy<0.0 || dx>=(GRID_WIDTH*CELL).to_f64() || dy>=(GRID_HEIGHT*CELL).to_f64() {return QuickStep {}}
+            state.cols=1+dx.to_u64()/CELL
+            state.rows=1+dy.to_u64()/CELL
+            return move state
+        }
+        if y<6.0 || y>=6.0+29.0*QUICK_PAGE.to_f64() {return QuickStep {}}
+        state.index=quick_top(index)+(y-6.0).to_u64()/29
+    } else if key==53 {
+        if cols==0 {return QuickStep {op:"dismiss"}}
+        state.cols=0
+        state.rows=0
+        return move state
+    } else if key>=123 && key<=126 {
+        if cols>0 {
+            if key==123 {state.cols=std.num.max(cols-1,1u64)}
+            if key==124 {state.cols=std.num.min(cols+1,24u64)}
+            if key==125 {state.rows=std.num.min(rows+1,100u64)}
+            if key==126 {state.rows=std.num.max(rows-1,1u64)}
+        } else {
+            if key<125 {return QuickStep {op:"leave"}}
+            state.index=quick_move(line,index,key==125)
+        }
+        return move state
+    } else if key!=36 && key!=76 && key!=48 {return QuickStep {}}
+    if !line.starts_with("/") {return QuickStep {op:"dismiss"}}
+    let matches=quick_matches(line[1..line.len()])
+    if state.index>=matches.len() {return QuickStep {}}
+    let op=matches[state.index][2]
+    if op=="table" && cols==0 {
+        state.cols=3
+        state.rows=3
+    } else {state.op=op.clone()}
+    move state
+}
+
+
+test "slash grid opens, resizes, clamps and backs out before Escape dismisses" {
+    let start=quick_step("/tab",false,36,0.0,0.0,0,0,0)
+    assert start.cols==3 && start.rows==3 && start.op=="show"
+    assert quick_step("/tab",false,124,0.0,0.0,0,24,3).cols==24
+    assert quick_step("/tab",false,125,0.0,0.0,0,3,100).rows==100
+    assert quick_step("/tab",false,126,0.0,0.0,0,1,1).rows==1
+    assert quick_step("/tab",false,48,0.0,0.0,0,3,4).op=="table"
+    assert quick_step("/tab",false,53,0.0,0.0,0,3,4).cols==0
+    assert quick_step("/tab",false,53,0.0,0.0,0,0,0).op=="dismiss"
+}
+
+test "slash grid and menu use the same hit areas as their painted cells" {
+    let hit=quick_step("/tab",true,0,214.9,193.9,0,3,3)
+    assert hit.cols==10 && hit.rows==8
+    assert quick_step("/tab",true,0,215.0,34.0,0,3,3).op=="pass"
+    assert quick_step("/",true,0,25.0,208.0,0,0,0).op=="fence"
+    assert quick_step("/",true,0,25.0,209.0,0,0,0).op=="pass"
+    assert quick_step("/",true,0,25.0,6.0,7,0,0).op=="callout:NOTE"
+    assert quick_step("/",false,123,0.0,0.0,0,0,0).op=="leave"
+    assert quick_step("/",false,0,0.0,0.0,0,0,0).op=="pass"
+}
+
+// A slash command can be anywhere in the document, but metadata must
+// start at the top. Replace the intervening prefix in one undoable edit.
+priv fn property_change(source:str,editing:bool,position:u64,command:str) -> Option<Change> {
+    let bom=source.starts_with("\u{feff}")
+    let start:u64=if bom {1} else {0}
+    let at=if command.is_empty() {start} else {position}
+    let a=byte_at_unit(source,at)
+    if at<start || a>source.len() || !source[a..source.len()].starts_with(command) {return .None}
+    if front_bounds(source,editing) is .Some(meta) {
+        return .Some(Change {start:at,length:units(command),text:"",caret:units(source[0..meta.start])})
+    }
+    let prefix="---\ntitle: \""
+    let before=source[if bom {3} else {0}..a]
+    .Some(Change {start,length:at-start+units(command),text:"$prefix\"\n---\n\n$before",caret:start+units(prefix)})
+}
+
+test "properties commands keep the original body, Unicode offsets and existing metadata" {
+    let prefix="\u{feff}# 🩸\n\n"
+    let plan=property_change("$prefix/frontmatter\nText",false,units(prefix),"/frontmatter") ?? {assert false;return}
+    assert plan.start==1 && plan.caret==13 && plan.length==units("# 🩸\n\n/frontmatter")
+    assert plan.text=="---\ntitle: \"\"\n---\n\n# 🩸\n\n"
+    let block="---\nkey: 'keep' # comment\n---\n\n"
+    let jump=property_change("$block/properties",false,units(block),"/properties") ?? {assert false;return}
+    assert jump.start==units(block) && jump.length==11 && jump.text=="" && jump.caret==4
+    assert property_change("a different document",false,0,"/properties").is_none()
+}

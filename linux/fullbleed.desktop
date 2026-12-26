@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=FullBleed
+GenericName=Markdown Editor
+Comment=Write, edit and preview Markdown documents
+Exec=fullbleed %f
+Icon=fullbleed
+Terminal=false
+StartupWMClass=Fullbleed
+Categories=Office;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+Keywords=Markdown;Editor;Notes;Preview;

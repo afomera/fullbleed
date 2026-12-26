@@ -36,26 +36,6 @@ priv fn literal_scan(input:str,needle:str,mut spans:[u64]) -> u64 {
     n
 }
 
-priv struct FindState {
-    index:u64=0
-    status:str=""
-    source:bool=false
-    preview:bool=false
-    editable:bool=false
-}
-
-priv fn find_state(spans:[u64],stride:u64,pos:u64,step:i64,read:bool) -> FindState {
-    if stride<2 || spans.len()<stride {return FindState {status:"No matches"}}
-    let count=spans.len()/stride
-    let index:u64=0
-    if step==0 {
-        while index<count && spans[index*stride]<pos {index+=1}
-        if index==count {index=0}
-    } else if step<0 {index=(pos+count-1)%count}
-    else {index=(pos+1)%count}
-    FindState {index,status:"${index+1} of $count",source:count<2000,preview:count<250,editable:!read}
-}
-
 // Convert the immutable UTF-16 capture offsets once, including lookbehind
 // captures that can precede the match. ASCII positions are already bytes.
 priv fn find_byte_table(body:str) -> Vec<u64> {
@@ -70,42 +50,6 @@ priv fn find_byte_table(body:str) -> Vec<u64> {
         offsets.push(body.len())
     }
     move offsets
-}
-
-priv fn find_byte(offsets:[u64],at:u64) -> u64 {
-    if offsets.len()==0 {at} else {offsets[at]}
-}
-
-// Cocoa templates consume at most as many digits as the capture count.
-// An unmatched group expands to nothing. A backslash quotes one character.
-priv fn expand_find(mut out:str,body:str,offsets:[u64],row:[u64],value:str) {
-    let digits:u64=1
-    let groups=row.len()/2-1
-    while groups>=10 {groups/=10;digits+=1}
-    let i:u64=0
-    while i<value.len() {
-        let c=value.byte(i)
-        if c==36 && i+1<value.len() && value.byte(i+1)>=48 && value.byte(i+1)<=57 {
-            i+=1
-            let capture:u64=0
-            for _ in 0..digits {
-                if i>=value.len() || value.byte(i)<48 || value.byte(i)>57 {break}
-                capture=capture*10+value.byte(i).to_u64()-48
-                i+=1
-            }
-            if capture<row.len()/2 {
-                let start=row[2*capture]
-                let length=row[2*capture+1]
-                if length>0 {out.push(body[find_byte(offsets,start)..find_byte(offsets,start+length)])}
-            }
-        } else {
-            if c==92 {i+=1;if i==value.len() {break}}
-            let start=i
-            i+=1
-            while i<value.len() && !value.is_char_boundary(i) {i+=1}
-            out.push(value[start..i])
-        }
-    }
 }
 
 // All uses the original match snapshot. Re-running the regex here used to
@@ -126,7 +70,7 @@ priv fn replace_hits(body:str,value:str,spans:[u64],stride:u64,index:u64,all:boo
         let row=spans[i*stride..(i+1)*stride]
         if row[0]<cursor || row[0]>size || row[1]>size-row[0] {return .None}
         if all {text.push(body[find_byte(offsets,cursor)..find_byte(offsets,row[0])])}
-        if pattern {expand_find(mut text,body,offsets,row,value)}
+        if pattern {let _=expand_template(mut text,body,offsets,row,value,std.u64.MAX)}
         else {text.push(value)}
         cursor=row[0]+row[1]
     }

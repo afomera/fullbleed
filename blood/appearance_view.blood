@@ -44,63 +44,6 @@ priv fn appearance_library(mut v:ui.View<Action>,s:State,t:Theme,w:f32,selection
     }
 }
 
-priv fn appearance_contrast(mut v:ui.View<Action>,t:Theme,m:ThemePreviewModel,w:f32) {
-    let palette=std.json.decode<std.json.Value>(std.json.encode(m.draft)) ?? return
-    label(mut v,"heading","WCAG 2.2 contrast",2.0,0.0,w-4.0,24.0,13.0,t.ink,ui.FACE_SEMIBOLD)
-    label(mut v,"info","Text needs 4.5∶1 for AA or 7∶1 for AAA. Icons need 3∶1 for AA.",2.0,23.0,w-4.0,20.0,12.0,t.muted,ui.FACE_REGULAR)
-    let y:f32=51.0
-    for i in 0..m.checks.len() {
-        let check=m.checks[i]
-        let fg=field_text(palette,check.foreground)
-        let bg=field_text(palette,check.background)
-        let sample=if check.kind=="icon" {"◆"} else {"Aa"}
-        let grade=if !check.aa {"Fail"} else if check.aaa ?? false {"AAA"} else {"AA"}
-        let score=(check.ratio*100.0).to_u64()
-        let fraction=if score%100<10 {"0${score%100}"} else {"${score%100}"}
-        fill(mut v,"chip-$i",2.0,y+3.0,34.0,22.0,bg,4.0)
-        label(mut v,"ink-$i",sample,11.0,y,22.0,28.0,12.0,fg,ui.FACE_SEMIBOLD)
-        label(mut v,"combo-$i","${check.foreground} on ${check.background}",48.0,y,w-205.0,28.0,12.0,t.ink,ui.FACE_REGULAR)
-        label(mut v,"score-$i","${score/100}.$fraction∶1",w-147.0,y,78.0,28.0,12.0,t.muted,ui.FACE_MEDIUM)
-        label(mut v,"grade-$i",grade,w-56.0,y,54.0,28.0,12.0,if check.aa {t.ink} else {t.accent},ui.FACE_SEMIBOLD)
-        y+=28.0
-    }
-}
-
-priv fn appearance_colors(mut v:ui.View<Action>,t:Theme,b:AppearanceState,values:Vec<str>,base:Theme,w:f32) {
-    let groups=color_groups()
-    let segment=(w-24.0)/3.0
-    for i in 0..groups.len() {
-        let active=b.group==i
-        v.stack("group-$i",at(12.0+i.to_f32()*segment,0.0,segment,28.0)) {mut v =>
-            let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),pad:ui.Insets {top:6.0,bottom:6.0},
-                color:.Some(color(if active {t.ink} else {t.muted})),radius:6.0,
-                bg:.Some(color(if active {t.selected} else {t.panel})),hover_bg:.Some(color(t.hover))})
-            v.button_box("choice",groups[i].label,.Fill,.Fill,st,Action {op:"appearance:group",index:i})
-            v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"Palette")
-        }
-    }
-    let group=groups[b.group]
-    let keys=palette_keys()
-    let defaults=appearance_values(base)
-    for i in 0..group.keys.len() {
-        let index:u64=0
-        for j in 0..keys.len() {if keys[j]==group.keys[i] {index=j;break}}
-        let x=12.0+(i%3).to_f32()*segment
-        let y=33.0+(i/3).to_f32()*55.0
-        let title=group.names[i]
-        label(mut v,"name-$i",title,x,y,segment-8.0,20.0,11.5,t.muted,ui.FACE_MEDIUM)
-        let raw=values[index]
-        let swatch=if hex(raw)<=0xffffff {raw.clone()} else {defaults[index].clone()}
-        v.stack("chip-$index",at(x,y+20.0,28.0,28.0)) {mut v =>
-            let st=v.style(ui.Style {radius:6.0,border_w:1.0,border:.Some(color(t.muted).with_alpha(0.7)),
-                hover_border:.Some(color(t.accent)),bg:.Some(color(swatch)),color:.Some(ui.Color.clear())})
-            v.button_box("color",title,.Fill,.Fill,st,Action {op:"appearance:pick",index})
-            v.describe(0,swatch)
-        }
-        appearance_field(mut v,t,"code-$index","$title hex",raw,x+34.0,y+20.0,segment-42.0,index,false)
-    }
-}
-
 priv fn appearance_page(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
     let selection=appearance_selection(s) ?? return
     appearance_library(mut v,s,t,w,selection)

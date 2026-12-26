@@ -1,0 +1,33 @@
+namespace fullbleed
+
+priv fn launch_keys(p:LinuxPreferences) -> Vec<str> {
+    let keys:Vec<str> =[]
+    let list=commands(p)
+    for op in ["new","open","openFolder"] {
+        for c in list {
+            if c.op==op {keys.push(display_chord(c.chord).replace(" + ","+"));break}
+        }
+    }
+    move keys
+}
+
+priv fn poll_logo(mut s:Linux,mut win:ui.Window) -> bool needs {PictureHost,ui.WindowHost} {
+    let size:Vec<u64> =[0,0]
+    if PictureHost.poll(s.logo_job,0,mut size)==0 {return false}
+    let rgba:Vec<u8> =Vec.filled(size[0]*size[1]*4,0)
+    PictureHost.take(s.logo_job,mut rgba)
+    s.logo_job=0
+    if rgba.is_empty() || !s.starting {return false}
+    s.logo=win.upload_image(rgba,size[0],size[1])
+    true
+}
+
+test "start screen shows the configured keys and old preferences enable the new features" {
+    let p=std.json.decode<LinuxPreferences>("{\"tabs\":true,\"theme\":\"Light\"}") ?? {assert false;return}
+    assert p.tabs && p.theme=="Light" && p.start_screen && p.slash
+    assert rebind(mut p,"open","K")==""
+    let keys=launch_keys(p)
+    assert keys.len()==3 && keys[0]=="Ctrl+N" && keys[1]=="Ctrl+Shift+K" && keys[2]=="Ctrl+Shift+O"
+    assert key_action(.Char {ch:'x'},ui.Mods {cmd:true,shift:true}) is .Pass
+    assert key_action(.Char {ch:'a'},ui.Mods {cmd:true,shift:true}) is .Pass
+}

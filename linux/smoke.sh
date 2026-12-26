@@ -19,6 +19,20 @@ timeout 15 sh -c 'until [ -s "$1" ]; do sleep .1; done' sh "$tmp/display"
 export DISPLAY=":$(cat "$tmp/display")"
 file="$tmp/First flight.md"
 cp linux/example.md "$file"
+# Exercise the no-argument launcher with a fresh profile and no recents.
+FULLBLEED_FILE_DIALOG=path .build/linux/fullbleed >"$tmp/start.log" 2>&1 &
+pid=$!
+id=$(timeout 20 xdotool search --sync --onlyvisible --name '^FullBleed$' | head -1)
+if [ -z "$id" ]; then cat "$tmp/start.log"; exit 1; fi
+timeout 10 xdotool windowfocus --sync "$id"
+sleep 1
+import -window "$id" .build/linux/start.png
+xdotool key Return
+timeout 10 sh -c 'until xdotool getwindowname "$1" | grep -q Untitled; do sleep .2; done' sh "$id"
+xdotool key ctrl+q
+wait "$pid"
+pid=
+
 FULLBLEED_FILE_DIALOG=path .build/linux/fullbleed "$file" >"$tmp/log" 2>&1 &
 pid=$!
 id=$(timeout 20 xdotool search --sync --onlyvisible --name 'FullBleed' | head -1)
@@ -70,6 +84,23 @@ xdotool type --delay 45 ' on Linux'
 xdotool key ctrl+s
 sleep 2
 sed '1s/$/ on Linux/' linux/example.md >"$tmp/expected"
+diff -u "$tmp/expected" "$file"
+
+# Case-insensitive Find should preserve its selection on Escape. Ctrl+Shift+X
+# must format that selection rather than cutting the word from the document.
+xdotool key ctrl+f
+sleep .5
+xdotool type --delay 80 'on linux'
+sleep .4
+xdotool key Escape
+sleep .4
+xdotool key ctrl+shift+x
+sleep .4
+xdotool key ctrl+s
+sleep .6
+grep -Fxq '# Bloody good Markdown ~~on Linux~~' "$file"
+xdotool key ctrl+z ctrl+s
+sleep .6
 diff -u "$tmp/expected" "$file"
 
 # Exercise the live preview and source history before changing layout.

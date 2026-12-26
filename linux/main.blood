@@ -3,6 +3,9 @@ namespace fullbleed
 priv struct Linux {
     d:Draft
     palette:Theme
+    starting:bool=false
+    logo:ui.ImageId=ui.ImageId.none()
+    logo_job:u64=0
     mode:str="split"
     page:Page=Page {generation:0}
     offsets:Vec<u64> =[]
@@ -16,6 +19,7 @@ priv struct Linux {
     library:Library=Library {}
     popup:Popover=Popover {}
     settings:LinuxSettings=LinuxSettings {}
+    find:LinuxFind=LinuxFind {}
     tabs:LinuxTabs=LinuxTabs {}
     pictures:LinuxPictures=LinuxPictures {}
     syntax:LinuxSyntax=LinuxSyntax {}
@@ -44,6 +48,7 @@ priv fn capacity(h:f32) -> u64 {
 }
 
 priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
+    if s.syntax.menu.open {ensure_languages(mut s.syntax)}
     s.syntax.code_numbers=s.settings.prefs.code_numbers
     let width=source_width(s,w-panel_width(s,w))
     let cols=std.num.max(1u64,(std.num.max(20.0f32,width-source_inset(s)-37.0)/s.cell).to_u64())
@@ -71,9 +76,12 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
         if i>=s.top+count {s.top=i+1-count}
     }
     s.top=std.num.min(s.top,s.rows.len()-std.num.min(s.rows.len(),count))
+    refresh_linux_find(mut s)
 }
 
 priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if a.op=="appearance:name" || a.op=="appearance:hex" {linux_edit_theme(mut s,a);return move cmds}
+    if a.op=="find:query" || a.op=="find:replacement" {linux_find_input(mut s,a)}
     if a.op=="filterLanguage" {s.syntax.menu.filter=move a.text;s.syntax.menu.selected=0;return move cmds}
     if a.op=="query" {s.query=move a.text;return move cmds}
     s.pending.push(move a)
@@ -82,9 +90,24 @@ priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Ac
 
 priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process} {
     let op=a.op
+    if slash_action(mut s,a) {return true}
     if picture_action(mut s,a) {return true}
     if s.popup.kind=="folder" {return library_action(mut s,a,win)}
     if !s.confirm && settings_action(mut s,a) {return true}
+    if s.starting {
+        if op=="toggleStart" {
+            s.settings.prefs.start_screen=!s.settings.prefs.start_screen
+            save_settings(mut s)
+            return true
+        }
+        if op=="new" || op=="newTab" {
+            s.starting=false
+            s.mode=s.editor.clone()
+            tab_title(s,win)
+            return true
+        }
+        if op!="open" && op!="openFolder" && op!="recent" && op!="quit" {return true}
+    }
     if op=="save" || op=="saveFile" || op=="saveAs" || (op=="submit" && s.tool=="saveAs") {
         if save_document(mut s,win,op=="saveAs") && s.confirm {return tab_confirm(mut s,"saved",win)}
     } else if s.tool=="saveAs" && (op=="hide" || op=="cancel") {
@@ -94,12 +117,19 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     } else if op=="quit" || s.confirm {return tab_confirm(mut s,op,win)}
     else if op=="open" || op=="openFolder" {
         let path=request_path(mut s,if op=="open" {"open"} else {"folder"})
+        if s.starting && s.tool!="" {s.starting=false;tab_title(s,win)}
         if !path.is_empty() {
             if op=="open" {open_note(mut s,path,win)}
             else {add_location(mut s,path)}
         }
-    } else if tab_action(mut s,a,win) {return true}
+    } else if linux_find_action(mut s,a) {return true}
+    else if tab_action(mut s,a,win) {return true}
     else if library_action(mut s,a,win) {return true}
+    else if op=="swap" || op=="stats" {
+        if op=="stats" {s.settings.prefs.stats=!s.settings.prefs.stats}
+        else {s.settings.prefs.reverse=!s.settings.prefs.reverse}
+        save_settings(mut s)
+    }
     else if s.mode=="visual" && visual_action(mut s,a,win) {return true}
     else if op=="visual" || op=="write" {s.editor=op.clone();s.mode=op.clone();s.dragging=false}
     else if op=="edit" || op=="split" || op=="read" || op=="flipEditor" {
@@ -111,13 +141,12 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         for r in s.rows {
             if r.line==a.index {select_to(mut s.d,r.start,false);break}
         }
-    } else if op=="find" || op=="format" || op=="hide" {
+    } else if op=="format" || op=="hide" {
         s.tool=if op=="hide" || op==s.tool {""} else {op.clone()}
         s.query=""
     } else if op=="submit" {
         if s.tool=="open" {let path=expand_path(s,s.query);open_note(mut s,path,win)}
         else if s.tool=="folder" {let path=s.query.clone();add_location(mut s,path)}
-        else if s.tool=="find" {find_next(mut s)}
     }
     else if op=="task" {toggle_task(mut s,a.index)}
     else if op=="copyCode" {
@@ -153,12 +182,18 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         let end=std.num.max(s.d.sel.anchor,s.d.sel.caret)
         if start<end && win.clipboard_write(s.d.doc.text()[start..end]) && op=="cut" {insert(mut s.d,"")}
     } else {navigate(mut s.d,s.rows,op,a.index!=0)}
+    if op=="write" || op=="visual" || op=="edit" || op=="flipEditor" || op=="split" || op=="read" {
+        s.settings.prefs.initial=if s.mode=="visual" {"write"} else {s.mode.clone()}
+        s.settings.prefs.editor=s.editor.clone()
+        save_settings(mut s)
+    }
     true
 }
 
 priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,std.sys.Process} {
     let palette=std.json.decode<Theme>(linux_theme()) ?? return 1
-    let win=ui.Window.open(1260.0,830.0,"FullBleed • ${file_name(d.path)}",.Dark,.Standard {min_w_pt:540.0,min_h_pt:300.0})
+    // pkg/ui derives the Wayland application ID from the initial title.
+    let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:540.0,min_h_pt:300.0})
     if !win.is_open() {std.sys.Stdio.eprintln("FullBleed could not open a window. Check the display and Vulkan driver.");return 2}
     defer win.close()
     let _=win.font(ui.FACE_USER,"Inter",ui.FACE_REGULAR)
@@ -169,6 +204,11 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
     let s=Linux {d:move d,palette:move palette,cwd,home}
     if !s.d.path.starts_with("/") {s.d.path=std.path.join(s.cwd,s.d.path)}
     init_settings(mut s)
+    s.starting=s.d.untitled && s.settings.prefs.start_screen
+    if s.starting {
+        let data=std.enc.base64_decode_vec(launch_art(),.Standard) ?? []
+        if !data.is_empty() {s.logo_job=PictureHost.start(data,0,image_bytes)}
+    } else {tab_title(s,win)}
     s.library=restore_library(s.settings.dir)
     record_note(mut s)
     let measured=win.measure_text("M",14.0,ui.FACE_REGULAR,"monospace")
@@ -182,12 +222,16 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
         let vp=scene.vp()
+        if s.logo_job!=0 && poll_logo(mut s,mut win) {scene.invalidate()}
         refresh(mut s,vp.w,vp.h,false)
         if update_pictures(mut s,mut win) {scene.invalidate()}
         if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,false)}
         let batch=std.mem.take(mut s.pending)
         for a in batch {
             if !language_action(mut s,a,scene) && !dispatch(mut s,a,win) {return 0}
+            update_slash(mut s,a)
+            if s.starting && (s.sidebar || !s.d.untitled || !s.d.status.is_empty()) {s.starting=false;tab_title(s,win)}
+            if !s.starting && !s.logo.is_none() {win.release_image(s.logo);s.logo=ui.ImageId.none()}
             if a.op=="styleFolder" && s.popup.kind=="folder" {
                 if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0}
             }
@@ -201,11 +245,16 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
         }
         if !batch.is_empty() {scene.invalidate()}
         let kind=scene.step_host_with(s,mut win,draw)
-        if focus && !s.settings.open && s.popup.kind=="" {
+        if focus && !s.starting && !s.settings.open && s.popup.kind!="folder" {
             let id=if s.syntax.menu.open {language_field()}
-                else if s.tool=="open" || s.tool=="folder" || s.tool=="find" || s.tool=="saveAs" {ui.key("main").child("tools").child("bar").child("query")}
+                else if s.tool=="find" {linux_find_field(s.find)}
+                else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" {ui.key("main").child("tools").child("bar").child("query")}
                 else {ui.key("main").child("body").child("panes").child("source")}
             scene.input_with(mut s,.Focus {id},draw,queue)
+            if s.tool=="find" && s.find.bar.focus {
+                scene.input_with(mut s,.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}},draw,queue)
+                s.find.bar.focus=false
+            }
             focus=false
         }
         let active=scene.wants_frame()
