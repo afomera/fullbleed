@@ -1,0 +1,151 @@
+namespace fullbleed
+
+// Each visible row maps back to one contiguous UTF-8 range. Keep one
+// source line number even when wrapping across several display rows.
+@derive(Copy)
+priv struct Row {start:u64,end:u64,line:u64,first:bool}
+
+priv fn cell_width(text:str,i:u64,end:u64) -> u64 {
+    if text.byte(i)==9 {return 4}
+    if text.byte(i)<128 {return 1}
+    std.num.max(1u64,std.text.grapheme_width(text[i..end]))
+}
+
+priv fn wrap_source(text:str,cols:u64) -> Vec<Row> {
+    let rows:Vec<Row> =[]
+    let start:u64=0
+    let i:u64=0
+    let line:u64=1
+    let first=true
+    let n:u64=0
+    let last_space:u64=0
+    while i<text.len() {
+        let end=text.next_grapheme(i)
+        if text.byte(i)==10 {
+            rows.push(Row {start,end:i,line,first})
+            line+=1
+            start=end
+            first=true
+            n=0
+            last_space=0
+        } else {
+            let cells=cell_width(text,i,end)
+            if n>0 && n+cells>cols {
+                let boundary=if last_space>start {last_space} else {i}
+                rows.push(Row {start,end:boundary,line,first})
+                first=false
+                start=boundary
+                i=boundary
+                n=0
+                last_space=0
+                continue
+            }
+            if text.byte(i)==32 || text.byte(i)==9 {last_space=end}
+            n+=cells
+        }
+        i=end
+    }
+    rows.push(Row {start,end:i,line,first})
+    move rows
+}
+
+priv fn row_at(rows:Vec<Row>,pos:u64) -> u64 {
+    let lo:u64=0
+    let hi=rows.len()
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if rows[mid].start<=pos {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+priv fn column(text:str,r:Row,pos:u64) -> u64 {
+    let i=r.start
+    let n:u64=0
+    while i<pos && i<r.end {
+        let end=text.next_grapheme(i)
+        n+=cell_width(text,i,end)
+        i=end
+    }
+    n
+}
+
+priv fn offset(text:str,r:Row,col:u64) -> u64 {
+    let i=r.start
+    let n:u64=0
+    while i<r.end && n<col {
+        let end=text.next_grapheme(i)
+        let width=cell_width(text,i,end)
+        if 2*(col-n)<width {break}
+        n+=width
+        i=end
+    }
+    i
+}
+
+priv fn select_to(mut d:Draft,pos:u64,extend:bool) {
+    d.sel.caret=pos
+    if !extend {d.sel.anchor=pos}
+}
+
+priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool) {
+    let pos=d.sel.caret
+    let i=row_at(rows,pos)
+    let row=rows[i]
+    if op=="left" {
+        if !extend && d.sel.anchor!=pos {pos=std.num.min(d.sel.anchor,pos)}
+        else if pos>0 {pos=d.doc.text().prev_grapheme(pos)}
+    } else if op=="right" {
+        if !extend && d.sel.anchor!=pos {pos=std.num.max(d.sel.anchor,pos)}
+        else if pos<d.doc.len() {pos=d.doc.text().next_grapheme(pos)}
+    } else if op=="home" {pos=row.start}
+    else if op=="end" {pos=row.end}
+    else {
+        let col=column(d.doc.text(),row,pos)
+        if op=="up" {pos=if i==0 {0} else {offset(d.doc.text(),rows[i-1],col)}}
+        if op=="down" {pos=if i+1==rows.len() {d.doc.len()} else {offset(d.doc.text(),rows[i+1],col)}}
+    }
+    select_to(mut d,pos,extend)
+}
+
+priv fn key_action(key:ui.KeyIn,mods:ui.Mods) -> ui.Reply<Action> {
+    if mods.cmd || mods.ctrl {
+        if key is .Char {ch:c} {
+            let op=if c=='a' {"all"} else if c=='z' {if mods.shift {"redo"} else {"undo"}}
+                else if c=='y' {"redo"} else if c=='c' {"copy"} else if c=='x' {"cut"}
+                else if c=='v' {"paste"} else {return .Pass}
+            return .Send(Action {op})
+        }
+        return .Pass
+    }
+    let op=match key {
+        .Enter => "enter"
+        .Space => "space"
+        .Tab => "tab"
+        .Backspace => "back"
+        .Delete => "delete"
+        .Up => "up"
+        .Down => "down"
+        .Left => "left"
+        .Right => "right"
+        .Home => "home"
+        .End => "end"
+        _ => return .Pass
+    }
+    .Send(Action {op,index:if mods.shift {1} else {0}})
+}
+
+test "Linux wraps at word boundaries and hard wraps long words" {
+    let text="abc defghijk"
+    let rows=wrap_source(text,6)
+    assert rows.len()==3 && rows[0].end==4 && rows[1].start==4
+    assert rows[1].end==10 && rows[2].start==10 && rows[2].end==text.len()
+}
+
+test "Linux source wraps without splitting Unicode and preserves blank lines" {
+    let text="a🩸b\n\nxy"
+    let rows=wrap_source(text,3)
+    assert rows.len()==4 && rows[0].end==5 && !rows[1].first
+    assert rows[2].start==rows[2].end && rows[3].line==3
+    assert offset(text,rows[0],3)==5 && column(text,rows[0],5)==3
+}

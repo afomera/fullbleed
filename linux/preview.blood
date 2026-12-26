@@ -1,0 +1,246 @@
+namespace fullbleed
+
+priv fn run_ink(r:Run,t:Theme) -> str {
+    if r.foreground!="" && hex(r.foreground)<=0xffffff {return r.foreground.clone()}
+    if r.kind=="code" || r.kind=="diagram" {return t.green.clone()}
+    if r.kind=="language" {return t.violet.clone()}
+    tone_color(r.tone,t)
+}
+
+priv fn tone_color(tone:str,t:Theme) -> str {
+    if tone=="muted" {return t.muted.clone()}
+    if tone=="green" {return t.green.clone()}
+    if tone=="blue" {return t.blue.clone()}
+    if tone=="gold" {return t.gold.clone()}
+    if tone=="violet" {return t.violet.clone()}
+    if tone=="accent" {return t.accent.clone()}
+    t.ink.clone()
+}
+
+// Wrap a run at the last space that fits, falling back to a grapheme
+// boundary for long URLs and unbroken code.
+priv fn fragment(mut v:ui.View<Action>,text:str,font:ui.Font,room:f32,empty:bool) -> u64 {
+    let i:u64=0
+    let space:u64=0
+    while i<text.len() {
+        let next=text.next_grapheme(i)
+        if v.measure_text(text[0..next],font)>room {
+            if space>0 {return space}
+            if !empty {return 0}
+            return std.num.max(i,text.next_grapheme(0))
+        }
+        if text.byte(i)==32 {space=next}
+        i=next
+    }
+    i
+}
+
+priv fn checkbox(mut v:ui.View<Action>,t:Theme,checked:bool,index:u64) {
+    let box=v.style(ui.Style {border_w:1.5,radius:4.0,border:.Some(color(if checked {t.accent} else {"#767380"})),
+        bg:if checked {.Some(color(t.accent))} else {.None}})
+    v.stack("task$index",ui.Box {w:fixed(16.0),h:fixed(16.0),style:box}) {mut v =>
+        v.on_click(Action {op:"task",index})
+        if checked {icon(mut v,"tick","check",0.0,0.0,16.0,t.buttonText)}
+    }
+    v.spacer("inset$index",fixed(10.0),fixed(1.0))
+}
+
+priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32) {
+    let line:u64=0
+    let part:u64=0
+    let room=w
+    let task=p.runs[start].kind=="task"
+    let inset:f32=if task {5.25} else {4.0}
+    let box=ui.Box {align:.Center,pad:ui.Insets {top:inset,bottom:inset}}
+    let row=v.open_row_ix(line,box)
+    for j in start..end {
+        let r=p.runs[j]
+        let k=r.kind
+        if r.folded || k=="hide" || k=="comment" || k=="yaml" || k=="editProperties" || k=="quote" {continue}
+        if k=="task" {
+            checkbox(mut v,t,r.arg=="yes",j)
+            room-=26.0
+            continue
+        }
+        let key=k=="keycap"
+        let mono=k=="inline" || k=="math" || k=="equation"
+        let face=if mono {ui.FACE_MONO} else if r.bold {ui.FACE_USER+1u8} else {ui.FACE_USER}
+        let size:f32=if k=="footnote" || key {13.0} else if r.size==16 {15.5} else {r.size.to_f32()}
+        let font=ui.Font.sized(size,face)
+        let ink=if key {t.ink.clone()} else {run_ink(r,t)}
+        let st=v.style(ui.Style {font,color:.Some(color(ink))})
+        let text=if k=="cell" {"    │    "} else if k=="image" {"[Image: ${r.text}]"}
+            else if key {r.text.replace(" ","")} else {r.text.clone()}
+        let i:u64=0
+        while i<text.len() {
+            let stop=text.find_from("\n",i) ?? text.len()
+            let pad:f32=if key {12.0} else {0.0}
+            let n=fragment(mut v,text[i..stop],font,room-pad,part==0)
+            if n>0 {
+                let span=text[i..i+n]
+                let width=v.measure_text(span,font)+pad
+                room-=width
+                if k=="footnote" {
+                    v.col("part$part",ui.Box {w:fixed(width),h:fixed(24.0)}) {mut v =>
+                        v.text("reference",span,st)
+                    }
+                } else if r.marked || r.strike || key || mono {
+                    let bg=v.style(ui.Style {radius:if key {5.0} else {1.0},
+                        bg:if r.marked {.Some(color("#605048"))} else if key {.Some(color(t.hover))}
+                            else if mono {.Some(color(t.code))} else {.None},
+                        border_w:if key {1.0} else {0.0},border:.Some(color("#565460"))})
+                    v.stack("part$part",ui.Box {style:bg,w:fixed(width),h:fixed(22.0)}) {mut v =>
+                        v.row("center",ui.Box {h:.Fill,align:.Center,pad:ui.Insets {left:pad*0.5}}) {mut v =>
+                            v.text("value",span,st)
+                        }
+                        if r.strike {fill(mut v,"strike",0.0,11.0,width,1.25,t.muted,0.0)}
+                    }
+                } else {v.text("part$part",span,st)}
+                part+=1
+                i+=n
+            }
+            if i==text.len() {break}
+            if i==stop {i+=1}
+            v.end(move row)
+            line+=1
+            part=0
+            room=w
+            row=v.open_row_ix(line,box)
+        }
+    }
+    v.end(move row)
+}
+
+priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32) {
+    let i=start
+    while i<end {
+        let a=i
+        while i<end && p.runs[i].kind!="break" && p.runs[i].kind!="propertyLine" &&
+            p.runs[i].kind!="propertyGap" && p.runs[i].kind!="propertyEnd" {i+=1}
+        if i==a {v.spacer("gap$a",fixed(1.0),fixed(14.0))}
+        else {
+            v.col("line$a",ui.Box {}) {mut v => paragraph(mut v,p,t,a,i,w)}
+        }
+        i+=1
+    }
+}
+
+// The small native flow renderer accepts only unbranched LR chains. Keep
+// source visible for graphs whose direction or labels it cannot represent.
+priv fn chain(text:str) -> Vec<Vertex> {
+    let lines=text.trim().split("\n")
+    if lines.len()<2 || (lines[0]!="flowchart LR" && lines[0]!="graph LR") {return []}
+    let nodes:Vec<Vertex> =[]
+    let edges:Vec<Edge> =[]
+    for i in 1..lines.len() {
+        let line=lines[i].trim()
+        if line=="" {continue}
+        if !flow_line(mut nodes,mut edges,line) || nodes.len()>8 {return []}
+    }
+    if nodes.len()<2 || edges.len()+1!=nodes.len() {return []}
+    for i in 0..edges.len() {
+        let e=edges[i]
+        if e.src!=i || e.dst!=i+1 || e.dashed || !e.arrow || e.label!="" {return []}
+    }
+    move nodes
+}
+
+priv fn diagram(mut v:ui.View<Action>,nodes:Vec<Vertex>,t:Theme,w:f32) {
+    let gap:f32=60.0
+    let width=(w-gap*(nodes.len()-1).to_f32())/nodes.len().to_f32()
+    let bg=v.style(ui.Style {radius:11.0,border_w:1.2,border:.Some(color(t.accent)),bg:.Some(color(t.selected))})
+    v.stack("chart",ui.Box {h:fixed(128.0)}) {mut v =>
+        for i in 0..nodes.len() {
+            let x=(width+gap)*i.to_f32()+40.0
+            v.stack("node$i",at(x,39.0,width,50.0)) {mut v =>
+                v.stack("block",ui.Box {h:.Fill,style:bg}) {mut v =>
+                    let measure=v.measure_text(nodes[i].label,ui.Font.sized(16.0,ui.FACE_USER))
+                    let left=std.num.max(6.0f32,(width-measure)*0.5)
+                    label(mut v,"label",nodes[i].label,left,0.0,width-left-4.0,50.0,16.0,t.ink,ui.FACE_USER)
+                }
+            }
+            if i>0 {
+                fill(mut v,"edge$i",x-gap,63.25,gap-6.0,1.5,t.muted,0.0)
+                v.stack("arrow$i",at(x-10.0,58.0,10.0,12.0)) {mut v =>
+                    v.canvas_static("end",ui.Size {w:10.0,h:12.0}) {mut c =>
+                        c.tri_solid(pt(0.0,1.0),pt(9.0,6.0),pt(0.0,11.0),color(t.muted),0u32)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32) {
+    let r=p.runs[card.end-1]
+    let lang=if card.diagram {"Mermaid"} else if r.arg=="text" {"Plain Text"}
+        else if r.arg=="blood" {"Blood"} else {r.arg.clone()}
+    let bg=v.style(ui.Style {radius:11.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.code))})
+    let btn=v.style(ui.Style {radius:5.0,border_w:1.0,border:.Some(color("#46444e")),bg:.Some(color(t.hover))})
+    let cap=v.style(ui.Style {bg:.Some(color("#292830")),radius:10.0})
+    v.col("card",ui.Box {style:bg}) {mut v =>
+        v.stack("header",ui.Box {h:fixed(39.0),style:cap}) {mut v =>
+            let span=std.num.min(w-101.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+36.0)
+            v.stack("badge",at(10.0,7.0,span,25.0)) {mut v =>
+                v.stack("shape",ui.Box {h:.Fill,style:btn}) {mut v =>
+                    if card.diagram {icon(mut v,"logo","mermaid",3.0,4.0,16.0,"#ff4379")}
+                    else {fill(mut v,"dot",8.0,8.5,8.0,8.0,t.accent,4.0)}
+                    label(mut v,"lang",lang,23.0,0.0,span-26.0,25.0,13.0,t.ink,ui.FACE_BOLD)
+                }
+            }
+            v.stack("copy",at(w-78.0,4.0,73.0,31.0)) {mut v =>
+                v.row("target",ui.Box {h:.Fill}) {mut v =>
+                    v.on_click(Action {op:"copyCode",text:r.text.clone()})
+                    icon(mut v,"copy","copy",4.0,7.0,16.0,t.muted)
+                    label(mut v,"title","Copy",2.0,0.0,42.0,31.0,12.0,t.muted,ui.FACE_MEDIUM)
+                }
+            }
+            fill(mut v,"rule",0.0,38.0,w,1.0,t.line,0.0)
+        }
+        let nodes:Vec<Vertex> =if card.diagram {chain(r.text)} else {[]}
+        if !nodes.is_empty() && w>nodes.len().to_f32()*133.0 {
+            diagram(mut v,nodes,t,w-80.0)
+        } else {
+            v.col("code",ui.Box {pad:ui.Insets.all(14.0)}) {mut v =>
+                let lines=r.text.split("\n")
+                for i in 0..lines.len() {
+                    v.stack("row$i",ui.Box {h:fixed(22.0)}) {mut v =>
+                        label(mut v,"no","${i+1}",0.0,0.0,28.0,22.0,12.0,t.muted,ui.FACE_MONO)
+                        label(mut v,"code",lines[i],32.0,0.0,w-60.0,22.0,14.0,t.ink,ui.FACE_MONO)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32) {
+    let paper=v.style(ui.Style {bg:.Some(color(t.paper))})
+    let w=std.num.max(80.0f32,width-60.0)
+    v.scroll("preview",ui.Box {h:.Fill,style:paper}) {mut v =>
+        v.col("page",ui.Box {pad:ui.Insets {top:22.0,left:24.0,right:36.0,bottom:40.0}}) {mut v =>
+            let i:u64=0
+            for card in page.layout.cards {
+                if card.first<i {continue}
+                prose(mut v,page,t,i,card.first,w)
+                v.col("block${card.first}",ui.Box {pad:ui.Insets {top:if card.code {5.0} else {14.0},bottom:4.0}}) {mut v =>
+                    if card.code {code_card(mut v,page,t,card,w)}
+                    else {
+                        let tint=tone_color(card.tone,t)
+                        let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(tint),0.028)),
+                            border:.Some(ui.Color.from_rgb(hex(tint),0.065)),border_w:1.0,radius:10.0})
+                        v.row("quote",ui.Box {style:st,pad:ui.Insets {left:14.0,top:9.0,bottom:9.0,right:14.0},gap:10.0}) {mut v =>
+                            if card.symbol=="lightbulb" {icon(mut v,"bulb","lightbulb",0.0,5.0,17.0,tint)}
+                            else {v.rect("bar",ui.Box {w:fixed(3.0),h:.Fill,style:v.style(ui.Style {bg:.Some(color(tint))})})}
+                            v.col("body",ui.Box {}) {mut v => prose(mut v,page,t,card.first,card.end,w-56.0)}
+                        }
+                    }
+                }
+                i=card.end
+                while i<page.runs.len() && (page.runs[i].kind=="hide" || page.runs[i].kind=="quoteEnd") {i+=1}
+                if i<page.runs.len() && page.runs[i].kind=="break" {i+=1}
+            }
+            prose(mut v,page,t,i,page.runs.len(),w)
+        }
+    }
+}

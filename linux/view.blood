@@ -1,0 +1,236 @@
+namespace fullbleed
+
+priv fn control(mut v:ui.View<Action>,op:str,title:str,t:Theme,active:bool,primary:bool) {
+    let bg=if primary {t.button} else if active {t.hover} else {t.bar}
+    let c=if primary {t.buttonText} else if active {t.ink} else {t.muted}
+    let st=v.style(ui.Style {radius:7.0,bg:.Some(color(bg)),hover_bg:.Some(color(if primary {t.accent} else {t.line}))})
+    let ink=v.style(ui.Style {font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),color:.Some(color(c))})
+    v.row(op,ui.Box {w:.Hug,h:fixed(30.0),align:.Center,style:st,pad:ui.Insets {left:14.0,right:14.0}}) {mut v =>
+        v.on_click(Action {op:op.clone()})
+        v.text("title",title,ink)
+    }
+}
+
+priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
+    let bg=v.style(ui.Style {bg:.Some(color(t.editor))})
+    let area=v.open_stack("source",ui.Box {w:fixed(w),h:.Fill,style:bg})
+    let caret=row_at(s.rows,s.d.sel.caret)
+    let a=std.num.min(s.d.sel.anchor,s.d.sel.caret)
+    let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
+    let text=s.d.doc.text()
+    let cell=s.cell
+    let top=s.top
+    let count=capacity(h)
+    let bottom=std.num.min(top+count,s.rows.len())
+    for i in top..bottom {
+        let r=s.rows[i]
+        let y=26.0+(i-top).to_f32()*22.0
+        let active=i==caret
+        if active {fill(mut v,"active",0.0,y,w,22.0,"#2a232b",0.0)}
+        if r.first {
+            let x=33.0-v.measure_text("${r.line}",ui.Font.sized(12.0,ui.FACE_MONO))
+            label(mut v,"no$i","${r.line}",x,y,44.0,22.0,12.0,if active {t.accent} else {t.muted},ui.FACE_MONO)
+        }
+        if a<b && a<=r.end && b>r.start {
+            let left=column(text,r,a)
+            let right=column(text,r,b)
+            fill(mut v,"sel$i",48.0+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
+        }
+        source_spans(mut v,s,t,r,y,cell)
+        if active && a==b {
+            fill(mut v,"cursor",48.0+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
+        }
+    }
+    if s.rows.len()>count {
+        let thumb=std.num.max(22.0f32,h*count.to_f32()/s.rows.len().to_f32())
+        fill(mut v,"scrollbar",w-6.0,(h-thumb)*top.to_f32()/(s.rows.len()-count).to_f32(),4.0,thumb,t.hover,2.0)
+    }
+    v.end(move area)
+    v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+        if e.kind is .Key {key:k,repeat:_} {return key_action(k,e.mods)}
+        if e.kind is .Text {text:value} {return .Send(Action {op:"insert",text:value.clone()})}
+        if e.kind is .Wheel {dx:_,dy:dy,precise:_} {
+            return .Send(Action {op:if dy>0.0 {"scrollDown"} else {"scrollUp"},index:std.num.max(1u64,((if dy<0.0 {0.0-dy} else {dy})/22.0).to_u64())})
+        }
+        if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"release"})}
+        let press=e.kind is .Down {button:.Left,clicks:_}
+        if press || (s.dragging && e.kind is .Move) {
+            let row=std.num.min(s.rows.len()-1,top+(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64())
+            let col=(std.num.max(0.0f32,e.x-48.0)/std.num.max(cell,1.0f32)+0.5).to_u64()
+            return .Send(Action {op:if press && !e.mods.shift {"place"} else {"extend"},index:row,target:col})
+        }
+        .Pass
+    })
+}
+
+priv fn panel(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
+    let t=s.palette
+    let files=s.panel=="sidebar"
+    fill(mut v,"panelBg",x,y,w,h,"#2a232b",0.0)
+    label(mut v,"panelTitle",if files {"FILES"} else {"OUTLINE"},x+16.0,y+12.0,w-32.0,22.0,11.0,t.muted,ui.FACE_BOLD)
+    v.stack("panel",at(x,y+42.0,w,h-42.0)) {mut v =>
+        v.scroll(s.panel,ui.Box.fill()) {mut v =>
+            let st=v.style(ui.Style {hover_bg:.Some(color(t.hover)),radius:6.0})
+            for i in 0..if files {s.files.len()} else {s.page.headings.len()} {
+                let name=if files {file_name(s.files[i])} else {s.page.headings[i].title.clone()}
+                let indent=if files {12.0f32} else {s.page.headings[i].level.to_f32()*10.0}
+                v.stack("row$i",ui.Box {h:fixed(32.0),style:st}) {mut v =>
+                    v.on_click(if files {Action {op:"file",text:s.files[i].clone()}} else {Action {op:"jump",index:s.page.headings[i].line}})
+                    label(mut v,"label",name,indent,0.0,w-indent-10.0,32.0,13.0,t.ink,ui.FACE_MEDIUM)
+                }
+            }
+        }
+    }
+}
+
+priv fn tools_row(mut v:ui.View<Action>,s:Linux,w:f32) {
+    let t=s.palette
+    v.stack("tools",at(14.0,55.0,w-28.0,44.0)) {mut v =>
+        v.row("bar",ui.Box {h:.Fill,align:.Center,gap:6.0}) {mut v =>
+            if s.tool=="format" {
+                let marks=["## ","**","*","~~","> ","- ","- [ ] ","`"]
+                let names=["H2","B","I","S","Quote","List","Task","Code"]
+                for i in 0..marks.len() {
+                    let st=v.style(ui.Style {font:ui.Font.sized(13.0,ui.FACE_BOLD),color:.Some(color(t.ink)),
+                        hover_bg:.Some(color(t.hover)),radius:5.0})
+                    v.row("m$i",ui.Box {style:st,w:.Hug,pad:ui.Insets.all(8.0)}) {mut v =>
+                        v.on_click(Action {op:"mark",text:marks[i].clone()})
+                        v.text("mark",names[i],st)
+                    }
+                }
+                v.spacer("rest",.Fill,fixed(1.0))
+            } else {
+                let open=s.tool=="open"
+                let st=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:6.0,pad:ui.Insets.all(6.0)})
+                v.field("query",if open {"File path"} else {"Find in Markdown"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
+                    |move value| Action {op:"query",text:move value})
+                v.key(.Enter,ui.Mods {},Action {op:"submit"})
+                control(mut v,"submit",if open {"Open"} else {"Next"},t,true,false)
+            }
+            control(mut v,"hide","Done",t,false,false)
+        }
+    }
+    fill(mut v,"toolsRule",0.0,99.0,w,1.0,t.line,0.0)
+}
+
+priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
+    let t=s.palette
+    let center=x+source_width(s,w)
+    let st=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("divider",at(center-9.0,y,19.0,h)) {mut v =>
+        v.stack("grip",ui.Box {h:.Fill,style:st}) {mut v =>
+            let top=h*0.5-19.0
+            fill(mut v,"edge",0.0,top,19.0,38.0,t.line,9.5)
+            fill(mut v,"face",1.0,top+1.0,17.0,36.0,t.panel,8.5)
+            for i in 0..6 {
+                fill(mut v,"dot$i",6.0+(i%2).to_f32()*5.0,top+12.0+(i/2).to_f32()*5.5,2.2,2.2,t.muted,1.1)
+            }
+        }
+        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+            if e.kind is .Down {button:.Left,clicks:n} {return .Send(Action {op:if n==2 {"balance"} else {"grip"}})}
+            if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"endGrip"})}
+            if e.kind is .Move && s.resizing {
+                let ratio=std.num.max(0.3f32,std.num.min(0.7f32,(e.rect.x+e.x-x)/w))
+                return .Send(Action {op:"resize",index:(ratio*1000.0).to_u64()})
+            }
+            .Pass
+        })
+    }
+}
+
+priv fn draw(s:Linux,mut v:ui.View<Action>) {
+    let t=s.palette
+    let w=v.width()
+    let h=v.height()
+    let top=content_top(s)
+    let side=panel_width(s,w)
+    let left=if s.panel=="sidebar" {side} else {0.0f32}
+    let body=w-side
+    let sw=source_width(s,body)
+    let bh=std.num.max(h-top-42.0,1.0f32)
+    let bar=v.style(ui.Style {bg:.Some(color(t.bar))})
+    let line=v.style(ui.Style {bg:.Some(color(t.line))})
+    v.stack("main",ui.Box {h:.Fill,style:bar}) {mut v =>
+        v.key(.Char {ch:'s'},ui.Mods {cmd:true},Action {op:"save"})
+        v.key(.Char {ch:'q'},ui.Mods {cmd:true},Action {op:"quit"})
+        v.key(.Char {ch:'o'},ui.Mods {cmd:true},Action {op:"open"})
+        v.key(.Char {ch:'f'},ui.Mods {cmd:true},Action {op:"find"})
+        v.key(.Escape,ui.Mods {},Action {op:if s.confirm {"cancel"} else {"hide"}})
+        let name=file_name(s.d.path)
+        if s.confirm {
+            v.row("confirm",ui.Box {h:fixed(54.0),align:.Center,gap:6.0,pad:ui.Insets {left:16.0,right:16.0}}) {mut v =>
+                let ink=v.style(ui.Style {color:.Some(color(t.ink))})
+                v.text_box("title","Save changes to $name?",.Fill,.Hug,ink)
+                control(mut v,"cancel","Cancel",t,false,false)
+                control(mut v,"discard","Discard",t,false,false)
+                control(mut v,"save","Save and Quit",t,false,true)
+            }
+        } else {
+            button(mut v,t,"sidebar","sidebar.left","",12.0,12.0,32.0,s.panel=="sidebar")
+            button(mut v,t,"open","folder","",49.0,12.0,32.0,s.tool=="open")
+            label(mut v,"filename",name,92.0,0.0,w-215.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+            if s.d.dirty {
+                let len=std.num.min(w-215.0,v.measure_text(name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD)))
+                fill(mut v,"dirty",100.0+len,24.0,6.0,6.0,t.accent,3.0)
+            }
+            button(mut v,t,"format","textformat","",w-90.0,12.0,32.0,s.tool=="format")
+            button(mut v,t,"saveFile","save","",w-52.0,12.0,32.0,false)
+        }
+        fill(mut v,"rule",0.0,54.0,w,1.0,t.line,0.0)
+        if s.tool!="" {tools_row(mut v,s,w)}
+        if side>0.0 {panel(mut v,s,if left>0.0 {0.0} else {body},top,side,bh)}
+        v.stack("body",at(left,top,body,bh)) {mut v =>
+            v.row("panes",ui.Box {h:.Fill}) {mut v =>
+                if s.mode!="read" {source(mut v,s,t,sw,bh)}
+                if s.mode=="split" {v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})}
+                if s.mode!="write" {preview(mut v,s.page,t,if s.mode=="split" {body-sw-1.0} else {body})}
+            }
+        }
+        if s.mode=="split" {grip(mut v,s,left,top,body,bh)}
+        let y=h-42.0
+        fill(mut v,"bottomRule",0.0,y,w,1.0,t.line,0.0)
+        layout_switcher(mut v,t,0.0,y,s.mode,false)
+        let index=row_at(s.rows,s.d.sel.caret)
+        let cur=s.rows[index]
+        let col=column(s.d.doc.text(),cur,s.d.sel.caret)+1
+        while !s.rows[index].first {
+            index-=1
+            col+=column(s.d.doc.text(),s.rows[index],s.rows[index].end)
+        }
+        let stats=if s.d.status!="" {s.d.status} else if w<780.0 {"${s.words} words"} else {
+            "${s.words} words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      100%"
+        }
+        let span=v.measure_text(stats,ui.Font.sized(11.5,ui.FACE_MEDIUM))
+        let start=std.num.max(264.0f32,(w-span)*0.5)
+        label(mut v,"stats",stats,start,y,w-start-88.0,42.0,11.5,t.muted,ui.FACE_MEDIUM)
+        button(mut v,t,"outline","list.bullet.indent","",w-81.0,y+6.0,32.0,s.panel=="outline")
+        button(mut v,t,"find","magnifyingglass","",w-44.0,y+6.0,32.0,s.tool=="find")
+    }
+}
+
+priv fn source_spans(mut v:ui.View<Action>,s:Linux,t:Theme,row:Row,y:f32,cell:f32) {
+    let lo:u64=0
+    let hi=s.offsets.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if s.offsets[mid]<row.start {lo=mid+1} else {hi=mid}
+    }
+    let i=if lo>0 {lo-1} else {0}
+    let text=s.d.doc.text()
+    while i<s.offsets.len() && s.offsets[i]<row.end {
+        let run=s.page.runs[i]
+        let a=std.num.max(row.start,s.offsets[i])
+        let b=std.num.min(row.end,if i+1<s.offsets.len() {s.offsets[i+1]} else {text.len()})
+        if b>a {
+            let value=text[a..b].clone().replace("\t","    ")
+            let x=48.0+cell*column(text,row,a).to_f32()
+            let span=cell*(column(text,row,b)-column(text,row,a)).to_f32()
+            if run.marked {fill(mut v,"mark$a",x,y,span,22.0,"#605048",0.0)}
+            let ink=if run.kind=="language" {t.violet.clone()} else if run.kind=="task" {t.accent.clone()}
+                else if value.starts_with("flowchart ") {t.violet.clone()} else {tone_color(run.sourceTone,t)}
+            let face=if run.bold || run.kind=="alert" {s.bold_mono} else {ui.FACE_MONO}
+            label(mut v,"span$a",value,x,y,span+3.0,22.0,14.0,ink,face)
+        }
+        i+=1
+    }
+}

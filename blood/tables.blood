@@ -1,44 +1,11 @@
 namespace fullbleed
 
-// The Markdown parser owns table boundaries. Line numbers match editor events
-// (one-based, inclusive), including the hidden delimiter row.
-@derive(Copy)
-priv struct TableLines {first:u64,last:u64}
-
 priv fn table_at(tables:Vec<TableLines>,line:u64) -> Option<TableLines> {
     for t in tables {
         if line<t.first {break}
         if line<=t.last {return .Some(t)}
     }
     .None
-}
-
-// Byte positions in one source line. Retain both sets of edges so padding is
-// editable in Source while Visual can hide it without losing the caret.
-@derive(Copy)
-priv struct PipeCell {left:u64,start:u64,end:u64,right:u64}
-
-priv fn pipe_cells(row:str) -> Vec<PipeCell> {
-    let cells:Vec<PipeCell> =[]
-    let left:u64=0
-    let limit=row.len()
-    while left<limit && row.byte(left)<=32 {left+=1}
-    while limit>left && row.byte(limit-1)<=32 {limit-=1}
-    if left<limit && row.byte(left)==124 {left+=1}
-    while left<limit {
-        let right=left
-        while right<limit && row.byte(right)!=124 {
-            if row.byte(right)==92 && right+1<limit {right+=1}
-            right+=1
-        }
-        let start=left
-        let end=right
-        while start<end && row.byte(start)<=32 {start+=1}
-        while end>start && row.byte(end-1)<=32 {end-=1}
-        cells.push(PipeCell {left,start,end,right})
-        left=right+1
-    }
-    move cells
 }
 
 priv fn source_line(body:str,at:u64) -> u64 {
@@ -97,14 +64,6 @@ priv fn aligned_offset(old:str,row:str,pos:u64) -> u64 {
         }
     }
     units(row)
-}
-
-priv fn separator_width(value:str) -> u64 {
-    let left=if value.starts_with(":") {1u64} else {0u64}
-    let right=if value.ends_with(":") {1u64} else {0u64}
-    if value.len()<=left+right {return 0}
-    for c in value[left..value.len()-right].chars() {if c!=45 {return 0}}
-    3+left+right
 }
 
 priv fn align_table(body:str,t:TableLines,selection:CocoaRange) -> Option<Change> {

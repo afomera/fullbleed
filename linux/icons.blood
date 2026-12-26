@@ -1,0 +1,64 @@
+namespace fullbleed
+
+// The Linux symbol fallback substitutes letters for many SF Symbols.
+// Keep the same button metrics as macOS and draw these paths in pkg/ui.
+priv fn pt(x:f32,y:f32) -> ui.canvas.Pt {ui.canvas.Pt.new(x,y)}
+priv fn stroke(mut c:ui.canvas.Ctx,p:[f32],st:ui.canvas.StrokeStyle) {
+    let i:u64=2
+    while i<p.len() {
+        c.line(pt(p[i-2],p[i-1]),pt(p[i],p[i+1]),st)
+        i+=2
+    }
+}
+
+priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
+    let st=ui.canvas.StrokeStyle {ink,width:1.35}
+    if sym=="rectangle.split.2x1" || sym=="sidebar.left" {
+        stroke(mut c,[2.0,2.0,13.0,2.0,14.0,3.0,14.0,12.0,13.0,13.0,2.0,13.0,1.0,12.0,1.0,3.0,2.0,2.0],st)
+        let x:f32=if sym=="sidebar.left" {5.0} else {7.5}
+        c.line(pt(x,2.0),pt(x,13.0),st)
+    } else if sym=="eye" {
+        c.quad_bezier(pt(0.8,7.5),pt(7.5,-2.0),pt(14.2,7.5),st)
+        c.quad_bezier(pt(0.8,7.5),pt(7.5,17.0),pt(14.2,7.5),st)
+        c.arc(pt(7.5,7.5),2.15,0.0,6.284,st)
+    } else if sym=="pencil.line" {
+        stroke(mut c,[2.0,12.0,3.0,9.0,10.0,2.0,12.0,4.0,5.0,11.0,2.0,12.0],st)
+        stroke(mut c,[6.0,13.0,14.0,13.0],st)
+    } else if sym=="folder" {
+        stroke(mut c,[1.0,4.0,2.0,3.0,6.0,3.0,8.0,5.0,14.0,5.0,15.0,6.0,15.0,13.0,14.0,14.0,2.0,14.0,1.0,13.0,1.0,4.0],st)
+        stroke(mut c,[1.0,7.0,15.0,7.0],st)
+    } else if sym=="magnifyingglass" {
+        c.arc(pt(6.5,6.5),5.0,0.0,6.284,st)
+        stroke(mut c,[10.0,10.0,15.0,15.0],st)
+    } else if sym=="list.bullet.indent" {
+        for i in 0..3 {
+            let y=3.0+i.to_f32()*5.0
+            c.line(pt(1.0,y),pt(3.0,y),st)
+            c.line(pt(5.0,y),pt(15.0,y),st)
+        }
+    } else if sym=="save" {
+        stroke(mut c,[2.0,7.0,2.0,14.0,14.0,14.0,14.0,7.0],st)
+        stroke(mut c,[8.0,1.0,8.0,10.0],st)
+        stroke(mut c,[4.0,6.0,8.0,10.0,12.0,6.0],st)
+    } else if sym=="copy" {
+        stroke(mut c,[5.0,5.0,14.0,5.0,14.0,14.0,5.0,14.0,5.0,5.0],st)
+        stroke(mut c,[3.0,10.0,2.0,10.0,2.0,2.0,10.0,2.0,10.0,3.0],st)
+    } else if sym=="mermaid" {
+        let branch=ui.canvas.StrokeStyle {ink,width:3.0}
+        c.quad_bezier(pt(2.5,4.0),pt(8.0,5.0),pt(8.0,13.0),branch)
+        c.quad_bezier(pt(13.5,4.0),pt(8.0,5.0),pt(8.0,13.0),branch)
+    } else if sym=="check" {
+        stroke(mut c,[3.0,8.0,6.0,11.0,12.0,4.0],ui.canvas.StrokeStyle {ink,width:2.0})
+    } else if sym=="lightbulb" {
+        c.arc(pt(8.0,6.0),5.0,2.24,7.18,st)
+        stroke(mut c,[5.0,10.0,6.0,13.0,10.0,13.0,11.0,10.0],st)
+        stroke(mut c,[6.0,15.0,10.0,15.0],st)
+    }
+}
+
+priv fn icon(mut v:ui.View<Action>,key:str,sym:str,x:f32,y:f32,n:f32,c:str) {
+    if sym=="textformat" {label(mut v,key,"Aa",x-1.0,y-1.0,n+4.0,n,13.0,c,ui.FACE_MEDIUM);return}
+    v.stack(key,at(x,y,n,n)) {mut v =>
+        v.canvas_static("glyph",ui.Size {w:n,h:n}) {mut ctx => glyph(mut ctx,sym,color(c))}
+    }
+}

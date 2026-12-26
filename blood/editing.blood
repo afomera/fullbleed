@@ -1,17 +1,5 @@
 namespace fullbleed
 
-// TextKit positions are UTF-16. Only cross the boundary at complete scalars.
-priv fn byte_at_unit(s:str,offset:u64) -> u64 {
-    let i:u64=0
-    let n:u64=0
-    while i<s.len() && n<offset {
-        n+=if s.byte(i)>=240 {2} else {1}
-        i+=1
-        while i<s.len() && !s.is_char_boundary(i) {i+=1}
-    }
-    if n==offset {i} else {s.len()+1}
-}
-
 @derive(std.Json)
 priv struct Change {
     start:u64
@@ -271,15 +259,6 @@ test "Return enters the pre-inserted body and leaves syntax inside fences alone"
     assert markdown_key("``","`",15,17,false,spans).is_none()
 }
 
-priv fn fence_mark(s:str) -> str {
-    if !s.starts_with("```") && !s.starts_with("~~~") {return ""}
-    let i:u64=3
-    while i<s.len() && s.byte(i)==s.byte(0) {i+=1}
-    s[0..i].clone()
-}
-priv fn fence_end(row:str,mark:str) -> bool {
-    row.starts_with(mark) && fence_mark(row)==row
-}
 priv fn language_range(source:str,pos:u64) -> Vec<u64> {
     let offset:u64=0
     let mark=""

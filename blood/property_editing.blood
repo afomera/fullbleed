@@ -1,0 +1,63 @@
+namespace fullbleed
+
+// A slash command can be anywhere in the document, but metadata must
+// start at the top. Replace the intervening prefix in one undoable edit.
+priv fn property_change(source:str,editing:bool,position:u64,command:str) -> Option<Change> {
+    let bom=source.starts_with("\u{feff}")
+    let start:u64=if bom {1} else {0}
+    let at=if command.is_empty() {start} else {position}
+    let a=byte_at_unit(source,at)
+    if at<start || a>source.len() || !source[a..source.len()].starts_with(command) {return .None}
+    if front_bounds(source,editing) is .Some(meta) {
+        return .Some(Change {start:at,length:units(command),text:"",caret:units(source[0..meta.start])})
+    }
+    let prefix="---\ntitle: \""
+    let before=source[if bom {3} else {0}..a]
+    .Some(Change {start,length:at-start+units(command),text:"$prefix\"\n---\n\n$before",caret:start+units(prefix)})
+}
+
+test "properties commands keep the original body, Unicode offsets and existing metadata" {
+    let prefix="\u{feff}# 🩸\n\n"
+    let plan=property_change("$prefix/frontmatter\nText",false,units(prefix),"/frontmatter") ?? {assert false;return}
+    assert plan.start==1 && plan.caret==13 && plan.length==units("# 🩸\n\n/frontmatter")
+    assert plan.text=="---\ntitle: \"\"\n---\n\n# 🩸\n\n"
+    let block="---\nkey: 'keep' # comment\n---\n\n"
+    let jump=property_change("$block/properties",false,units(block),"/properties") ?? {assert false;return}
+    assert jump.start==units(block) && jump.length==11 && jump.text=="" && jump.caret==4
+    assert property_change("a different document",false,0,"/properties").is_none()
+}
+
+test "YAML metadata produces ordered nested rows without parsing markdown inside it" {
+    let raw="---\n# hide me\npeople:\n  - name: Ada\n    roles: [Editor, Writer]\n  - name: Ali\n    contact: {city: Oslo}\nnotes: |\n  ## Not a heading\n  ![ignored](a.png)\n...\n"
+    let d=Document {source:"$raw# Title\n\nA|B\n-|-\n1|2"}
+    let page=document_page(d)
+    assert page.length==units(d.source) && page.headings.len()==1
+    assert page.headings[0].title=="Title" && page.headings[0].line==12
+    assert page.tables.len()==1 && page.tables[0].first==14
+    let values=""
+    for r in page.runs {
+        assert r.kind!="image"
+        if r.kind=="propertyKey" || r.kind=="propertyValue" {values.push("${r.arg}${r.text}")}
+    }
+    assert values.contains("0people1name   Ada1roles2Editor2Writer1name   Ali1contact2city   Oslo")
+    toggle_details(mut d,0)
+    let closed=document_page(d)
+    assert closed.length==page.length
+    for r in closed.runs {
+        if r.kind=="propertyKey" || r.kind=="propertyValue" {assert r.folded}
+    }
+}
+
+test "front matter needs a closed block at the start and tolerates incomplete edits" {
+    for md in ["Before\n---\nkey: value\n---","---\nMissing: end\n# Title","---\nA paragraph\n---\n"] {
+        assert front_matter(md).is_none()
+    }
+    let d=Document {}
+    load_document(mut d,"Test.md","\u{feff}---\r\nname: \"🩸\"\r\n---\r\n# Hello")
+    let page=document_page(d)
+    assert d.crlf && page.runs[0].kind=="properties" && page.length==units(d.source)
+    let typing=document_page(Document {source:"---\ntit\n---\n# After",editing_properties:true})
+    assert typing.runs[0].kind=="properties" && typing.headings.len()==1
+    let invalid=document_page(Document {source:"---\nx: [\n---\n# After"})
+    assert invalid.headings.len()==1 && invalid.headings[0].line==4
+}

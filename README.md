@@ -2,6 +2,8 @@
 
 A macOS Markdown editor and viewer. Open **FullBleed.app** or use `make run`. The start screen lets you create a document, open a file or folder, or pick a recent document. Check **Don’t show again** to start with a blank draft on future launches. Opening a file from Finder skips this screen.
 
+An early [Linux desktop build](linux/README.md) supports single-file editing and live preview. The features below describe the macOS app.
+
 ## Working with documents
 
 Drag Markdown files from Finder onto the start screen, editor or preview. A single file follows your tab preference. Drop several Markdown files together to open them in separate tabs.

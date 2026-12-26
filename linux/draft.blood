@@ -1,0 +1,107 @@
+namespace fullbleed
+
+// Document coordinates stay in UTF-8 bytes. Only the Markdown parser uses
+// UTF-16 lengths, and its display runs never become the source of a save.
+priv struct Draft {
+    doc:ui.doc.Document
+    path:str
+    original:str
+    fresh:bool
+    crlf:bool
+    dirty:bool=false
+    sel:ui.doc.Selection=ui.doc.Selection {}
+    status:str=""
+}
+
+priv fn draft(path:str,move body:str,fresh:bool) -> Draft {
+    let text=body.replace("\r\n","\n")
+    let crlf=body.contains("\r\n")
+    Draft {path:path.clone(),original:move body,fresh,crlf,
+        doc:ui.doc.Document.new(move text,ui.doc.HistoryLimit {edits:512,bytes:8388608})}
+}
+
+priv fn load_draft(path:str) -> Option<Draft> needs {std.sys.Fs} {
+    if !(std.sys.Fs.exists(path) ?? return .None) {return .Some(draft(path,"",true))}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,4194304) ?? return .None
+    let body=bytes.to_str() ?? return .None
+    if body.contains("\u{0}") {return .None}
+    .Some(draft(path,move body,false))
+}
+
+priv fn disk_text(d:Draft) -> str {
+    if d.crlf {d.doc.to_str().replace("\n","\r\n")} else {d.doc.to_str()}
+}
+
+priv fn save_draft(mut d:Draft) -> bool needs {std.sys.Fs} {
+    if !d.fresh && !d.dirty {return true}
+    let body=disk_text(d)
+    if body.len()>4194304 {d.status="Over the 4 MiB limit";return false}
+    d.status="Save failed"
+    if d.fresh {
+        let fd=std.sys.Fs.open(d.path,.CreateNew) ?? {d.status="Cannot create file";return false}
+        let written=try std.sys.Fs.write_all(fd,body)
+        let closed=try std.sys.Fs.close(move fd)
+        if !written.is_ok() || !closed.is_ok() {return false}
+    } else {
+        d.status="File changed on disk"
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow(d.path,4194304) ?? return false
+        if (bytes.to_str() ?? return false)!=d.original {return false}
+        d.status="Save failed"
+        std.sys.Fs.write_atomic(d.path,body) ?? return false
+    }
+    d.original=move body
+    d.fresh=false
+    d.dirty=false
+    d.status="Saved"
+    true
+}
+
+priv fn apply_edit(mut d:Draft,edit:ui.doc.Edit) {
+    let rev=d.doc.rev()
+    let delta=d.doc.apply(rev,edit) ?? return
+    let at=ui.doc.boundary(d.doc.text(),delta.at+delta.inserted_len,.After)
+    d.sel=ui.doc.Selection {anchor:at,caret:at}
+    d.dirty=disk_text(d)!=d.original
+    d.status=""
+}
+
+priv fn insert(mut d:Draft,text:str) {
+    let selection=d.sel
+    apply_edit(mut d,.Replace {selection,text:text.replace("\r\n","\n").replace("\r","\n")})
+}
+
+priv fn erase(mut d:Draft,back:bool) {
+    let sel=d.sel
+    if sel.caret==sel.anchor {
+        if back && sel.caret>0 {sel.anchor=d.doc.text().prev_grapheme(sel.caret)}
+        if !back && sel.caret<d.doc.len() {sel.anchor=d.doc.text().next_grapheme(sel.caret)}
+    }
+    if sel.anchor!=sel.caret {apply_edit(mut d,.Replace {selection:sel,text:""})}
+}
+
+test "Linux source replaces a reversed selection and undoes grapheme deletion" {
+    let d=draft("test.md","Hi\r\n🩸",false)
+    d.sel=ui.doc.Selection {anchor:7,caret:7}
+    erase(mut d,true)
+    assert d.doc.text()=="Hi\n" && d.dirty
+    apply_edit(mut d,.Undo)
+    assert !d.dirty && d.sel.caret==7
+    d.sel=ui.doc.Selection {anchor:2,caret:0}
+    insert(mut d,"Hello")
+    assert disk_text(d)=="Hello\r\n🩸"
+}
+
+test "Linux save checks for conflicting writes and keeps the draft" {
+    provide {std.sys.MemFs} {
+        let d=draft("/test.md","",true)
+        insert(mut d,"# One")
+        assert save_draft(mut d)
+        insert(mut d,"!")
+        assert save_draft(mut d)
+        assert (std.sys.Fs.read_text("/test.md") ?? "")=="# One!"
+        std.sys.write_text("/test.md","Other editor") ?? {assert false;return}
+        insert(mut d,"?")
+        assert !save_draft(mut d) && d.dirty
+        assert (std.sys.Fs.read_text("/test.md") ?? "")=="Other editor"
+    }
+}

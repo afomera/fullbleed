@@ -136,3 +136,29 @@ site:
 site-deploy:
 	bash release/site.sh --check-live
 	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
+
+# Linux uses the shared Markdown engine and pkg/ui with its own window host.
+LINUX_SHARED := widgets markdown_model markdown html blocks properties emoji diagrams \
+	architecture architecture_blocks architecture_layout charts math math_grid \
+	plan_gantt plan_git planning relations svg
+
+.PHONY: linux-stage linux linux-test linux-smoke linux-docker
+linux-stage:
+	sh linux/stage.sh $(addprefix blood/,$(addsuffix .blood,$(LINUX_SHARED)))
+
+linux: linux-stage
+	cd .build/linux/native && $(BLOOD) build fullbleed.main $(RELEASE_FLAGS) -o ../fullbleed
+
+linux-test: linux-stage
+	cd .build/linux/native && $(BLOOD) test fullbleed
+
+linux-smoke: linux
+	sh linux/smoke.sh
+
+linux-docker:
+	docker build -t fullbleed-linux:dev -f linux/Dockerfile linux
+	mkdir -p .build/linux
+	docker run --rm -v "$(CURDIR)/Makefile:/work/Makefile:ro" \
+		-v "$(CURDIR)/blood:/work/blood:ro" -v "$(CURDIR)/linux:/work/linux:ro" \
+		-v "$(CURDIR)/themes:/work/themes:ro" -v "$(CURDIR)/.build/linux:/work/.build/linux" \
+		fullbleed-linux:dev make linux-test linux-smoke

@@ -1,0 +1,21 @@
+# Native pkg/ui build and virtual X11 display for macOS and Linux developers.
+FROM debian:trixie-slim
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl unzip git make clang lld libc6-dev libwayland-dev libxkbcommon-dev \
+    libxcb1-dev libxcb-randr0-dev libfontconfig-dev libharfbuzz-dev libfreetype-dev \
+    libdbus-1-dev mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-inter \
+    xvfb xauth xdotool x11-apps imagemagick && rm -rf /var/lib/apt/lists/*
+RUN set -eux; case "$TARGETARCH" in \
+    arm64) cpu=arm64; gpu=aarch64; blood_sha=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e; gpu_sha=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;; \
+    amd64) cpu=x86_64; gpu=x86_64; blood_sha=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a; gpu_sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;; \
+    *) exit 1 ;; esac; \
+    curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-$cpu.tar.gz" -o /tmp/blood.tar.gz; \
+    echo "$blood_sha  /tmp/blood.tar.gz" | sha256sum -c -; \
+    mkdir /opt/blood; tar xzf /tmp/blood.tar.gz -C /opt/blood; \
+    curl -fsSL --retry 3 "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-$gpu-release.zip" -o /tmp/wgpu.zip; \
+    echo "$gpu_sha  /tmp/wgpu.zip" | sha256sum -c -; \
+    unzip -q /tmp/wgpu.zip 'include/*' 'lib/libwgpu_native.so' -d /usr/local; ldconfig; \
+    rm /tmp/blood.tar.gz /tmp/wgpu.zip
+ENV PATH=/opt/blood:$PATH
+WORKDIR /work

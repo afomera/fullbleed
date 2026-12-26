@@ -1,0 +1,85 @@
+namespace fullbleed
+
+priv fn color(s:str) -> ui.Color {ui.Color.from_rgb(hex(s),1.0)}
+priv fn fixed(n:f32) -> ui.Sizing {.Fixed {pt:std.num.max(n,0.0f32)}}
+priv fn at(x:f32,y:f32,w:f32,h:f32) -> ui.Box {
+    ui.Box {w:fixed(x+w),h:fixed(y+h),pad:ui.Insets {left:x,top:y}}
+}
+
+priv fn fill(mut v:ui.View<Action>,key:str,x:f32,y:f32,w:f32,h:f32,c:str,r:f32) {
+    let st=v.style(ui.Style {bg:.Some(color(c)),radius:r})
+    v.stack(key,at(x,y,w,h)) {mut v => v.rect("bg",ui.Box {style:st,h:.Fill})}
+}
+
+priv fn label(mut v:ui.View<Action>,key:str,text:str,x:f32,y:f32,w:f32,h:f32,size:f32,c:str,face:u8) {
+    if w<8.0 {return}
+    let font=ui.Font.sized(size,face)
+    let st=v.style(ui.Style {font,color:.Some(color(c))})
+    let display=text.clone()
+    if v.measure_text(display,font)>w {
+        let low:u64=0
+        let high=text.len()
+        while low+1<high {
+            let mid=(low+high)/2
+            if v.measure_text(text[0..text.floor_char_boundary(mid)],font)+size<w {low=mid} else {high=mid}
+        }
+        display=text[0..text.floor_char_boundary(low)].clone()
+        display.push("…")
+    }
+    v.stack(key,at(x,y,w,h)) {mut v =>
+        v.row("center",ui.Box {h:.Fill,align:.Center}) {mut v =>
+            v.text_box("text",display,.Fill,.Hug,st)
+        }
+    }
+}
+
+priv struct Action {
+    op:str
+    index:u64=0
+    target:u64=0
+    text:str=""
+    options:Vec<str> = []
+    anchor:ui.Id=ui.Id.none()
+}
+
+priv fn button(mut v:ui.View<Action>,t:Theme,op:str,sym:str,title:str,x:f32,y:f32,w:f32,active:bool) {
+    let save=op=="save"
+    let c=if save {t.buttonText} else if active {t.accent} else if title.is_empty() {t.ink} else {t.muted}
+    let st=v.style(ui.Style {radius:7.0,bg:if save {.Some(color(t.button))} else if active {.Some(color(t.selected))} else {.None},
+        hover_bg:.Some(color(if save {t.accent} else {t.hover})),pressed_bg:.Some(color(t.line))})
+    v.stack(op,at(x,y,w,30.0)) {mut v =>
+        v.stack("body",ui.Box {h:.Fill,style:st}) {mut v =>
+            v.on_click(Action {op:op.clone()})
+            if title.is_empty() {icon(mut v,"icon",sym,(w-17.0)*0.5,6.5,17.0,c)}
+            else {
+                let width=v.measure_text(title,ui.Font.sized(12.5,ui.FACE_SEMIBOLD))
+                let left=(w-width-22.0)*0.5
+                icon(mut v,"icon",sym,left,7.0,16.0,c)
+                label(mut v,"label",title,left+22.0,0.0,width+3.0,30.0,12.5,c,ui.FACE_SEMIBOLD)
+            }
+        }
+    }
+}
+
+priv fn layout_switcher(mut v:ui.View<Action>,t:Theme,x:f32,y:f32,mode:str,vertical:bool) {
+    let editing=mode=="write" || mode=="visual"
+    fill(mut v,"layouts",x+11.0,y+6.0,238.0,30.0,t.panel,15.0)
+    let ops=["edit","split","read"]
+    let titles=["Edit","Split","Preview"]
+    let icons=["pencil.line",if vertical {"rectangle.split.1x2"} else {"rectangle.split.2x1"},"eye"]
+    let left=x+12.0
+    for i in 0..3 {
+        let w:f32=if i==2 {93.0} else if i==1 {73.0} else {70.0}
+        let active=if i==0 {editing} else {mode==ops[i]}
+        let c=if active {t.ink} else {t.muted}
+        let st=v.style(ui.Style {radius:14.0,bg:if active {.Some(color(t.hover))} else {.None},hover_bg:.Some(color(t.line))})
+        v.stack("layout-$i",at(left,y+7.0,w,28.0)) {mut v =>
+            v.stack("target",ui.Box {h:.Fill,style:st}) {mut v =>
+                v.on_click(Action {op:ops[i].clone()})
+                icon(mut v,"symbol",icons[i],10.0,6.5,15.0,c)
+                label(mut v,"name",titles[i],30.0,0.0,w-32.0,28.0,12.0,c,ui.FACE_MEDIUM)
+            }
+        }
+        left+=w
+    }
+}

@@ -1,0 +1,142 @@
+namespace fullbleed
+
+// Colors are sRGB hex in theme files. Both renderers consume the same palette.
+@derive(std.Json)
+priv struct Theme {
+    name:str
+    dark:bool
+    bar:str
+    panel:str
+    editor:str
+    paper:str
+    ink:str
+    muted:str
+    line:str
+    hover:str
+    selected:str
+    accent:str
+    button:str
+    buttonText:str
+    violet:str
+    blue:str
+    green:str
+    gold:str
+    code:str
+}
+
+priv fn hex(s:str) -> u32 {
+    if s.len()!=7 || s.byte(0)!=35 {return 0x1000000}
+    let value:u32=0
+    for i in 1..7 {
+        let c=s.byte(i).to_u32()
+        let n=if c>=48 && c<=57 {c-48} else if c>=97 && c<=102 {c-87}
+            else if c>=65 && c<=70 {c-55} else {return 0x1000000}
+        value=value*16+n
+    }
+    value
+}
+
+priv fn valid(move t:Theme) -> bool {
+    if t.name.trim().is_empty() || t.name=="System" {return false}
+    for s in [t.bar,t.panel,t.editor,t.paper,t.ink,t.muted,t.line,t.hover,t.selected,t.accent,
+            t.button,t.buttonText,t.violet,t.blue,t.green,t.gold,t.code] {
+        if hex(s)>0xffffff {return false}
+    }
+    true
+}
+
+priv struct Heading { level:u64, line:u64, title:str }
+
+// The Markdown parser owns table boundaries. Line numbers match editor events
+// (one-based, inclusive), including the hidden delimiter row.
+@derive(Copy)
+priv struct TableLines {first:u64,last:u64}
+
+priv fn word_count(s:str) -> u64 {
+    let total:u64=0
+    let word=false
+    for c in s.chars() {
+        // A cell boundary separates words even without Markdown padding.
+        if c<=32 || c==124 || c==160 || c==12288 {word=false}
+        else if !word && (c>=128 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)) {
+            total+=1
+            word=true
+        }
+    }
+    total
+}
+
+priv fn file_name(path:str) -> str {
+    let parts=path.split("/")
+    parts[parts.len()-1].clone()
+}
+
+// Byte positions in one source line. Retain both sets of edges so padding is
+// editable in Source while Visual can hide it without losing the caret.
+@derive(Copy)
+priv struct PipeCell {left:u64,start:u64,end:u64,right:u64}
+
+priv fn pipe_cells(row:str) -> Vec<PipeCell> {
+    let cells:Vec<PipeCell> =[]
+    let left:u64=0
+    let limit=row.len()
+    while left<limit && row.byte(left)<=32 {left+=1}
+    while limit>left && row.byte(limit-1)<=32 {limit-=1}
+    if left<limit && row.byte(left)==124 {left+=1}
+    while left<limit {
+        let right=left
+        while right<limit && row.byte(right)!=124 {
+            if row.byte(right)==92 && right+1<limit {right+=1}
+            right+=1
+        }
+        let start=left
+        let end=right
+        while start<end && row.byte(start)<=32 {start+=1}
+        while end>start && row.byte(end-1)<=32 {end-=1}
+        cells.push(PipeCell {left,start,end,right})
+        left=right+1
+    }
+    move cells
+}
+
+priv fn fence_mark(s:str) -> str {
+    if !s.starts_with("```") && !s.starts_with("~~~") {return ""}
+    let i:u64=3
+    while i<s.len() && s.byte(i)==s.byte(0) {i+=1}
+    s[0..i].clone()
+}
+priv fn fence_end(row:str,mark:str) -> bool {
+    row.starts_with(mark) && fence_mark(row)==row
+}
+
+priv fn separator_width(value:str) -> u64 {
+    let left=if value.starts_with(":") {1u64} else {0u64}
+    let right=if value.ends_with(":") {1u64} else {0u64}
+    if value.len()<=left+right {return 0}
+    for c in value[left..value.len()-right].chars() {if c!=45 {return 0}}
+    3+left+right
+}
+
+priv fn table_alignment(separator:str) -> str {
+    let columns=""
+    for cell in separator.split("|") {
+        let spec=cell.trim()
+        if spec.is_empty() {continue}
+        if !spec.ends_with(":") {columns.push("l")}
+        else if spec.starts_with(":") {columns.push("c")}
+        else {columns.push("r")}
+    }
+    move columns
+}
+
+// TextKit positions are UTF-16. Only cross the boundary at complete scalars.
+priv fn byte_at_unit(s:str,offset:u64) -> u64 {
+    let i:u64=0
+    let n:u64=0
+    while i<s.len() && n<offset {
+        n+=if s.byte(i)>=240 {2} else {1}
+        i+=1
+        while i<s.len() && !s.is_char_boundary(i) {i+=1}
+    }
+    if n==offset {i} else {s.len()+1}
+}
