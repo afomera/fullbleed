@@ -4,23 +4,24 @@ This is a development build. Use a copy of your notes while testing.
 
 ## Build and run
 
-Install Blood 0.0.23, Cargo and Python 3 with lzma support on the build host. The grammar generator uses these tools at build time, including for Docker builds.
+Install Blood 0.0.23, Git, Cargo and Python 3 with lzma support on the build host. The build generates grammar tables and packs the language icons. The editor, CLI and MCP server run from the same Blood executable.
 
-For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, liblzma, GdkPixbuf and libcurl. Install the WebP pixbuf loader for WebP images. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver. Run these commands from the repository root.
+For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, liblzma, GdkPixbuf, GLib/GIO and libcurl. Install the SVG and WebP pixbuf loaders for diagrams, equations and WebP images. On Debian these are `librsvg2-common` and `webp-pixbuf-loader`. Install `libglib2.0-bin` for desktop links and file associations, and optionally `weasyprint` for PDF export. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver. Run these commands from the repository root.
 
 ```sh
 make linux
 .build/linux/fullbleed linux/example.md
 ```
 
-Pass a file path to open or create a document. Without an argument, FullBleed offers New Document, Open File, Open Folder and recent documents. Press Return to start writing. Select **Don’t show again** to skip straight to a blank draft. Restore the start screen in **Settings → General**.
+Pass a file path to open or create a document. Use `fullbleed open README.md notes.md` to open multiple files, or `fullbleed -- list` for a file named like a command. Without an argument, FullBleed offers New Document, Open File, Open Folder and recent documents. Press Return to start writing. Select **Don’t show again** to skip straight to a blank draft. Restore the start screen in **Settings → General**.
 
-Run `make linux-install` on Linux to install the executable, launcher and icon under `~/.local`. Include `~/.local/bin` in your desktop session’s PATH. The launcher advertises Markdown support for **Open With** and leaves the default editor unchanged. Packagers can stage the files with `make linux-install LINUX_PREFIX=/usr DESTDIR=/path/to/staging`.
+Run `make linux-install` on Linux to install the executable, launcher and icon under `~/.local`. Include `~/.local/bin` in your desktop session’s PATH. The launchers register Markdown support for **Open With** and theme links for `fullbleed://`. To associate Markdown files with FullBleed, choose **Settings → General → Make Default…** and confirm. Packagers can stage the files with `make linux-install LINUX_PREFIX=/usr DESTDIR=/path/to/staging`.
 
 ## Files and tabs
 
 - Use **Ctrl+O** to open a file, **Ctrl+Shift+O** to add a folder to Locations and **Ctrl+Shift+S** for Save As. FullBleed calls KDialog on KDE or Zenity on other desktops and tries the other helper when unavailable. Without either helper you can enter paths directly. Set `FULLBLEED_FILE_DIALOG=path` to use this mode explicitly. The path field requires a new filename when saving a copy.
 - Enable **Settings → General → Open documents in tabs** to keep your current file open when choosing another. **Ctrl+N** creates a document. **Ctrl+T** always adds a tab. Drag tabs to reorder them and use **Ctrl+Tab** or **Ctrl+Shift+Tab** to cycle.
+- Drop Markdown files from your file manager into FullBleed to open them. Middle-click a tab to close it. Right-click a location to customize or remove it without deleting files.
 - **Ctrl+W** closes the current tab. **Ctrl+Shift+T** reopens up to 20 closed tabs during the current session, including discarded edits. Quitting checks every tab for unsaved changes.
 
 ## Editing
@@ -30,20 +31,42 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 - Use **Ctrl+B** for bold, **Ctrl+I** for italics, **Ctrl+Shift+X** for strikethrough, **Ctrl+K** for links and **Ctrl+Shift+L** to wrap a selection in a code block with a searchable language picker.
 - Edit formatted text in Visual. Lists and tasks continue on Return. Toggle a checkbox to change the source. Use **Aa** for common Markdown formatting. The download-shaped button saves the file.
 - In Visual or Preview, click a code block's language button and type to filter the list. Selecting a language changes the opening fence. Highlighting uses the same Blood grammar engine and 206-language catalog as macOS. Blocks over 250,000 bytes skip highlighting.
-- In Visual, click a table cell to edit it. Use Tab and Shift+Tab to move between cells and Return for a line break. Typing a pipe escapes it. Missing cells in short rows get their delimiters on the first edit.
+- In Visual, click a table cell to edit it. Use Tab and Shift+Tab to move between cells and Return for a line break. Typing a pipe escapes it. Missing cells in short rows get their delimiters on the first edit. **Ctrl+Shift+M** aligns the pipes in the current table. Enable automatic alignment in **Settings → Editor** to do this when leaving an edited table.
+- Use `/properties` to add or jump to YAML frontmatter. Expand **Properties** in Visual or Preview to inspect nested fields. Choose **Edit YAML** in Visual, then **Done** when you finish.
+- Mermaid fences and inline and block math use FullBleed’s shared diagram and equation renderers. Click a diagram to zoom or choose **Edit** to change its source. Unsupported syntax can fall back to text.
+- In Preview, open a link, hover a footnote, toggle a disclosure or double-click a paragraph to jump to its source. Use **Ctrl+click** for links in Visual.
 - Click a picture in Preview or a standalone picture in Visual to enlarge it. Click again or press Escape to dismiss. Markdown and HTML images support local paths and HTTP(S). Remote images load by default. Switch off **Settings → General → Load remote images automatically** to request them individually.
-- Click a folder name to expand it. Click its icon to choose a symbol and color or remove a saved location. Removing a location leaves the files on disk. Drag either sidebar edge to resize it. Drag the dotted grip between panes to resize them or double-click to balance them.
+- Click a folder name to expand it. Click its icon to choose a symbol and color or remove a saved location. Removing a location leaves the files on disk. Drag either sidebar edge to resize it. Drag the divider to resize the panes or double-click it to balance them. Drag the dotted grip to an edge to move Preview. Click the grip for pane options.
 - The outline jumps to headings. **Ctrl+F** searches Markdown source, ignoring case by default. Preview switches to Split so you can see the source. Toggle **Match Case** or **Regex**, navigate matches with Return and Shift+Return, and use `$1` for a captured group in the replacement. Undo reverses Replace All in one step. Escape closes Find.
 - Use **Ctrl+S** to save, **Ctrl+Z** to undo, **Ctrl+Shift+Z** to redo and **Ctrl+Q** to quit. The editor supports mouse selection, Shift+arrow keys and Ctrl+A/C/X/V.
 - FullBleed reads regular UTF-8 files up to 4 MiB and skips symlinks. It checks for external changes before replacing a file. If a save conflicts, copy your draft elsewhere before discarding it.
 
+## Panes and export
+
+- **Ctrl+Shift+R** swaps panes. **Ctrl+Shift+P** opens Preview in a separate window and **Ctrl+Shift+W** detaches the editor. Close the second window or use **Ctrl+Shift+D** to dock again. Synchronized scrolling follows the relative position in both panes.
+- **Ctrl+=**, **Ctrl+-** and **Ctrl+0** enlarge, shrink and reset both windows’ content. Zoom ranges from 80% to 150% and persists across launches.
+- **Ctrl+Shift+E** exports HTML. **Ctrl+P** saves a PDF through WeasyPrint. Open that file in your PDF viewer to print it. Export uses the current document and cached images. Unavailable images fall back to their descriptions or links.
+
 ## Settings
 
-Press **Ctrl+,** or click **Settings** under Locations. Choose the initial view and editor, toggle statistics and line numbers, swap the panes, adjust the split or rebind 26 commands. Press Escape to return to the editor.
+Press **Ctrl+,** or click **Settings** under Locations. Choose the initial view and editor, toggle statistics and line numbers, adjust wrapping and pane layout or rebind shortcuts. Use **Ctrl+F** in **Shortcuts** to filter commands. Press Escape to return to the editor.
 
-**Appearance** includes Light, Dark and 48 gallery themes. To build your own, choose a theme and adjust the swatches or hex values. Check the live preview and **Check contrast** for the 34 solid-color pairs. Name and save a new copy to keep the original.
+**Appearance** includes Light, Dark and 48 gallery themes. Choose **System** to pair any light and dark themes. FullBleed follows the desktop appearance through the settings portal with a GSettings fallback. Theme links from the gallery ask before applying a theme or family. To build your own, choose a theme and adjust the swatches or hex values. Check the live preview and **Check contrast** for the 34 solid-color pairs. Name and save a new copy to keep the original.
 
 Preferences, saved locations, folder styles and Recents live in `$XDG_CONFIG_HOME/fullbleed` (normally `~/.config/fullbleed`). To add a theme, put a FullBleed theme JSON file in the `themes` subdirectory, then click **Reload** in Appearance.
+
+## CLI and MCP
+
+**Settings → General → Local agents** defaults to **Off**. **Read** lets local clients list tabs and read the active draft, including unsaved text. **Read & Edit** also permits edits, tab changes and persistent theme changes. Document edits remain unsaved and can be undone. Use **Copy CLI Path** or **Copy MCP Config** to point clients at the installed binary.
+
+```sh
+fullbleed --help
+fullbleed list
+fullbleed read
+fullbleed themes
+```
+
+Run `fullbleed mcp` for a read-only stdio server. Editing requires both `fullbleed mcp --edit` and **Read & Edit** in the app. The desktop and CLI use a local Unix socket under `$XDG_RUNTIME_DIR/fullbleed`, falling back to the user cache directory.
 
 ## Verify
 
@@ -52,16 +75,16 @@ make linux-test
 make linux-smoke
 ```
 
-The smoke test launches a disposable document on a private Xvfb display with isolated settings. It exercises the start screen, folder customization, Settings, Visual heading edits, source editing, Find, formatting shortcuts, task toggling, undo, saving, tab reopening, resizing and an external edit. When Zenity is available it also tests cancelling Open and saving a copy through the GTK dialog. Screenshots land in `.build/linux/`.
+The smoke test launches a disposable document on a private Xvfb display with isolated settings. It exercises the start screen, folder customization, Settings, Visual heading edits, source editing, Find, formatting shortcuts, task toggling, undo, saving, tab reopening, resizing, an external edit and CLI/MCP access to an unsaved draft. When Zenity is available it also tests cancelling Open and saving a copy through the GTK dialog. Screenshots land in `.build/linux/`.
 
 With Docker, run `make linux-docker` from macOS or Linux to build and run both checks in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
 
 ## Scope
 
-The Linux window uses Blood's `pkg/ui` and `ui.doc` undo history. It shares the macOS tab strip, folder and outline views, settings widgets, layout switcher, Markdown parser, syntax engine and built-in light and dark themes. Preview handles headings, emphasis, highlights, lists, tasks, quotes, callouts, basic front matter and numbered code blocks with Copy. Simple left-to-right Mermaid chains render as diagrams when there is room. Other graphs and math show as text.
+The Linux window uses Blood’s `pkg/ui` and `ui.doc` undo history. It shares the macOS tab strip, folder and outline views, settings widgets, pane geometry, Markdown parser, table formatter, syntax engine, diagram and math renderers, themes and agent protocol. Both versions support a subset of GFM, Mermaid and TeX. Try the [playground](../examples/Playground.md) and [figure examples](../examples/Figures.md).
 
 Images use GdkPixbuf for static PNG, JPEG, GIF, BMP and WebP frames, subject to installed loaders. The native adapter runs downloads and decoding on workers. Blood manages image state and rendering. The current limits are 24 MiB per input, 80 sources and 96 MiB of decoded image data per active document.
 
-Visual editing keeps front matter and Mermaid editable as Markdown. Remaining macOS differences include the Properties card, system appearance pairing, file drops, separate pane windows, synchronized scrolling, HTML/PDF export and CLI/MCP integration. Many languages share a generic code icon. Use the folder icon for actions because the Linux UI backend only delivers left clicks. The desktop supplies window controls. The automated window check covers X11. Wayland, IME composition, font metrics across desktops and large-document performance need more testing.
+The desktop supplies window controls. Settings open inside the main window. Linux uses a PDF export workflow instead of the macOS print sheet. Automated window tests cover X11. Wayland startup and rendering have been smoke-tested under Weston. Native file drops on Wayland, input methods, assistive technology, font metrics across desktops, hardware GPU drivers and large-document performance still need broader testing.
 
-Blood 0.0.23 rejects the Linux UI backend's ELF assembly when compiled as an external dependency. `stage.sh` assembles a local workspace under `.build/linux/native` from packages verified against `blood/package.lock`. It omits upstream tests requiring the separate verify package. The original sources and the global package cache stay unchanged.
+Blood 0.0.23 rejects the Linux UI backend's ELF assembly when compiled as an external dependency. `stage.sh` assembles a local workspace under `.build/linux/native` from packages verified against `blood/package.lock`. It applies the Linux input and zoom patch only to this staged copy and omits upstream tests requiring the separate verify package. The original sources and the global package cache stay unchanged.

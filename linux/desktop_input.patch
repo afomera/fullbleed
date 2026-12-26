@@ -27,6 +27,19 @@ diff -U1 -r a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
 +    return n;
 +}
  #include "wayland_linux.c"
+@@ -2242,7 +2265,10 @@
+     if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
++    // Zoom the contents within the existing desktop frame.
++    float factor = ui_scale_of(s) / next_ui;
++    uint32_t w = (uint32_t)lroundf(fmaxf(s->min_w_pt, s->w_pt * factor));
++    uint32_t h = (uint32_t)lroundf(fmaxf(s->min_h_pt, s->h_pt * factor));
+     s->ui_scale = next_ui;
+     sync_wayland_min_size(s);
+     sync_x11_min_size(s);
+-    configure_x11_window_size(s);
+-    resize_gpu_for_shell(s);
++    set_size(s, w, h);
+     return 1u;
 diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c

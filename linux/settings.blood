@@ -15,6 +15,7 @@ priv struct LinuxPreferences {
     align_tables:bool=false
     numbers:bool=true
     wrap:bool=true
+    scale:u64=100
     code_numbers:bool=true
     current:bool=true
     stats:bool=true
@@ -36,6 +37,9 @@ priv struct LinuxSettings {
     library:Vec<Theme> =[]
     warning:str=""
     recording:str=""
+    filter:str=""
+    focus_filter:bool=false
+    confirm_default:bool=false
 }
 
 priv fn marked_bg(t:Theme) -> str {if t.dark {"#605048"} else {"#ffde92"}}
@@ -64,6 +68,7 @@ priv fn load_preferences(dir:str) -> LinuxPreferences needs {std.sys.Fs} {
     if p.editor!="visual" {p.editor="write"}
     if shortcut_error(commands(p))!="" {p.bindings=[]}
     p.ratio=std.num.clamp(p.ratio,20,80)
+    p.scale=std.num.clamp(p.scale,80,150)
     move p
 }
 
@@ -127,7 +132,17 @@ priv fn init_settings(mut s:Linux) needs {std.sys.Env,std.sys.Fs} {
 }
 
 priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
+    if a.op!="askDefault" {s.settings.confirm_default=false}
+    if a.op=="zoomIn" || a.op=="zoomOut" || a.op=="zoomReset" {
+        let old=s.settings.prefs.scale
+        s.settings.prefs.scale=if a.op=="zoomIn" {std.num.min(150u64,old+10)}
+            else if a.op=="zoomOut" {std.num.max(80u64,old-10)} else {100}
+        if old!=s.settings.prefs.scale {save_settings(mut s)}
+        return true
+    }
     if a.op=="settings" {
+        s.settings.filter=""
+        s.settings.focus_filter=false
         s.settings.recording=""
         s.settings.warning=""
         if !s.confirm {s.settings.open=!s.settings.open}
@@ -136,9 +151,14 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
         return true
     }
     if !s.settings.open {return false}
+    if a.op=="askDefault" {s.settings.confirm_default=true;return true}
+    if a.op=="filterCommands" {s.settings.filter=a.text.clone();return true}
+    if a.op=="focusCommands" {s.settings.focus_filter=true;return true}
     if linux_theme_action(mut s,a) {return true}
     if a.op=="quit" {s.settings.open=false;s.settings.recording="";return true}
     if a.op=="select" || a.op=="back" || a.op=="forward" {
+        s.settings.filter=""
+        s.settings.focus_filter=false
         s.settings.recording=""
         s.settings.warning=""
         navigate_settings(mut s.settings.nav,a.op,a.text)

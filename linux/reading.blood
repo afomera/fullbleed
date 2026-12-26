@@ -58,6 +58,14 @@ priv fn linked_run(s:Linux,r:Run) -> Option<u64> {
     .None
 }
 
+priv fn desktop_open(url:str) -> bool needs {std.sys.Process} {
+    let cmd=std.sys.command("gio")
+    std.sys.arg(mut cmd,"open")
+    std.sys.arg(mut cmd,url)
+    let result=std.sys.Process.run_status(cmd) ?? return false
+    result.status is .Code {code:0}
+}
+
 priv fn reading_action(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Process,std.sys.Fs,ui.WindowHost} {
     if a.index>=s.page.runs.len() || a.index>=s.offsets.len() {return}
     if a.op=="editParagraph" {
@@ -75,13 +83,7 @@ priv fn reading_action(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Proces
     let url=r.arg
     for ch in url.chars() {if ch<32 || ch==127 {return}}
     if remote_source(url) || url.starts_with("mailto:") {
-        let cmd=std.sys.command("gio")
-        std.sys.arg(mut cmd,"open")
-        std.sys.arg(mut cmd,url)
-        if (try std.sys.Process.run_status(cmd)).ok() is .Some(result) {
-            if result.status is .Code {code:0} {return}
-        }
-        s.d.status="Could not open the link"
+        if !desktop_open(url) {s.d.status="Could not open the link"}
     } else {
         let path=picture_file(url,s.d.path,s.home)
         let parts=file_name(path).split(".")

@@ -30,6 +30,9 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"popEditor",title:"Pop out Editor",chord:"W"},
         LinuxCommand {op:"dock",title:"Dock panes",chord:"D"},
         LinuxCommand {op:"stats",title:"Document statistics",chord:"/"},
+        LinuxCommand {op:"zoomIn",title:"Zoom in",chord:"="},
+        LinuxCommand {op:"zoomOut",title:"Zoom out",chord:"-"},
+        LinuxCommand {op:"zoomReset",title:"Actual size",chord:"0"},
         LinuxCommand {op:"mark:bold",title:"Bold",chord:"b"},
         LinuxCommand {op:"mark:italic",title:"Italic",chord:"i"},
         LinuxCommand {op:"mark:strike",title:"Strikethrough",chord:"X"},
@@ -41,7 +44,7 @@ priv fn default_commands() -> Vec<LinuxCommand> {
     ]
 }
 
-priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,/"}
+priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,/=-"}
 
 priv fn commands(p:LinuxPreferences) -> Vec<LinuxCommand> {
     let list=default_commands()
@@ -114,13 +117,22 @@ priv fn binding_rows(settings:LinuxSettings) -> Vec<SettingRow> {
         SettingRow {kind:"reset",key:"resetKeys",title:"Custom shortcuts",label:"Restore Defaults",enabled:!settings.prefs.bindings.is_empty()},
         SettingRow {kind:"note",title:"Select a shortcut, then press Ctrl with a letter or digit. Add Shift for letters. Escape cancels."}
     ]
+    let filter=std.text.ascii_lower_str(settings.filter.trim())
+    let group="FullBleed"
+    let shown=""
     for c in commands(settings.prefs) {
-        if c.op=="settings" {rows.push(SettingRow {kind:"section",title:"FullBleed"})}
-        if c.op=="write" {rows.push(SettingRow {kind:"section",title:"View"})}
-        if c.op=="mark:bold" {rows.push(SettingRow {kind:"section",title:"Format"})}
+        if c.op=="write" {group="View"}
+        if c.op=="mark:bold" {group="Format"}
+        let chord=display_chord(c.chord)
+        if filter!="" && !std.text.ascii_lower_str("$group ${c.title} $chord").contains(filter) {continue}
+        if shown!=group {
+            rows.push(SettingRow {kind:"section",title:group.clone()})
+            shown=group.clone()
+        }
         rows.push(SettingRow {kind:"bind",title:c.title.clone(),key:c.op.clone(),
-            label:if settings.recording==c.op {"Press Ctrl + …"} else {display_chord(c.chord)}})
+            label:if settings.recording==c.op {"Press Ctrl + …"} else {chord.clone()}})
     }
+    if shown=="" {rows.push(SettingRow {kind:"note",title:"No matching commands."})}
     move rows
 }
 
@@ -137,4 +149,11 @@ test "Linux shortcuts preserve editing keys, reject duplicate chords and permit 
     assert p.bindings.len()==2
     assert rebind(mut p,"open","o")=="" && rebind(mut p,"save","s")==""
     assert p.bindings.is_empty()
+}
+
+test "Linux shortcut search filters commands independent of case" {
+    let rows=binding_rows(LinuxSettings {filter:" TaBlE "})
+    assert rows[rows.len()-1].key=="formatTable"
+    let empty=binding_rows(LinuxSettings {filter:"no-such-command"})
+    assert empty[empty.len()-1].title=="No matching commands."
 }

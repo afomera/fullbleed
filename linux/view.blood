@@ -215,7 +215,7 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
         }
         let words=if s.words==1 {"1 word"} else {"${s.words} words"}
         let stats=if s.d.status!="" {s.d.status} else if body<if editing {780.0} else {690.0} {words.clone()} else {
-            "$words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      100%"
+            "$words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      ${s.settings.prefs.scale}%"
         }
         let span=v.measure_text(stats,ui.Font.sized(11.5,ui.FACE_MEDIUM))
         let start=left+std.num.max(if editing {348.0f32} else {264.0f32},(body-span)*0.5)

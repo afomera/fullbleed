@@ -148,6 +148,10 @@ priv fn linux_agent_request(mut s:Linux,req:std.json.Value) -> str needs {std.sy
     }
     let plan=agent_plan(text,rev,req,before,after-before)
     let change=std.json.decode<Change>(plan) ?? return plan
+    // The editor stores LF internally. The shared plan counts the wire text.
+    if change.length>0 && before>=change.start+change.length && change.text.contains("\r\n") {
+        change.caret=before-change.length+units(change.text.replace("\r\n","\n"))
+    }
     let start=byte_at_unit(text,change.start)
     let end=byte_at_unit(text,change.start+change.length)
     if change.text.contains("\0") || text.len()-(end-start)+change.text.len()>4194304 {return problem("Expected Markdown up to 4 MiB.")}
@@ -156,7 +160,10 @@ priv fn linux_agent_request(mut s:Linux,req:std.json.Value) -> str needs {std.sy
     let value="${text[left..start]}${change.text}${text[end..right]}"
     s.d.sel=ui.doc.Selection {anchor:left,caret:right}
     insert(mut s.d,value)
-    s.d.sel=ui.doc.Selection {anchor:byte_at_unit(s.d.doc.text(),change.caret),caret:byte_at_unit(s.d.doc.text(),change.caret+change.selected)}
+    let updated=s.d.doc.text()
+    let anchor=ui.doc.boundary(updated,byte_at_unit(updated,change.caret),.After)
+    let caret=ui.doc.boundary(updated,byte_at_unit(updated,change.caret+change.selected),.After)
+    s.d.sel=ui.doc.Selection {anchor,caret}
     s.starting=false
     "{\"id\":$id,\"revision\":${quote_json(linux_revision(s))},\"length\":${units(s.d.doc.text())}}"
 }
@@ -178,5 +185,9 @@ test "Linux agent edits are permission checked, tab scoped, undoable and use UTF
         assert linux_agent_request(mut s,request).contains("Stale revision")
         apply_edit(mut s.d,.Undo)
         assert s.d.doc.text()=="🩸 jam" && !s.d.dirty
+        s.d.sel=ui.doc.Selection {anchor:5,caret:8}
+        let crlf=std.json.decode<std.json.Value>("{\"op\":\"replace\",\"revision\":${quote_json(linux_revision(s))},\"find\":\"🩸\",\"text\":\"Ink\\r\\n\"}") ?? return
+        assert !linux_agent_request(mut s,crlf).contains("error")
+        assert s.d.doc.text()=="Ink\n jam" && s.d.sel.anchor==5 && s.d.sel.caret==8
     }
 }

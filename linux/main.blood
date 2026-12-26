@@ -119,6 +119,22 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     }
     let op=a.op
     if op=="copyAgent" && s.settings.open {copy_linux_agent(mut s,a.index,win);return true}
+    if s.settings.open && op=="browseThemes" {
+        if !desktop_open("https://fullbleed.app/themes/") {s.settings.warning="No web browser available"}
+        return true
+    }
+    if s.settings.open && s.settings.confirm_default && op=="useDefault" {
+        s.settings.confirm_default=false
+        let cmd=std.sys.command("gio")
+        std.sys.arg(mut cmd,"mime")
+        std.sys.arg(mut cmd,"text/markdown")
+        std.sys.arg(mut cmd,"fullbleed.desktop")
+        s.settings.warning="Install the desktop launcher first"
+        if (try std.sys.Process.run_status(cmd)).ok() is .Some(result) {
+            if result.status is .Code {code:0} {s.settings.warning="Default editor updated"}
+        }
+        return true
+    }
     if op!="paneMenu" {s.panes.menu=false}
     if op!="dropHint" {s.panes.drop=""}
     if op=="dropPreview" && a.text=="detachRead" && !s.confirm {return separate_action(mut s,Action {op:"popPreview"})}
@@ -248,6 +264,8 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
     let s=Linux {d:move d,palette:move palette,cwd,home}
     if !s.d.path.starts_with("/") {s.d.path=std.path.join(s.cwd,s.d.path)}
     init_settings(mut s)
+    let scale=s.settings.prefs.scale
+    if scale!=100 {let _=win.set_ui_scale(scale*10)}
     if s.d.untitled && paths.len()==1 && paths[0].starts_with("fullbleed:") {
         s.theme_link=theme_link_offer(s.settings.library,paths[0]) ?? {
             std.sys.Stdio.eprintln("Unknown FullBleed theme link")
@@ -340,8 +358,17 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,reveal)}
             s.tabs.switched=false
         }
+        if scale!=s.settings.prefs.scale {
+            scale=s.settings.prefs.scale
+            let _=win.set_ui_scale(scale*10)
+            if pane.is_open() {let _=pane.set_ui_scale(scale*10)}
+        }
         if !batch.is_empty() {scene.invalidate()}
         let kind=scene.step_host_with(s,mut win,draw)
+        if s.settings.focus_filter {
+            scene.input_with(mut s,.Focus {id:ui.key("settings").child("search").child("filter")},draw,queue)
+            s.settings.focus_filter=false
+        }
         let prior_top=s.top
         let editor_height=if s.detached=="write" {s.pane_h} else {source_height(s,vp.h-content_top(s)-42.0)}
         if s.detached!="read" {sync_panes(mut s,mut scene,editor_height)}

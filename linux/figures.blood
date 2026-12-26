@@ -31,7 +31,7 @@ priv fn edit_figure(mut s:Linux,i:u64) {
     if i>=s.offsets.len() {return}
     let r=s.page.runs[i]
     if r.kind!="diagram" && r.kind!="math" && r.kind!="equation" {return}
-    if s.mode=="read" {s.mode="split"}
+    if s.mode=="read" && s.detached!="write" {s.mode="split"}
     let start=s.offsets[i]
     let raw=s.d.doc.text()[start..figure_end(s,i)]
     let at=start+(raw.find(r.text) ?? 0)
@@ -71,6 +71,11 @@ test "Linux figures preserve source positions and restrict SVG to generated artw
         edit_figure(mut s,i)
         assert s.mode=="split" && active_figure(s)==i
         assert s.d.sel.caret>=pos && s.d.sel.caret<figure_end(s,i)
+        s.mode="read"
+        s.detached="write"
+        edit_figure(mut s,i)
+        assert s.mode=="read" && active_figure(s)==i
+        s.detached=""
         count+=1
     }
     assert count==3 && !s.d.dirty && s.d.doc.text()==text

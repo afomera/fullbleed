@@ -12,6 +12,7 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool,detached
                 options:["Source","Visual"],width:166,value:if p.editor=="visual" {1} else {0}},
             setting_switch("tabs","Open documents in tabs",p.tabs),
             setting_switch("remote_images","Load remote images automatically",p.remote_images),
+            SettingRow {kind:"association",title:if settings.confirm_default {"Use FullBleed for Markdown?"} else {"Default Markdown editor"},value:if settings.confirm_default {1} else {0}},
             SettingRow {kind:"note",title:"Empty documents always open in your default editor."},
             SettingRow {kind:"section",title:"Status bar"},
             setting_switch("stats","Show document statistics",p.stats),
@@ -26,6 +27,7 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool,detached
     if page=="Editor" {
         return [
             SettingRow {kind:"section",title:"Writing"},
+            SettingRow {kind:"zoom",title:"Zoom",value:p.scale},
             setting_switch("slash",if narrow {"Enable / commands"} else {"Enable / commands in Source and Visual"},p.slash),
             setting_switch("numbers","Show line numbers in Source",p.numbers),
             setting_switch("wrap","Wrap long lines in Source",p.wrap),
@@ -64,6 +66,25 @@ priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32
         return
     }
     if item.kind=="switch" {settings_toggle(mut v,t,item,w);return}
+    if item.kind=="association" {
+        if item.value==1 {
+            label(mut v,"label",if w<400.0 {"Open .md files?"} else {item.title},15.0,0.0,w-214.0,h,13.0,t.ink,ui.FACE_REGULAR)
+            settings_button(mut v,t,"cancel","Cancel",w-192.0,9.0,72.0,true,Action {op:"cancelDefault"})
+            settings_button(mut v,t,"apply","Use FullBleed",w-113.0,9.0,98.0,true,Action {op:"useDefault"})
+        } else {
+            label(mut v,"label",item.title,15.0,0.0,w-155.0,h,13.0,t.ink,ui.FACE_REGULAR)
+            settings_button(mut v,t,"ask","Make Default…",w-135.0,9.0,120.0,true,Action {op:"askDefault"})
+        }
+        return
+    }
+    if item.kind=="zoom" {
+        label(mut v,"label","Zoom",15.0,0.0,w-218.0,h,13.0,t.ink,ui.FACE_REGULAR)
+        settings_button(mut v,t,"less","−",w-210.0,9.0,30.0,item.value>80,Action {op:"zoomOut"})
+        label(mut v,"value","${item.value}%",w-168.0,0.0,48.0,h,13.0,t.ink,ui.FACE_MEDIUM)
+        settings_button(mut v,t,"more","+",w-119.0,9.0,30.0,item.value<150,Action {op:"zoomIn"})
+        settings_button(mut v,t,"reset","Reset",w-81.0,9.0,66.0,item.value!=100,Action {op:"zoomReset"})
+        return
+    }
     if item.kind=="ratio" {settings_ratio(mut v,t,item,w);return}
     let width=std.num.min(item.width.to_f32(),w-if w<450.0 {105.0} else {180.0})
     let x=w-15.0-width
@@ -190,7 +211,7 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
             v.key(.Escape,ui.Mods {},Action {op:"bind"})
             capture_shortcut(mut v)
         } else {
-            v.key(.Escape,ui.Mods {},Action {op:if page=="Appearance" && s.settings.builder.picking.is_some() {"appearance:cancel"} else {"settings"}})
+            v.key(.Escape,ui.Mods {},Action {op:if page=="Appearance" && s.settings.builder.picking.is_some() {"appearance:cancel"} else if s.settings.filter!="" {"filterCommands"} else if s.settings.confirm_default {"cancelDefault"} else {"settings"}})
             settings_shortcuts(mut v,s)
         }
         settings_sidebar(mut v,s.settings.nav,t,side,h)
@@ -207,6 +228,18 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
             }
         }
         label(mut v,"title",page,side+88.0,0.0,area-105.0,54.0,17.0,t.ink,ui.FACE_BOLD)
+        if page=="Shortcuts" {
+            let sw=std.num.min(248.0f32,area-206.0)
+            if s.settings.recording=="" {v.key(.Char {ch:'f'},ui.Mods {cmd:true},Action {op:"focusCommands"})}
+            v.stack("search",at(w-sw-18.0,12.0,sw,30.0)) {mut v =>
+                let st=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:7.0,pad:ui.Insets.all(6.0)})
+                v.field("filter","Find command",s.settings.filter,ui.FieldSpec {style:st,h:fixed(30.0)},
+                    |move value| Action {op:"filterCommands",text:move value})
+            }
+        }
+        if page=="Appearance" {
+            settings_button(mut v,t,"browse","Browse Themes ↗",w-155.0,13.0,137.0,true,Action {op:"browseThemes"})
+        }
         if page=="General" && s.copied_until!=0 {label(mut v,"copied","Copied",w-75.0,0.0,68.0,54.0,12.0,t.muted,ui.FACE_MEDIUM)}
         if s.settings.warning!="" {
             label(mut v,"warning",s.settings.warning,10.0,h-42.0,side-16.0,32.0,12.0,t.accent,ui.FACE_MEDIUM)
