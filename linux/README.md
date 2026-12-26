@@ -1,12 +1,12 @@
 # FullBleed on Linux
 
-This is the first Linux beta. Use a copy of your notes while testing.
+FullBleed for Linux is in beta. Use a copy of your notes while testing.
 
 ## Install the beta
 
 Run `uname -m`. Choose **x86_64** for Intel or AMD, or **arm64** for aarch64. Both packages target Debian 13 with X11 or Wayland and a Vulkan driver.
 
-- For desktop integration, download the matching `.deb` and run `sudo apt install ./FullBleed-0.5.0-beta.1-linux-x86_64.deb` from your download folder. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed Beta from your app menu.
+- For desktop integration, download the matching `.deb` and run `sudo apt install ./FullBleed-0.5.0-beta.2-linux-x86_64.deb` from your download folder. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed Beta from your app menu.
 - To try FullBleed without installing it, extract the matching `.tar.gz`, open the extracted directory and run `./bin/fullbleed`. Keep `bin` and `lib` together. This archive includes wgpu-native. It still needs the system libraries below.
 
 On Debian 13, install the archive's dependencies with

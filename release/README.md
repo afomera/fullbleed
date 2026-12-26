@@ -16,18 +16,20 @@ NOTARY_TIMEOUT := 30m
 
 ## Prepare a beta
 
-Keep the short version numeric in `Info.plist` and increment the build once for both Macs. Set `FullBleedPrerelease` to `beta.1`, update the Finder display name and info string, and use the full version (e.g. `0.5.0-beta.1`) in `blood/package.blood`, `blood/mcp.blood` and the notes filename. For stable builds remove all three beta-specific plist entries and the version suffix, then increment the build.
+Keep the short version numeric in `Info.plist` and increment the build once for both Macs. Set `FullBleedPrerelease` to the next beta (e.g. `beta.2`), update the Finder display name and info string, and use the full version (e.g. `0.5.0-beta.2`) in `blood/package.blood`, `blood/mcp.blood` and the notes filename. For stable builds remove all three beta-specific plist entries and the version suffix, then increment the build.
 
 Run the Mac tests and signing steps below. With a beta suffix, staging skips website changes and stable aliases. The website continues to use the version printed on the stable homepage.
 
 On a Debian 13 build host for each Linux architecture, run `make linux-package` with the [Linux prerequisites](../linux/README.md), `patchelf` and `dpkg-deb`. Use the wgpu-native version and SHA-256 checks in `linux/Dockerfile`. The target builds a generic CPU binary, packages the graphics library alongside it, then checks the runtime path and MCP version in both extracted packages. Copy the files from `.build/linux/release/` back to the Mac under `.build/linux/release/` for ARM64 and `.build/linux-amd64/release/` for x86_64.
 
-Run `make beta-assets` to collect the two DMGs, four Linux packages and checksums. This step is local. After approval, push the intended revision and its beta tag, then create a GitHub **pre-release**. For Beta 1 use
+Run `make beta-assets` to collect the two DMGs, four Linux packages and checksums. This step is local. After approval, push the intended revision and its beta tag, then create a GitHub **pre-release** from the repository root using Bash.
 
-```sh
-gh release create v0.5.0-beta.1 --verify-tag --prerelease --latest=false \
-  --title 'FullBleed 0.5.0 Beta 1' --notes-file release/notes/0.5.0-beta.1.md \
-  .build/release/0.5.0-beta.1-11/assets/FullBleed-0.5.0-beta.1-*
+```bash
+source release/version.sh
+read_version Info.plist && [[ -n $channel ]] &&
+  gh release create "v$release_id" --verify-tag --prerelease --latest=false \
+    --title "FullBleed $label" --notes-file "release/notes/$release_id.md" \
+    ".build/release/$release_id-$build/assets/FullBleed-$release_id-"*
 ```
 
 Leave the stable website and latest release unchanged.
