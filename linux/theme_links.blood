@@ -58,7 +58,7 @@ priv fn draw_theme_link(s:Linux,mut v:ui.View<Action>) {
     let pair=s.theme_link.items.len()==2
     let w=std.num.min(v.width()-56.0,if pair {636.0f32} else {458.0f32})
     let x=(v.width()-w)/2.0
-    let y=(v.height()-232.0)/2.0
+    let y=(v.height()-s.frame.height-232.0)/2.0
     let info=if !s.settings.warning.is_empty() {s.settings.warning.clone()}
         else if pair {"Follow your desktop’s light and dark appearance."}
         else {"Your light and dark pair stays saved in Appearance."}

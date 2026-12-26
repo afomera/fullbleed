@@ -27,7 +27,7 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
         s.panes.tracking=false
         return
     }
-    let root=if s.detached=="read" {ui.key("main")} else {ui.key("main").child("body").child("panes")}
+    let root=if s.detached=="read" {ui.key("desktop").child("main")} else {ui.key("desktop").child("main").child("body").child("panes")}
     let id=root.child("preview${s.tabs.id}").child("preview")
     let frame=scene.rect_of(id) ?? return
     let page=scene.rect_of(id.child("page")) ?? return
@@ -60,9 +60,9 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
 priv fn pane_pointer(s:Linux,scene:ui.Scene<Action>,mut win:ui.Window) needs {ui.WindowHost} {
     if s.mode!="split" {return}
     let id=scene.hovered()
-    if s.resizing || id==ui.key("main").child("divider").child("handle") {
+    if s.resizing || id==ui.key("desktop").child("main").child("divider").child("handle") {
         let _=win.set_cursor(if s.settings.prefs.vertical {.ResizeNS} else {.ResizeEW})
-    } else if id==ui.key("main").child("grip").child("handle") {
+    } else if id==ui.key("desktop").child("main").child("grip").child("handle") {
         let _=win.set_cursor(.Pointer)
     }
 }

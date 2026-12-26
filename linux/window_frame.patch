@@ -1,0 +1,95 @@
+diff -U1 -r a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -142,2 +142,4 @@
+     struct zxdg_toplevel_decoration_v1 *deco;
++    bool server_frame, maximized;
++    uint32_t frame_height, frame_buttons, normal_width, normal_height;
+     struct wl_seat       *wl_seat;
+diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -522,2 +522,21 @@
+
++// Blood draws the fallback title bar. Move and resize require the serial
++// from the pointer press, before events cross the application queue.
++uint64_t fb_desktop_frame(uint64_t host, uint64_t height, uint64_t buttons, uint64_t op) {
++    BORROW_SHELL(s, host);
++    if (!s || s->dead || !s->xdg_top || s->server_frame || s->acked_full) return 0;
++    s->frame_height = height;
++    s->frame_buttons = buttons;
++    if (op == 1) xdg_toplevel_set_minimized(s->xdg_top);
++    if (op == 2) {
++        if (s->maximized) xdg_toplevel_unset_maximized(s->xdg_top);
++        else xdg_toplevel_set_maximized(s->xdg_top);
++    }
++    return s->maximized ? 2 : 1;
++}
++static uint32_t fb_edge(LinuxShell *s) {
++    if (!s->frame_height || !s->xdg_top || s->server_frame || s->maximized || s->acked_full) return 0;
++    return (s->ptr_x < 4 ? XDG_TOPLEVEL_RESIZE_EDGE_LEFT : s->ptr_x >= s->w_pt - 4.0 ? XDG_TOPLEVEL_RESIZE_EDGE_RIGHT : 0) |
++           (s->ptr_y < 4 ? XDG_TOPLEVEL_RESIZE_EDGE_TOP : s->ptr_y >= s->h_pt - 4.0 ? XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM : 0);
++}
+ // The compositor accepts only the latest enter serial, even for the default arrow.
+@@ -536,3 +555,11 @@
+     }
+-    wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shapes[kind]);
++    uint32_t edge = fb_edge(s);
++    uint32_t shape = shapes[kind];
++    switch (edge) {
++        case 1: case 2: shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE; break;
++        case 4: case 8: shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE; break;
++        case 5: case 10: shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE; break;
++        case 6: case 9: shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE; break;
++    }
++    wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shape);
+     if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
+@@ -577,2 +604,3 @@
+     LinuxShell *s = d;
++    uint32_t old_edge = fb_edge(s);
+     double us = (double)ui_scale_of(s);
+@@ -580,2 +608,3 @@
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    if (old_edge != fb_edge(s)) apply_cursor(s, s->cur_kind);
+     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+@@ -588,2 +617,14 @@
+     if (button == 0x110u) {
++        if (state == WL_POINTER_BUTTON_STATE_PRESSED && s->wl_seat && s->xdg_top &&
++            s->frame_height && !s->server_frame && !s->acked_full) {
++            uint32_t edge = fb_edge(s);
++            if (edge) {
++                xdg_toplevel_resize(s->xdg_top, s->wl_seat, ser, edge);
++                return;
++            }
++            if (s->ptr_y < s->frame_height && s->ptr_x + s->frame_buttons < s->w_pt) {
++                xdg_toplevel_move(s->xdg_top, s->wl_seat, ser);
++                return;
++            }
++        }
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+@@ -741,5 +782,17 @@
+     const uint32_t *st;
++    bool was_maximized = s->maximized;
++    s->maximized = false;
+     wl_array_for_each(st, states) {
++        if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) s->maximized = true;
+         if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_full = true;
+     }
++    // A zero-sized configure delegates the restored size to the client.
++    // Save surface units so a zoom change while maximized preserves size.
++    if (!was_maximized && s->maximized && !s->acked_full) {
++        s->normal_width = lroundf(s->w_pt * ui_scale_of(s));
++        s->normal_height = lroundf(s->h_pt * ui_scale_of(s));
++    } else if (was_maximized && !s->maximized && !s->pending_full) {
++        if (!w) s->pending_w = s->normal_width;
++        if (!h) s->pending_h = s->normal_height;
++    }
+ }
+@@ -866,3 +919,6 @@
+
+-static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) { (void)d; (void)deco; (void)mode; }
++static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) {
++    (void)deco;
++    ((LinuxShell *)d)->server_frame = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
++}
+ static const struct zxdg_toplevel_decoration_v1_listener deco_l = { .configure = deco_configure };

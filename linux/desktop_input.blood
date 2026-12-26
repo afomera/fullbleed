@@ -1,6 +1,7 @@
 namespace fullbleed
 
 priv extern service DesktopInput {
+    fn frame(handle:u64,height:u64,buttons:u64,op:u64) -> u64 = "fb_desktop_frame"
     fn take(mut bytes:[u8]) -> u64 = "fb_desktop_drop"
 }
 

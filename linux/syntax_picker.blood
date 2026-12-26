@@ -11,7 +11,7 @@ priv struct LanguageMenu {
 }
 
 priv fn language_field() -> ui.Id {
-    ui.key("main").child("languages").child("position").child("picker").child("search")
+    ui.key("desktop").child("main").child("languages").child("position").child("picker").child("search")
 }
 
 priv fn set_language(mut s:Linux,run:u64,key:str) {
@@ -46,7 +46,7 @@ test "choosing a language preserves Unicode, fence length, metadata and undo" {
 priv fn language_action(mut s:Linux,a:Action,scene:ui.Scene<Action>) -> bool {
     if a.op=="languages" && !s.confirm {
         let frame=scene.rect_of(a.anchor) ?? return true
-        s.syntax.menu=LanguageMenu {open:true,run:a.index,x:frame.x,y:frame.y}
+        s.syntax.menu=LanguageMenu {open:true,run:a.index,x:frame.x,y:frame.y-if s.detached=="read" {s.external_frame.height} else {s.frame.height}}
         return true
     }
     if !s.syntax.menu.open {return false}

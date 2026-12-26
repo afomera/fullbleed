@@ -1,0 +1,59 @@
+namespace fullbleed
+
+// Only Wayland surfaces without compositor decorations need these controls.
+// Each window negotiates independently, including after a remap.
+priv struct WindowFrame {
+    state:u64=0
+    height:f32=0.0
+}
+
+priv fn window_frame(win:ui.Window,op:u64) -> WindowFrame needs {DesktopInput} {
+    let state=DesktopInput.frame(win.core.host_handle(),38,106,op)
+    WindowFrame {state,height:if state==0 {0.0} else {38.0}}
+}
+
+priv fn frame_bar(mut v:ui.View<Action>,t:Theme,frame:WindowFrame,title:str,close:str,target:u64) {
+    if frame.state==0 {return}
+    let w=v.width()
+    let h=frame.height
+    let st=v.style(ui.Style {bg:.Some(color(t.bar))})
+    v.stack("titlebar",ui.Box {h:fixed(h),style:st}) {mut v =>
+        let len=std.num.min(w-124.0,v.measure_text(title,ui.Font.sized(13.0,ui.FACE_SEMIBOLD))+2.0)
+        label(mut v,"title",title,std.num.min((w-len)*0.5,w-len-110.0),0.0,len,h,13.0,t.ink,ui.FACE_SEMIBOLD)
+        for i in 0..3 {
+            let st=v.style(ui.Style {radius:14.0,bg:.Some(color(t.panel)),hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.line))})
+            v.stack("control$i",at(w-104.0+34.0*i.to_f32(),5.0,28.0,28.0)) {mut v =>
+                v.stack("button",ui.Box {h:.Fill,style:st}) {mut v =>
+                    v.on_click(Action {op:if i==2 {close.clone()} else {"windowFrame"},target,index:i+1})
+                    let symbol=if i==0 {"minus"} else if i==2 {"xmark"} else if frame.state==2 {"restore"} else {"maximize"}
+                    icon(mut v,"symbol",symbol,7.0,7.0,14.0,t.ink)
+                }
+            }
+        }
+        fill(mut v,"rule",0.0,h-1.0,w,1.0,t.line,0.0)
+    }
+}
+
+priv fn draw(s:Linux,mut v:ui.View<Action>) {
+    v.col("desktop",ui.Box.fill()) {mut v =>
+        frame_bar(mut v,s.palette,s.frame,"FullBleed","quit",0)
+        draw_document(s,mut v)
+    }
+}
+
+priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
+    v.col("desktop",ui.Box.fill()) {mut v =>
+        frame_bar(mut v,s.palette,s.settings.frame,"FullBleed Settings","closeSettings",0)
+        draw_preferences(s,mut v)
+    }
+}
+
+priv fn detached_view(s:Linux,mut v:ui.View<Action>) {
+    v.col("desktop",ui.Box.fill()) {mut v =>
+        if s.external_frame.state!=0 {
+            let pane=if s.detached=="read" {"Preview"} else {"Source"}
+            frame_bar(mut v,s.palette,s.external_frame,"$pane • ${file_name(s.d.path)}","dock",1)
+        }
+        draw_external(s,mut v)
+    }
+}

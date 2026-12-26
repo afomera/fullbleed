@@ -4,7 +4,11 @@
 set -eu
 unset WAYLAND_DISPLAY DISPLAY FULLBLEED_SOCKET
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# D-Bus helpers may finish a cache write as the private session shuts down.
+cleanup() {
+    rm -rf "$tmp" 2>/dev/null || { sleep .5; rm -rf "$tmp"; }
+}
+trap cleanup EXIT
 export HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_RUNTIME_DIR="$tmp"
 export GSK_RENDERER=cairo GTK_A11Y=none
 mkdir -p "$XDG_CONFIG_HOME/fullbleed"
@@ -32,6 +36,40 @@ trap 'kill "$pid" "$compositor" 2>/dev/null || true' EXIT
 timeout 20 sh -c 'until [ -S "$XDG_RUNTIME_DIR/fullbleed/agent.sock" ]; do sleep .1; done'
 sleep 2
 "$app" read | grep -q 'Before.md'
+# Weston leaves decoration to the client. Locate the top right corner
+# independently after each configure, checking the actual surface width
+# as well as the requests. Weston delegates the restore size to the app.
+window_action() {
+    import -window "$host" "$HOME/window.png"
+    convert "$HOME/window.png" -depth 8 rgb:"$HOME/window.rgb"
+    /usr/bin/python3 - "$host" "$(identify -format '%w' "$HOME/window.png")" "$1" <<'PY'
+import pathlib, subprocess, sys
+pixels=(pathlib.Path.home()/'window.rgb').read_bytes()
+width=int(sys.argv[2])
+i=pixels.find(bytes.fromhex('1c1b21')*400)
+assert i>=0, 'Missing title bar'
+y=i//3//width
+row=pixels[y*width*3:(y+1)*width*3]
+left=i//3%width
+right=row.rfind(bytes.fromhex('1c1b21')*12)//3+12
+expected=width if sys.argv[3]=='restore' else 1260
+assert right-left==expected, (sys.argv[3],right-left,expected)
+def mouse(x,y,*args):
+    subprocess.run(['xdotool','mousemove','--window',sys.argv[1],str(x),str(y),'sleep','0.3',*args],check=True)
+if sys.argv[3]=='resize':
+    mouse(right-2,y+250,'mousedown','1','sleep','0.2','mousemove_relative','--','-100','0','sleep','0.2','mouseup','1')
+else:
+    mouse(right-56,y+19,'click','1')
+PY
+    sleep 1
+}
+window_action maximize
+grep -q 'xdg_toplevel.*\.set_maximized(' "$HOME/app.log"
+window_action restore
+grep -q 'xdg_toplevel.*\.unset_maximized(' "$HOME/app.log"
+window_action resize
+grep -q 'xdg_toplevel.*\.resize(' "$HOME/app.log"
+echo 'Wayland maximize, restore and edge resize passed.'
 # GTK provides a real native drag source. The green handle can be anywhere
 # on the desktop because each compositor chooses its own initial placement.
 env -u DISPLAY GDK_BACKEND=wayland /usr/bin/python3 - <<'PY' &

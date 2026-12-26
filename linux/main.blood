@@ -1,6 +1,8 @@
 namespace fullbleed
 
 priv struct Linux {
+    frame:WindowFrame=WindowFrame {}
+    external_frame:WindowFrame=WindowFrame {}
     composition:Composition=Composition {}
     note:NoteTip=NoteTip {}
     theme_link:ThemeLink=ThemeLink {}
@@ -304,9 +306,14 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
         let vp=scene.vp()
+        let frame=window_frame(win,0)
+        if s.frame.state!=frame.state {scene.invalidate()}
+        s.frame=frame
+        vp.h-=s.frame.height
         let changes=std.mem.take(mut s.settings.pending)
         for a in changes {
             if !s.settings.open {break}
+            if a.op=="windowFrame" {let _=window_frame(preferences,a.index);continue}
             preference_event(mut s,a,preferences)
         }
         if !changes.is_empty() {scene.invalidate();secondary.invalidate()}
@@ -337,6 +344,11 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         }
         let batch=std.mem.take(mut s.pending)
         for a in batch {
+            if a.op=="windowFrame" {
+                if a.target==0 {let _=window_frame(win,a.index)}
+                else if pane.is_open() {let _=window_frame(pane,a.index)}
+                continue
+            }
             let previous_rev=s.d.doc.rev()
             let consumed=if s.detached=="read" {language_action(mut s,a,secondary)} else {language_action(mut s,a,scene)}
             if !consumed && !dispatch(mut s,a,win) {return 0}
@@ -350,7 +362,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             if s.starting && (s.sidebar || !s.d.untitled || !s.d.status.is_empty()) {s.starting=false;tab_title(s,win)}
             if !s.starting && !s.logo.is_none() {win.release_image(s.logo);s.logo=ui.ImageId.none()}
             if a.op=="styleFolder" && s.popup.kind=="folder" {
-                if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0}
+                if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0-s.frame.height}
             }
             focus=true
             let reveal=!s.tabs.switched && !a.op.starts_with("scroll") && a.op!="release" && !a.op.starts_with("pane") && !a.op.starts_with("drop") && a.op!="swap"
@@ -375,8 +387,8 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         if focus && !s.starting && s.popup.kind!="folder" {
             let id=if s.syntax.menu.open {language_field()}
                 else if s.tool=="find" {linux_find_field(s.find)}
-                else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" || s.tool=="export" || s.tool=="print" {ui.key("main").child("tools").child("bar").child("query")}
-                else {ui.key("main").child("body").child("panes").child("source")}
+                else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" || s.tool=="export" || s.tool=="print" {ui.key("desktop").child("main").child("tools").child("bar").child("query")}
+                else {ui.key("desktop").child("main").child("body").child("panes").child("source")}
             scene.input_with(mut s,.Focus {id},draw,queue)
             if s.tool=="find" && s.find.bar.focus {
                 scene.input_with(mut s,.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}},draw,queue)
@@ -396,6 +408,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
                 if prior_top!=s.top {scene.invalidate()}
             }
             let outside=secondary.vp()
+            outside.h-=s.external_frame.height
             if s.pane_w!=outside.w || s.pane_h!=outside.h {
                 s.pane_w=outside.w
                 s.pane_h=outside.h

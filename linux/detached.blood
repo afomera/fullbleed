@@ -19,9 +19,9 @@ priv fn external_picker(s:Linux) -> bool {
     if s.syntax.menu.run==std.u64.MAX {s.detached=="write"} else {s.detached=="read"}
 }
 
-priv fn detached_view(s:Linux,mut v:ui.View<Action>) {
+priv fn draw_external(s:Linux,mut v:ui.View<Action>) {
     let w=v.width()
-    let h=v.height()
+    let h=v.height()-s.external_frame.height
     let t=s.palette
     v.stack("main",ui.Box.fill()) {mut v =>
         if s.confirm {
@@ -41,8 +41,11 @@ priv fn detached_view(s:Linux,mut v:ui.View<Action>) {
     }
 }
 
-priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {ui.WindowHost} {
+priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {ui.WindowHost,DesktopInput} {
     if !pane.is_open() {return}
+    let frame=window_frame(pane,0)
+    if frame.state!=s.external_frame.state {scene.invalidate()}
+    s.external_frame=frame
     if redraw {
         let name=if s.detached=="read" {"Preview"} else {"Source"}
         let _=pane.set_title("$name • ${file_name(s.d.path)}")
@@ -51,7 +54,7 @@ priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>
     let kind=scene.step_host_with(s,mut pane,detached_view)
     if redraw && !s.confirm {
         if external_picker(s) && s.syntax.menu.open {scene.input_with(mut s,.Focus {id:language_field()},detached_view,queue)}
-        else if s.detached=="write" {scene.input_with(mut s,.Focus {id:ui.key("main").child("source")},detached_view,queue)}
+        else if s.detached=="write" {scene.input_with(mut s,.Focus {id:ui.key("desktop").child("main").child("source")},detached_view,queue)}
     }
     let active=scene.wants_frame()
     if !(kind is .Idle) || pane.has_pending_submit() || (!active && (pane.core.last_present_flags & 1u64)!=0) {
@@ -107,6 +110,6 @@ priv fn prepare_detached(mut s:Linux,mut win:ui.Window,mut pane:ui.Window,mut sc
     }
     let vp=scene.vp()
     s.pane_w=vp.w
-    s.pane_h=vp.h
+    s.pane_h=vp.h-s.external_frame.height
     true
 }

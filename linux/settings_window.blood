@@ -34,7 +34,7 @@ priv fn preference_event(mut s:Linux,a:Action,win:ui.Window) needs {ui.WindowHos
     let _=settings_action(mut s,a)
 }
 
-priv fn preferences_frame(mut s:Linux,mut win:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {ui.WindowHost} {
+priv fn preferences_frame(mut s:Linux,mut win:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {ui.WindowHost,DesktopInput} {
     if !s.settings.open {
         if win.is_open() {win.close()}
         return
@@ -55,10 +55,12 @@ priv fn preferences_frame(mut s:Linux,mut win:ui.Window,mut scene:ui.Scene<Actio
         win.set_visible(true)
     }
     s.settings.raise_window=false
-    if redraw {scene.invalidate()}
+    let frame=window_frame(win,0)
+    if redraw || frame.state!=s.settings.frame.state {scene.invalidate()}
+    s.settings.frame=frame
     let kind=scene.step_host_with(s,mut win,draw_settings)
     if s.settings.focus_filter {
-        scene.input_with(mut s,.Focus {id:ui.key("settings").child("search").child("filter")},draw_settings,queue_preferences)
+        scene.input_with(mut s,.Focus {id:ui.key("desktop").child("settings").child("search").child("filter")},draw_settings,queue_preferences)
         s.settings.focus_filter=false
     }
     let active=scene.wants_frame()

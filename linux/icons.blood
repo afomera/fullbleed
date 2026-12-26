@@ -59,6 +59,13 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
     } else if sym=="plus" {
         stroke(mut c,[2.0,8.0,14.0,8.0],st)
         stroke(mut c,[8.0,2.0,8.0,14.0],st)
+    } else if sym=="minus" {
+        stroke(mut c,[2.5,8.0,12.5,8.0],st)
+    } else if sym=="maximize" {
+        stroke(mut c,[2.5,2.5,12.5,2.5,12.5,12.5,2.5,12.5,2.5,2.5],st)
+    } else if sym=="restore" {
+        stroke(mut c,[2.0,5.0,10.0,5.0,10.0,13.0,2.0,13.0,2.0,5.0],st)
+        stroke(mut c,[5.0,4.0,5.0,2.0,13.0,2.0,13.0,10.0,11.0,10.0],st)
     } else if sym=="xmark" {
         stroke(mut c,[1.5,1.5,9.5,9.5],st)
         stroke(mut c,[1.5,9.5,9.5,1.5],st)

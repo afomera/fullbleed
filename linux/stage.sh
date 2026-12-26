@@ -52,7 +52,8 @@ END
 
 # Keep desktop input support local to the generated 0.0.23 host.
 if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock staged.lock ||
-   ! cmp -s ../../../linux/desktop_input.patch staged.patch; then
+   ! cmp -s ../../../linux/desktop_input.patch staged.patch ||
+   ! cmp -s ../../../linux/window_frame.patch staged.frame; then
     rm -rf pkg
     awk -F'"' '/hash: "blake3:/ {sub(/^blake3:/,"",$2); hash=$2} /path: "pkg\// {print hash,$2}' ../fetch/package.lock |
     while read -r hash dir; do
@@ -69,6 +70,8 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     rm -f pkg/ui/slab_motion_tests.blood pkg/ui/phase0_contract_tests.blood
     rm -f pkg/regex/fast_lit_tests.blood pkg/regex/regex_teddy_tests.blood
     (cd ../../.. && git apply --directory=.build/linux/native linux/desktop_input.patch)
+    (cd ../../.. && git apply --directory=.build/linux/native linux/window_frame.patch)
+    cp ../../../linux/window_frame.patch staged.frame
     cp ../../../linux/desktop_input.patch staged.patch
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace

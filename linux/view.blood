@@ -122,11 +122,11 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
     fill(mut v,"toolsRule",left,toolbar_bottom(s)+44.0,w,1.0,t.line,0.0)
 }
 
-priv fn draw(s:Linux,mut v:ui.View<Action>) {
+priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
     if !s.theme_link.items.is_empty() {draw_theme_link(s,mut v);return}
     let t=s.palette
     let w=v.width()
-    let h=v.height()
+    let h=v.height()-s.frame.height
     if s.starting {
         settings_shortcuts(mut v,s)
         v.key(.Enter,ui.Mods {},Action {op:"new"})

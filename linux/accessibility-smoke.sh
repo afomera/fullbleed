@@ -2,7 +2,11 @@
 # A real AT-SPI session scoped to a disposable desktop and document.
 set -eu
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# D-Bus helpers may finish a cache write as the private session shuts down.
+cleanup() {
+    rm -rf "$tmp" 2>/dev/null || { sleep .5; rm -rf "$tmp"; }
+}
+trap cleanup EXIT
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config"
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS NO_AT_BRIDGE
 printf '# Café 🩸\n\nSecond line\n' > "$tmp/Screen reader.md"
@@ -62,9 +66,16 @@ subprocess.run(['xdotool','windowfocus','--sync',w],check=True)
 wait(lambda: document.name=='General settings')
 invoke('Show Editor')
 wait(lambda: document.name=='Editor settings')
+label='Show line numbers in Source'
+wait(lambda: label+' on' in text.getText(0,-1))
+invoke('Toggle '+label)
+wait(lambda: label+' off' in text.getText(0,-1))
 invoke('Close settings')
 wait(lambda: 'Visual' in document.name)
 assert (pathlib.Path.home()/'Screen reader.md').read_text()==body
-print('AT-SPI discovery, Unicode caret, selection, edit events, settings and action routing passed.')
+subprocess.run(['gdbus','call','--session','--dest','org.a11y.Bus','--object-path','/org/a11y/bus',
+                '--method','org.freedesktop.DBus.Properties.Set','org.a11y.Status','IsEnabled','<false>'],check=True)
+wait(lambda: text.characterCount==0 and document.queryAction().nActions==0)
+print('AT-SPI discovery, Unicode caret, selection, edit events, setting changes and deactivation passed.')
 PY
 SESSION

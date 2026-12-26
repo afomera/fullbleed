@@ -10,7 +10,7 @@ priv struct LinuxFind {
 }
 
 priv fn linux_find_field(f:LinuxFind) -> ui.Id {
-    ui.key("main").child("find").child(if f.replacement {"replacement"} else {"query"}).child("field")
+    ui.key("desktop").child("main").child("find").child(if f.replacement {"replacement"} else {"query"}).child("field")
 }
 
 priv fn linux_find_input(mut s:Linux,a:Action) {

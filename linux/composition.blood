@@ -26,7 +26,7 @@ priv fn composition_action(mut s:Linux,a:Action) -> bool {
 // Native fields (Find, language picker, paths) own their own cursor.
 priv fn sync_composition(s:Linux,mut win:ui.Window,scene:ui.Scene<Action>,detached:bool) needs {ui.WindowHost} {
     if win.core.ime_cursor.active!=0 {return}
-    let root=ui.key("main")
+    let root=ui.key("desktop").child("main")
     let id=if detached {root.child("source")} else {root.child("body").child("panes").child("source")}
     let next=ui.ImeCursor.inactive()
     if scene.focused()==id && !s.confirm && s.pictures.zoom.is_empty() {

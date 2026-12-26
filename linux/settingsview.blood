@@ -186,9 +186,9 @@ priv fn linux_builder(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32) {
     }
 }
 
-priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
+priv fn draw_preferences(s:Linux,mut v:ui.View<Action>) {
     let w=v.width()
-    let h=v.height()
+    let h=v.height()-s.settings.frame.height
     let side=settings_side(w)
     let area=w-side
     let width=form_width(w)
