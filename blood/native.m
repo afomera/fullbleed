@@ -34,6 +34,14 @@ extern void fullbleed_redraw(bool);
 static NSString *copied;
 extern void fullbleed_text_layer(id);
 static NSPanel *imagePanel;
+extern void fullbleed_copy_picture(NSImage *,NSPasteboard *);
+@interface PicturePanel : NSPanel @end
+@implementation PicturePanel
+- (void)copy:(id)sender {
+    NSImageView *view=[(NSScrollView *)self.contentView documentView];
+    if(view.image)fullbleed_copy_picture(view.image,NSPasteboard.generalPasteboard);
+}
+@end
 void fullbleed_keep_panel(NSPanel *panel){imagePanel=panel;}
 static NSCache *syntaxCache;
 extern Key fullbleed_line_at(const Key *,size_t,Key);
@@ -47,7 +55,18 @@ extern void fullbleed_track_view(id,bool);
 extern bool fullbleed_pointer(id,id,bool,bool);
 extern bool fullbleed_cell_return(id);
 extern bool fullbleed_source_return(id,bool,const Key *,size_t);
+extern bool fullbleed_rich_type(NSPasteboard *);
+extern bool fullbleed_rich_paste(id,NSPasteboard *,const Key *,size_t,const Key *,size_t);
 @implementation NativeText
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+    if(item.action==@selector(paste:) && self.editable && fullbleed_rich_type(NSPasteboard.generalPasteboard))return YES;
+    return [super validateUserInterfaceItem:item];
+}
+- (void)paste:(id)sender {
+    if(self.editable && self.selectedRanges.count==1 && fullbleed_rich_paste(self,NSPasteboard.generalPasteboard,DISPLAY_SPANS))return;
+    [super paste:sender];
+}
+- (void)pasteAsPlainText:(id)sender {[super paste:sender];}
 - (BOOL)wantsUpdateLayer {return YES;}
 - (void)updateLayer {fullbleed_text_layer(self);}
 // NSTextView accepts file URLs as text. Route file drags to Open and keep

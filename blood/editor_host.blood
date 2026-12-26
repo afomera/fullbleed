@@ -15,7 +15,7 @@ priv extern service EditorHost {
     @objc_class("NSUndoManager") fn managers() -> Cocoa
     @objc("setGroupsByEvent:") fn group(manager:Cocoa,yes:bool)
     @objc("setLevelsOfUndo:") fn depth(manager:Cocoa,n:u64)
-    @objc_class("NSPanel") fn panels() -> Cocoa
+    @objc_class("PicturePanel") fn panels() -> Cocoa
     @objc("initWithContentRect:styleMask:backing:defer:") fn panel(obj:Cocoa,move rect:CocoaRect,mask:u64,backing:u64,wait:bool) -> Cocoa
     @objc("setReleasedWhenClosed:") fn release_on_close(window:Cocoa,yes:bool)
     @objc("center") fn center(window:Cocoa)

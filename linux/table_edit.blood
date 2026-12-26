@@ -15,10 +15,6 @@ priv fn adjacent_cell(layout:VisualState,index:u64,reverse:bool) -> u64 {
     next
 }
 
-priv fn cell_text(text:str) -> str {
-    text.replace("\r\n","\n").replace("\r","\n").replace("\n","<br>").replace("|","\\|")
-}
-
 // A missing cell gets real delimiters on the first edit, in the same
 // undo transaction. Clicking or tabbing through a short row is read-only.
 priv fn insert_cell_text(mut d:Draft,missing:u64,text:str) {

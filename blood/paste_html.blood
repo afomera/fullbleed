@@ -1,5 +1,7 @@
 namespace fullbleed
 
+priv const paste_html_limit:u64=1024*1024
+
 // Clipboard fragments are untrusted. Interpret a small set of semantic
 // elements, never load resources, and fall back to plain text on bad input.
 priv fn paste_entity(key:str) -> str {
@@ -214,7 +216,7 @@ priv fn paste_nodes(source:str,mut pos:u64,parent:str,depth:u64,raw:bool) -> Opt
 }
 
 priv fn paste_markdown(html:str) -> str {
-    if html.len()>1048576 {return ""}
+    if html.len()>paste_html_limit {return ""}
     let end=html.len()
     while end>0 && html.byte(end-1)==0 {end-=1}
     let source=html[0..end].clone()

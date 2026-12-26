@@ -33,6 +33,7 @@ priv fn application_menu() -> ui.Menu<str> {
         sub.item("Cut","cut");sub.key(ui.cmd("x"))
         sub.item("Copy","copy");sub.key(ui.cmd("c"))
         sub.item("Paste","paste");sub.key(ui.cmd("v"))
+        sub.item("Paste as Plain Text","pastePlain");sub.key(ui.cmd_shift("v"))
         sub.item("Select All","selectAll");sub.key(ui.cmd("a"))
     }
     m.menu("Format") {mut sub =>

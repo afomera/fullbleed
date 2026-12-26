@@ -148,12 +148,7 @@ priv fn export_write(path:str,bytes:[u8],replace:bool) -> bool needs {std.sys.Fs
         std.sys.Fs.write_atomic(path,bytes) ?? return false
         return true
     }
-    let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384u32) ?? return false
-    let written=try std.sys.Fs.write_all(fd,bytes)
-    let closed=try std.sys.Fs.close(move fd)
-    if written.is_ok() && closed.is_ok() {return true}
-    let _=try std.sys.Fs.remove(path)
-    false
+    write_new_file(path,bytes)
 }
 
 priv fn linux_pdf(html:str) -> Option<Vec<u8>> needs {std.sys.Process,std.sys.Fs} {

@@ -81,7 +81,7 @@ priv fn decode_image(data:Cocoa) -> Cocoa needs {Pictures,Foundation} {
     let source=Pictures.source(data,0)
     if source==0 {return Cocoa {}}
     defer Pictures.release(source)
-    if !image_type(cocoa_text(Cocoa {raw:Pictures.uti(source)})) {return Cocoa {}}
+    if image_extension(cocoa_text(Cocoa {raw:Pictures.uti(source)})).is_empty() {return Cocoa {}}
     let cg=Pictures.thumbnail(source,0,Pictures.options(4096))
     if cg==0 {return Cocoa {}}
     defer Pictures.release(cg)
@@ -265,7 +265,7 @@ test "reject unsupported image content and oversized transfers even after redire
     assert !image_response(302,0) && !image_response(404,10) && !image_response(200,25165825)
     assert image_chunk(image_bytes-1,1) && !image_chunk(image_bytes-1,2)
     assert !image_chunk(image_bytes+1,0)
-    assert image_type("public.jpeg") && !image_type("com.adobe.pdf")
+    assert image_extension("public.jpeg")=="jpg" && image_extension("com.adobe.pdf").is_empty()
 }
 
 test "ImageIO decodes a PNG and rejects malformed data through the Cocoa bridge" {

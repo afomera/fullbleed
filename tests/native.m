@@ -1,4 +1,5 @@
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 #include "controls.m"
 static Key testHost;
 static BOOL resizedBeforeShow;
@@ -173,7 +174,15 @@ static void smoke(int step){
     NSTextField *statistics=sessionState[@"statistics"];
     static NSString *original;
     static NSSize size;
-    if(!step && getenv("FULLBLEED_DROP_TEST"))step=499;
+    static NSPasteboard *board;
+    if(!step && getenv("FULLBLEED_PASTE_TEST")){
+        // Isolate both our responder actions and AppKit's plain-text fallback.
+        board=[NSPasteboard pasteboardWithUniqueName];
+        method_setImplementation(class_getClassMethod(NSPasteboard.class,@selector(generalPasteboard)),
+            imp_implementationWithBlock(^NSPasteboard *(id cls){return board;}));
+        ACT(@"split");step=599;
+    }
+    else if(!step && getenv("FULLBLEED_DROP_TEST"))step=499;
     else if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
     else if(!step && getenv("FULLBLEED_CALLOUT_TEST")){ACT(@"newTab");step=61;}
     else if(!step && getenv("FULLBLEED_TABLE_TEST"))step=359;
@@ -189,6 +198,96 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_SIDEBAR_TEST"))step=94;
     else if(!step && getenv("FULLBLEED_RESIZE_TEST"))step=83;
     else switch(step){
+        case 600:
+            original=@"---\ntitle: note\n---\n\n# Clipboard\n\n🩸 Replace\n\n~~~txt\nliteral\n~~~\n\n| Notes |\n| --- |\n| cell |\n\nPicture";
+            insertAt(NSMakeRange(0,s.length),original);break;
+        case 601:
+            [board clearContents];
+            [board setString:@"plain" forType:NSPasteboardTypeString];
+            [board setString:@"<b>Bold</b> &amp; <a href='https://example.org'>linked</a><script>no</script>" forType:NSPasteboardTypeHTML];
+            sourceText.selectedRange=[s rangeOfString:@"Replace"];
+            [sourceText paste:nil];break;
+        case 602:
+            CHECK([s containsString:@"🩸 **Bold** & [linked](https://example.org)\n"],"rich paste replaces selected source");
+            ACT(@"undo");break;
+        case 603:
+            CHECK([s isEqual:original],"one-step undo");
+            sourceText.selectedRange=[s rangeOfString:@"note"];
+            [sourceText paste:nil];break;
+        case 604:
+            CHECK([s containsString:@"title: plain"],"literal YAML");
+            sourceText.selectedRange=[s rangeOfString:@"literal"];
+            [sourceText paste:nil];break;
+        case 605:{
+            CHECK([s containsString:@"~~~txt\nplain\n~~~"],"literal fenced code");
+            NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:@"Paste as Plain Text" action:@selector(pasteAsPlainText:) keyEquivalent:@"V"];
+            CHECK([sourceText validateUserInterfaceItem:item],"Paste as Plain Text enabled");
+            sourceText.selectedRange=[s rangeOfString:@"Replace"];
+            [sourceText pasteAsPlainText:nil];break;
+        }
+        case 606:
+            CHECK([s containsString:@"🩸 plain"],"force plain text");
+            ACT(@"visual");break;
+        case 607:
+            // Pick a prose range, avoiding identical text inside the code block.
+            pageText.selectedRange=NSMakeRange(NSMaxRange([pageText.string rangeOfString:@"🩸 "]),5);
+            [pageText paste:nil];break;
+        case 608:
+            CHECK([s containsString:@"🩸 **Bold** & [linked](https://example.org)"],"visual rich paste");
+            [board clearContents];
+            [board setString:@"<strong>One</strong><br>Two | Three" forType:NSPasteboardTypeHTML];
+            pageText.selectedRange=[pageText.string rangeOfString:@"cell"];
+            [pageText paste:nil];break;
+        case 609:{
+            CHECK([s containsString:@"**One**<br>Two \\| Three"],"visual table stays intact");
+            [board clearContents];
+            NSData *png=[NSData dataWithContentsOfFile:[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"local.png"]];
+            CHECK([board setData:png forType:NSPasteboardTypePNG],"image board");
+            NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+            CHECK([pageText validateUserInterfaceItem:item],"image-only Paste enabled");
+            pageText.selectedRange=[pageText.string rangeOfString:@"Picture"];
+            [pageText paste:nil];break;
+        }
+        case 610:{
+            CHECK([s containsString:@"![Pasted image](pasted-"] && [s hasSuffix:@".png)"],"visual image");
+            NSUInteger last=pageText.string.length-1;
+            while(last && ![pageText.textStorage attribute:NSAttachmentAttributeName atIndex:last effectiveRange:nil])last--;
+            CHECK(last>0,"image rendered");
+            [board clearContents];
+            NSImage *image=[[NSImage alloc] initWithContentsOfFile:[pathForImages.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"local.png"]];
+            PicturePanel *panel=[PicturePanel new];
+            NSScrollView *scroll=[NSScrollView new];
+            scroll.documentView=[NSImageView imageViewWithImage:image];
+            panel.contentView=scroll;
+            CHECK([panel tryToPerform:@selector(copy:) with:nil],"zoom window routes copy");
+            CHECK([[NSImage alloc] initWithData:[board dataForType:NSPasteboardTypePNG]],"copy zoomed PNG");
+            [board clearContents];
+            [board setData:image.TIFFRepresentation forType:NSPasteboardTypeTIFF];
+            ACT(@"undo");ACT(@"split");break;
+        }
+        case 611:
+            CHECK([s hasSuffix:@"Picture"],"undo image");
+            sourceText.selectedRange=[s rangeOfString:@"Picture"];
+            [sourceText paste:nil];break;
+        case 612:
+            CHECK([s hasSuffix:@".png)"],"TIFF converted to PNG");
+            SHOT("clipboard");break;
+        case 613:
+            ACT(@"undo");break;
+        case 614:
+            CHECK([s hasSuffix:@"Picture"],"undo TIFF");
+            ACT(@"redo");break;
+        case 615:
+            CHECK([s hasSuffix:@".png)"],"redo uses the saved image");
+            [board clearContents];
+            [board setString:@"fallback" forType:NSPasteboardTypeString];
+            [board setString:@"<!--incomplete" forType:NSPasteboardTypeHTML];
+            sourceText.selectedRange=[s rangeOfString:@"Clipboard"];
+            [sourceText paste:nil];break;
+        case 616:
+            CHECK([s containsString:@"# fallback"],"broken HTML uses plain text");
+            [board releaseGlobally];
+            fprintf(stderr,"TEST PASS\n");return;
         case 500:{
             CHECK([mode isEqual:@"start"],"start screen before drop");
             id dest=window.delegate;

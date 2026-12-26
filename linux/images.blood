@@ -34,13 +34,6 @@ priv struct LinuxPictures {
     cancelled:Vec<u64> =[]
 }
 
-priv fn url_digit(c:u8) -> u8 {
-    if c>=48 && c<=57 {return c-48}
-    if c>=65 && c<=70 {return c-55}
-    if c>=97 && c<=102 {return c-87}
-    255
-}
-
 priv fn unescape_path(src:str) -> str {
     if !src.contains("%") {return src.clone()}
     let bytes:Vec<u8> =[]
@@ -66,11 +59,6 @@ priv fn picture_file(src:str,path:str,home:str) -> str {
     if file.starts_with("~/") && !home.is_empty() {let tail=file[2..file.len()].clone();return image_path(std.path.join(home,tail),path)}
     if file.starts_with("~") {return ""}
     image_path(file,path)
-}
-
-priv fn remote_source(src:str) -> bool {
-    let url=std.text.ascii_lower_str(src)
-    url.starts_with("https://") || url.starts_with("http://")
 }
 
 priv fn start_picture(item:Picture,path:str,home:str,t:Theme) -> u64 needs {PictureHost,std.sys.Fs} {

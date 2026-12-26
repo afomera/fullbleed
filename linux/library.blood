@@ -104,25 +104,6 @@ priv fn add_location(mut s:Linux,path:str) needs {std.sys.Fs} {
 
 // FileManager1 expects an array of URIs in GVariant syntax. Encode every
 // non-path byte, including quotes, before passing it as a single argument.
-priv fn location_uri(path:str) -> str {
-    let uri="file://"
-    let digits="0123456789ABCDEF"
-    for i in 0..path.len() {
-        let b=path.byte(i)
-        if (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) ||
-            b==47 || b==45 || b==46 || b==95 || b==126 {
-            uri.push(path[i..i+1])
-        } else {
-            let hi=b.to_u64()/16
-            let lo=b.to_u64()%16
-            uri.push("%")
-            uri.push(digits[hi..hi+1])
-            uri.push(digits[lo..lo+1])
-        }
-    }
-    move uri
-}
-
 priv fn reveal_location(path:str) -> bool needs {std.sys.Process} {
     if !path.starts_with("/") {return false}
     let cmd=std.sys.command("gdbus")

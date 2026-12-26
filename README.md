@@ -47,6 +47,14 @@ Add folders to Locations in the left sidebar. Customize a folder’s icon and co
 
 Open and save UTF-8 files. Save checks for changes on disk and uses atomic writes. The preview works offline. Use absolute image paths or paths relative to the saved document. Remote images load automatically. Turn off **Settings → General → Load remote images automatically** to load each image only when you click its placeholder. Click a loaded image to zoom.
 
+### Pasting text and images
+
+In Source or Visual, **⌘V** converts copied HTML into editable Markdown, including headings, emphasis, links, lists, quotes, code, and simple tables. HTML images contribute their alt text only. Use **⇧⌘V** to paste plain text. FullBleed automatically uses plain text in fenced code and YAML frontmatter.
+
+Paste a screenshot or copied image with **⌘V**. FullBleed saves it next to the Markdown file and inserts a relative link. Untitled drafts use a file link in `~/Pictures/FullBleed` so the image still works when you save the document elsewhere. Undo removes the link and keeps the file for redo. To copy an image as PNG, click to enlarge it and press **⌘C**.
+
+The clipboard accepts up to 1 MiB of UTF-8 HTML and 24 MiB per image, up to 32 megapixels. On macOS, TIFF screenshots are converted to PNG.
+
 ## Settings
 
 Press ⌘, to open Settings. Choose a category in the sidebar or use the toolbar arrows to go back and forward. In Shortcuts, press ⌘F to filter commands. The selected page scrolls independently when the window is short.

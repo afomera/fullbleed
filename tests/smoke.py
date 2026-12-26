@@ -164,6 +164,12 @@ def run():
                                 assert float(contrast)>.3, f"missing toolbar actions in {name}"
                             done.add(line)
                     if 'TEST PASS' in text:
+                        if os.getenv('FULLBLEED_PASTE_TEST'):
+                            images=[p.read_bytes() for p in root.glob('pasted-*.png')]
+                            assert len(images)==2 and (root/'local.png').read_bytes() in images
+                            assert all(data.startswith(b'\x89PNG\r\n\x1a\n') for data in images)
+                            print('PASS — Mac clipboard, rich HTML, literal text, tables, images and undo')
+                            return
                         if os.getenv('FULLBLEED_DROP_TEST'):
                             assert (root/'Three.mkd').read_text()=='# Three\n'
                             print('PASS — file drops, tabs and unsaved edits')

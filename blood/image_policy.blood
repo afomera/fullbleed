@@ -13,13 +13,11 @@ priv fn image_chunk(received:u64,incoming:u64) -> bool {
     received<=image_bytes && incoming<=image_bytes-received
 }
 
-priv fn image_type(raw:[u8]) -> bool {
-    let uti=std.text.from_utf8_slice(raw) ?? return false
+priv fn image_extension(uti:str) -> str {
     match uti {
-        "public.png" | "public.jpeg" | "org.webmproject.webp" | "public.webp" |
-        "com.compuserve.gif" | "public.avif" | "public.heic" | "public.heif" |
-        "public.tiff" | "com.microsoft.bmp" => true
-        _ => false
+        "public.png"=>"png","public.jpeg"=>"jpg","org.webmproject.webp"|"public.webp"=>"webp",
+        "com.compuserve.gif"=>"gif","com.microsoft.bmp"=>"bmp","public.avif"=>"avif",
+        "public.heic"=>"heic","public.heif"=>"heif","public.tiff"=>"tiff",_=>""
     }
 }
 

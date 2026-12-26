@@ -1,0 +1,126 @@
+namespace fullbleed
+
+priv extern service Pasteboard {
+    fn properties(source:u64,index:u64,options:u64) -> u64 = "CGImageSourceCopyPropertiesAtIndex"
+    @objc("availableTypeFromArray:") fn available(board:Cocoa,types:Cocoa) -> Option<Cocoa>
+    @objc("dataForType:") fn data(board:Cocoa,kind:Cocoa) -> Option<Cocoa>
+    @objc("getBytes:length:") fn read(data:Cocoa,@ptr mut output:[u8],size:u64)
+    @objc("setData:forType:") fn put(board:Cocoa,data:Cocoa,kind:Cocoa) -> bool
+    @objc("CGImageForProposedRect:context:hints:") fn cg(image:Cocoa,rect:u64,ctx:u64,hints:u64) -> u64
+    @objc("initWithCGImage:") fn bitmap(rep:Cocoa,image:u64) -> Option<Cocoa>
+    @objc("representationUsingType:properties:") fn encode(rep:Cocoa,kind:u64,props:Cocoa) -> Option<Cocoa>
+}
+
+priv fn rich_type(board:Cocoa) -> Option<Cocoa> needs {Pasteboard,Foundation} {
+    // Ask for the original encoded image before AppKit's TIFF fallback.
+    let types=Foundation.empty_array(Foundation.list_class())
+    for name in ["public.png","public.jpeg","com.compuserve.gif","org.webmproject.webp","public.webp",
+                 "com.microsoft.bmp","public.avif","public.heic","public.heif","public.tiff","public.html"] {
+        Foundation.append(types,ns(name))
+    }
+    Pasteboard.available(board,types)
+}
+
+@export("fullbleed_rich_type")
+pub fn rich_available(board:Cocoa) -> bool {
+    provide {Pasteboard,Foundation} {rich_type(board).is_some()}
+}
+
+priv fn png_data(cg:u64) -> Option<Cocoa> needs {Pasteboard,Bitmap,Foundation,EditorKit} {
+    if cg==0 {return .None}
+    let rep=Foundation.pool(Pasteboard.bitmap(Foundation.alloc(Bitmap.rep()),cg) ?? return .None)
+    // NSBitmapImageFileTypePNG
+    Pasteboard.encode(rep,4,EditorKit.dict(EditorKit.dict_class()))
+}
+
+@export("fullbleed_copy_picture")
+pub fn copy_picture(image:Cocoa,board:Cocoa) {
+    provide {Pasteboard,Bitmap,Foundation,EditorKit} {
+        let png=png_data(Pasteboard.cg(image,0,0,0)) ?? return
+        Foundation.clear(board)
+        let _=Pasteboard.put(board,png,ns("public.png"))
+    }
+}
+
+priv fn pasted_picture(data:Cocoa,document:str) -> Option<str> needs {
+        Pasteboard,Bitmap,Foundation,EditorKit,Pictures,Lifecycle,std.sys.Fs} {
+    if Pictures.length(data)==0 || Pictures.length(data)>image_bytes {return .None}
+    let source=Pictures.source(data,0)
+    if source==0 {return .None}
+    defer Pictures.release(source)
+    // Trust ImageIO's detected format, never the advertised pasteboard type.
+    let ext=image_extension(cocoa_text(Cocoa {raw:Pictures.uti(source)}))
+    if ext.is_empty() {return .None}
+    let props=Pasteboard.properties(source,0,0)
+    if props==0 {return .None}
+    defer Pictures.release(props)
+    let width=EditorKit.number(Foundation.get(Cocoa {raw:props},ns("PixelWidth")) ?? return .None)
+    let height=EditorKit.number(Foundation.get(Cocoa {raw:props},ns("PixelHeight")) ?? return .None)
+    if width==0 || height==0 || width>32768 || height>32768 || width*height>32000000 {return .None}
+    // A small decode verifies encoded files. For clipboard TIFF, apply
+    // orientation and retain the original dimensions when exporting PNG.
+    let tiff=ext=="tiff"
+    let cg=Pictures.thumbnail(source,0,Pictures.options(if tiff {std.num.max(width,height)} else {64}))
+    if cg==0 {return .None}
+    defer Pictures.release(cg)
+    let payload=if tiff {png_data(cg) ?? return .None} else {data}
+    let n=Pictures.length(payload)
+    if n==0 || n>image_bytes {return .None}
+    let bytes:Vec<u8> =Vec.filled(n,0)
+    Pasteboard.read(payload,mut bytes,n)
+    save_pasted_image(document,cocoa_text(Lifecycle.home()),bytes,if tiff {"png"} else {ext})
+}
+
+// Returning false leaves ordinary text, IME composition and literal regions
+// to NSTextView. Check the insertion range before creating an attachment.
+@export("fullbleed_rich_paste")
+pub fn rich_paste(view:Cocoa,board:Cocoa,spans:[u64],fences:[u64]) -> bool {
+    provide {Mac,Foundation,EditorKit,Canvas,Pasteboard,Pictures,Bitmap,Lifecycle,std.sys.SystemFs} {
+        let kind=rich_type(board) ?? return false
+        let e=Mac.views()
+        let page=view.raw==e.preview.raw
+        if e.updating || e.start || e.tab==0 || (page && !e.visual) {return true}
+        if EditorKit.marked(view) {return false}
+        let source=EditorKit.string(e.source)
+        let total=EditorKit.length(source)
+        let raw=EditorKit.selected(e.source)
+        if page {
+            let r=EditorKit.selected(view)
+            let range:Vec<u64> =[r.start,r.length]
+            let shown=EditorKit.length(EditorKit.string(view))
+            if !visual_target(spans,fences,mut range,e.ready,true,r.start,shown,raw.start,raw.length,total) {return true}
+            raw=CocoaRange {start:range[0],length:range[1]}
+            if shown>0 && !(e.ready && r.start==0 && r.length==shown) {
+                if Canvas.attribute(EditorKit.storage(view),ns("FBProperties"),0,0) is .Some(block) {
+                    if raw.start<EditorKit.range(block).length {return false}
+                }
+            }
+        }
+        if raw.start>total || raw.length>total-raw.start {return true}
+        let body=cocoa_text(source)
+        if front_matter(body) is .Some(meta) {if byte_at_unit(body,raw.start)<meta.after {return false}}
+        if !language_range(body,raw.start).is_empty() {return false}
+        let data=Pasteboard.data(board,kind) ?? return false
+        // A lazy provider can run the main loop while supplying the data.
+        let current=Mac.views()
+        if current.tab!=e.tab || current.revision.raw!=e.revision.raw {return true}
+        let text=if cocoa_text(kind)=="public.html" {
+            if Pictures.length(data)>paste_html_limit {return false}
+            let html=Foundation.from_data(Foundation.alloc(Foundation.text_class()),data,utf8_encoding) ?? return false
+            let md=paste_markdown(cocoa_text(Foundation.pool(html)))
+            if md.is_empty() {return false}
+            move md
+        } else {
+            pasted_picture(data,cocoa_text(current.path)) ?? {
+                report_error("Couldn’t paste this image. Use a supported image up to 24 MiB and 32 megapixels, and check that the folder is writable.")
+                return true
+            }
+        }
+        if page && (text.contains("\n") || text.contains("|")) && table_break(body,raw).is_some() {
+            text=cell_text(text)
+        }
+        let caret=raw.start+units(text)
+        editor_apply(Change {start:raw.start,length:raw.length,text:move text,caret})
+        true
+    }
+}

@@ -1,0 +1,82 @@
+namespace fullbleed
+
+priv fn url_digit(c:u8) -> u8 {
+    if c>=48 && c<=57 {return c-48}
+    if c>=65 && c<=70 {return c-55}
+    if c>=97 && c<=102 {return c-87}
+    255
+}
+
+priv fn remote_source(src:str) -> bool {
+    let url=std.text.ascii_lower_str(src)
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+// Absolute file URIs also work after an untitled document is saved elsewhere.
+priv fn location_uri(path:str) -> str {
+    let uri="file://"
+    let digits="0123456789ABCDEF"
+    for i in 0..path.len() {
+        let b=path.byte(i)
+        if (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) ||
+            b==47 || b==45 || b==46 || b==95 || b==126 {
+            uri.push(path[i..i+1])
+        } else {
+            let hi=b.to_u64()/16
+            let lo=b.to_u64()%16
+            uri.push("%")
+            uri.push(digits[hi..hi+1])
+            uri.push(digits[lo..lo+1])
+        }
+    }
+    move uri
+}
+
+priv fn cell_text(text:str) -> str {
+    text.replace("\r\n","\n").replace("\r","\n").replace("\n","<br>").replace("|","\\|")
+}
+
+priv fn write_new_file(path:str,bytes:[u8]) -> bool needs {std.sys.Fs} {
+    let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384u32) ?? return false
+    let written=try std.sys.Fs.write_all(fd,bytes)
+    let closed=try std.sys.Fs.close(move fd)
+    if written.is_ok() && closed.is_ok() {return true}
+    let _=try std.sys.Fs.remove(path)
+    false
+}
+
+// Saved documents carry portable, relative links. Untitled drafts have
+// no stable base directory yet, so link the permanent file by its URI.
+priv fn save_pasted_image(document:str,home:str,bytes:[u8],ext:str) -> Option<str> needs {std.sys.Fs} {
+    if bytes.len()==0 || bytes.len()>image_bytes {return .None}
+    let dir=if document.is_empty() {
+        if !home.starts_with("/") {return .None}
+        let folder=std.path.join(home,"Pictures/FullBleed")
+        std.sys.Fs.make_dir_all(folder) ?? return .None
+        move folder
+    } else {std.path.parent(document) ?? return .None}
+    let (_,nonce)=std.sys.Fs.temp_seed("fullbleed")
+    let name="pasted-$nonce.$ext"
+    let path=std.path.join(dir,name)
+    // CreateNew also rejects existing symlinks and races with another writer.
+    if !write_new_file(path,bytes) {return .None}
+    let src=if document.is_empty() {location_uri(path)} else {move name}
+    .Some("![Pasted image]($src)")
+}
+
+test "pasted files have unique names, survive conflicts and escape untitled paths" {
+    provide {std.sys.MemFs} {
+        let home="/Users/É #1"
+        let bytes:Vec<u8> =[7,0,42]
+        let uri=save_pasted_image("",home,bytes,"png") ?? {assert false;return}
+        assert uri.starts_with("![Pasted image](file:///Users/%C3%89%20%231/Pictures/FullBleed/pasted-")
+        let link=save_pasted_image("/Users/É #1/Test.md","",bytes,"png") ?? {assert false;return}
+        assert link.starts_with("![Pasted image](pasted-") && link.ends_with(".png)")
+        let path=std.path.join(home,link[16..link.len()-1].clone())
+        assert !write_new_file(path,"overwrite")
+        let saved=std.sys.Fs.read_regular_bounded_nofollow(path,10) ?? {assert false;return}
+        assert (saved.to_str() ?? "")=="\u{7}\0*"
+        assert save_pasted_image("","",bytes,"jpg").is_none()
+        assert save_pasted_image("/missing/Test.md","",bytes,"png").is_none()
+    }
+}
