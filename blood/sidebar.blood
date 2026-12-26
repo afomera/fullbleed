@@ -25,6 +25,13 @@ priv fn file_row(mut v:ui.View<Action>,item:FileEntry,path:str,t:Theme,i:u64,w:f
             label(mut v,"title",file_name(item.path),x+41.0,0.0,w-x-49.0,31.0,12.5,
                 if on {t.accent} else {t.ink},if item.depth==0 || on {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR})
         }
+        if item.folder {
+            let anchor=v.scope_id()
+            v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+                if e.kind is .Down {button:.Right,clicks:_} {return .Send(Action {op:"styleFolder",index:i,anchor})}
+                .Pass
+            })
+        }
     }
 }
 

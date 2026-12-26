@@ -27,6 +27,10 @@ priv fn tab_cell(mut v:ui.View<Action>,t:Theme,x:f32,y:f32,width:f32,
                 }
             }
         }
+        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+            if e.kind is .Down {button:.Middle,clicks:_} {return .Send(Action {op:"closeAt",index:i})}
+            .Pass
+        })
     }
     if drop {fill(mut v,"drop",left,y+33.0,width-4.0,2.0,t.accent,1.0)}
 }

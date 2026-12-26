@@ -116,15 +116,3 @@ priv fn change_setting(c:SettingsContext,key:str,n:u64) -> Option<SettingsChange
     else {return .None}
     .Some(SettingsChange {op:"prefs",prefs:move p})
 }
-
-@derive(std.Json)
-priv struct McpLaunch { command:str,args:Vec<str> }
-@derive(std.Json)
-priv struct McpServers { fullbleed:McpLaunch }
-@derive(std.Json)
-priv struct McpConfig { mcpServers:McpServers }
-
-priv fn mcp_config(path:str,access:u64) -> str {
-    let launch=McpLaunch {command:path.clone(),args:if access==2 {["mcp","--edit"]} else {["mcp"]}}
-    std.json.encode_pretty(McpConfig {mcpServers:McpServers {fullbleed:move launch}})
-}

@@ -1,0 +1,119 @@
+namespace fullbleed
+
+priv fn table_at(tables:Vec<TableLines>,line:u64) -> Option<TableLines> {
+    for t in tables {
+        if line<t.first {break}
+        if line<=t.last {return .Some(t)}
+    }
+    .None
+}
+
+// Map a position in the old line to the same cell and offset in the new
+// line. Markdown punctuation and padding can change, cell contents cannot.
+priv fn aligned_offset(old:str,row:str,pos:u64) -> u64 {
+    let at=byte_at_unit(old,pos)
+    let before=pipe_cells(old)
+    let after=pipe_cells(row)
+    for i in 0..std.num.min(before.len(),after.len()) {
+        let c=before[i]
+        if at<=c.right {
+            let start=units(old[0..c.start])
+            let n=after[i]
+            let delta=if pos>start {pos-start} else {0u64}
+            return units(row[0..n.start])+std.num.min(delta,units(row[n.start..n.end]))
+        }
+    }
+    units(row)
+}
+
+priv fn table_plan(body:str,t:TableLines,anchor:u64,length:u64) -> Option<Change> {
+    let start:u64=0
+    for _i in 1..t.first {start=(body.find_from("\n",start) ?? return .None)+1}
+    let end=start
+    for _i in t.first..t.last {end=(body.find_from("\n",end) ?? return .None)+1}
+    end=body.find_from("\n",end) ?? body.len()
+    let original=body[start..end].clone()
+    let lines=original.split("\n")
+    let columns=pipe_cells(lines[1]).len()
+    if columns==0 || columns!=pipe_cells(lines[0]).len() {return .None}
+    let widths:Vec<u64> =[]
+    for i in 0..lines.len() {
+        let line=lines[i]
+        let cells=pipe_cells(line)
+        for j in 0..cells.len() {
+            let c=cells[j]
+            let value=line[c.start..c.end]
+            let width=if i==1 {separator_width(value)} else {std.text.str_width(value)}
+            if i==1 && width==0 {return .None}
+            if j==widths.len() {widths.push(3)}
+            widths[j]=std.num.max(widths[j],width)
+        }
+    }
+    // A single huge cell should not multiply into gigabytes of whitespace.
+    let row_width:u64=1
+    for width in widths {row_width+=width+3}
+    if row_width>16_777_216/lines.len() {return .None}
+    let indent:u64=0
+    while indent<lines[0].len() && lines[0].byte(indent)<=32 {indent+=1}
+    let text=""
+    let offset=units(body[0..start])
+    let old=offset
+    let new=offset
+    let edges:Vec<u64> =[anchor,anchor+length]
+    let mapped=edges.clone()
+    for i in 0..lines.len() {
+        let line=lines[i]
+        let cells=pipe_cells(line)
+        let row=lines[0][0..indent].clone()
+        row.push("|")
+        // Retain surplus source cells without adding columns to the header.
+        for j in 0..std.num.max(columns,cells.len()) {
+            let value=if j<cells.len() {line[cells[j].start..cells[j].end].clone()} else {""}
+            row.push(" ")
+            if i==1 {
+                let n=widths[j]
+                if value.starts_with(":") {row.push(":");n-=1}
+                if value.ends_with(":") {n-=1}
+                for _k in 0..n {row.push("-")}
+                if value.ends_with(":") {row.push(":")}
+            } else {
+                row.push(value)
+                for _k in std.text.str_width(value)..widths[j] {row.push(" ")}
+            }
+            row.push(" |")
+        }
+        let size=units(line)
+        for k in 0..edges.len() {
+            if edges[k]>=old && edges[k]<=old+size {
+                mapped[k]=new+aligned_offset(line,row,edges[k]-old)
+            }
+        }
+        old+=size+1
+        new+=units(row)+1
+        if i>0 {text.push("\n")}
+        text.push(row)
+    }
+    if original==text {return .None}
+    for k in 0..edges.len() {
+        if edges[k]>=old {mapped[k]=new+(edges[k]-old)}
+    }
+    .Some(Change {start:offset,length:old-offset-1,text:move text,caret:mapped[0],selected:mapped[1]-mapped[0]})
+}
+
+// Only arm a table after a change, never just from moving through it.
+// Undo, redo and formatting the table we just left must not schedule an
+// edit to the table at the destination.
+priv fn table_transition(mut edited:u64,line:u64,tables:Vec<TableLines>,changed:bool,skip:bool) -> Option<TableLines> {
+    if skip {edited=0;return .None}
+    let pending=edited
+    if changed {
+        edited=0
+        if table_at(tables,line) is .Some(t) {edited=t.first}
+    }
+    if pending==0 {return .None}
+    let previous=table_at(tables,pending) ?? {edited=0;return .None}
+    if line>=previous.first && line<=previous.last {return .None}
+    if !changed {edited=0}
+    if previous.first!=pending {return .None}
+    .Some(previous)
+}

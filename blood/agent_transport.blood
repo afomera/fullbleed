@@ -1,0 +1,169 @@
+namespace fullbleed
+
+// Hold the private directory lock across bind and unlink. Never remove a
+// pre-existing file or symlink, even inside an owner-only directory.
+priv fn start_listener(mut pair:[i32],path:str) -> bool needs {std.os.Libc} {
+    let .Some(uid)=std.os.current_euid() else {return false}
+    let dir=std.path.parent(path) ?? return false
+    let _=try std.os.mkdir(dir,0o700)
+    let flags=std.os.o_nofollow() | std.os.o_directory() | std.os.O_CLOEXEC
+    let lock=std.os.open(dir,flags,0) ?? return false
+    let listener=bind_listener(lock,path,uid) ?? {
+        std.os.close_quiet(move lock)
+        return false
+    }
+    pair[0]=std.os.into_raw(move listener)
+    pair[1]=std.os.into_raw(move lock)
+    true
+}
+
+priv fn bind_listener(lock:std.os.Fd,path:str,uid:u32) -> std.os.Fd needs {std.os.Libc} fails {std.os.Errno} {
+    let st=lock.fstat()?
+    if std.sys.stat_uid(st)!=uid || (std.sys.stat_mode(st) & 0o077)!=0 {
+        fail std.os.Errno {code:std.os.EACCES}
+    }
+    std.os.flock(lock,.ExclusiveNonBlocking)?
+    if (try std.os.lstat_bytes(path)).ok() is .Some(old) {
+        if (std.sys.stat_mode(old) & 0o170000)==0o140000 && std.sys.stat_uid(old)==uid {std.os.unlink(path)?}
+    }
+    let fd=std.os.unix_listen_with_mode(path,4,0o600)?
+    errdefer {std.os.close_quiet(move fd);std.os.unlink_quiet(path)}
+    std.os.set_nonblocking(fd)?
+    move fd
+}
+
+// Invalidate accepted requests on every access change, including a
+// downgrade while an edit is waiting for the editor to flush.
+priv struct AgentListener {
+    sockets:Vec<i32> =[-1,-1]
+    epoch:u64=0
+}
+
+priv fn agent_access(mut pair:[i32],path:str,enabled:bool) -> bool needs {std.os.Libc} {
+    if path.is_empty() {return !enabled}
+    if enabled {return pair[0]>=0 || start_listener(mut pair,path)}
+    if pair[0]>=0 {
+        std.os.unlink_quiet(path)
+        for i in 0..2 {
+            std.os.close_quiet(std.os.from_raw(pair[i]))
+            pair[i]=-1
+        }
+    }
+    true
+}
+
+priv fn same_user(fd:std.os.Fd) -> bool needs {std.os.Libc} {
+    let .Some(uid)=std.os.current_euid() else {return false}
+    let peer=std.os.unix_peer(fd) ?? return false
+    peer.uid()==uid
+}
+
+// Keep offsets in bytes. A partial write can split a UTF-8 scalar.
+priv fn send_from(fd:std.os.Fd,bytes:[u8],sent:u64) -> u64 needs {std.os.Libc} fails {std.os.Errno} {
+    std.os.send(fd,bytes[sent..bytes.len()])?
+}
+
+priv struct AgentChannel {
+    client:i32=-1
+    serial:u64=0
+    epoch:u64=0
+    started:u64=0
+    progress:u64=0
+    waiting:bool=false
+    input:std.bytes.Bytes=std.bytes.Bytes.new()
+    output:str=""
+    sent:u64=0
+}
+
+priv fn close_client(mut c:AgentChannel) needs {std.os.Libc} {
+    if c.client>=0 {std.os.close_quiet(std.os.from_raw(c.client))}
+    c=AgentChannel {serial:c.serial}
+}
+
+priv fn agent_reply(mut c:AgentChannel,move result:str) {
+    c.waiting=false
+    c.input.clear()
+    c.output=move result
+}
+
+priv fn accept_client(mut c:AgentChannel,raw:i32,epoch:u64,now:u64) needs {std.os.Libc} {
+    let listener=std.os.from_raw(raw)
+    defer {let _=std.os.into_raw(move listener)}
+    let fd=std.os.accept_nonblocking(listener) ?? return
+    if !same_user(fd) {std.os.close_quiet(move fd);return}
+    if c.client>=0 {
+        let _=try std.os.send(fd,problem("Another request is in progress."))
+        std.os.close_quiet(move fd)
+        return
+    }
+    c=AgentChannel {client:std.os.into_raw(move fd),serial:c.serial+1,epoch,started:now,progress:now}
+}
+
+// Bounded work per UI iteration, including for a peer which never sends EOF.
+priv fn receive_request(mut c:AgentChannel,fd:std.os.Fd,now:u64) -> bool needs {std.os.Libc} {
+    let chunk:Vec<u8> =Vec.filled(16384,0)
+    for _ in 0..32 {
+        let size=try {std.os.recv(fd,mut chunk.slice_mut(0,16384))?} catch {
+            std.os.Errno {code} => {
+                if code==std.os.EAGAIN {return false}
+                agent_reply(mut c,problem("Invalid request."))
+                return false
+            }
+        }
+        if c.input.len()+size>4194304 || (size==0 && c.input.len()==0) {
+            agent_reply(mut c,problem("Invalid request."))
+            return false
+        }
+        if size==0 {return true}
+        c.input.push_bytes(chunk[0..size])
+        c.progress=now
+    }
+    false
+}
+
+priv fn poll_channel(listener:AgentListener,mut channel:AgentChannel) -> bool needs {std.os.Libc,std.sys.Clock} {
+    let raw=listener.sockets[0]
+    let epoch=listener.epoch
+    let now=std.sys.Clock.now()
+    if raw>=0 {accept_client(mut channel,raw,epoch,now)}
+    if channel.client<0 {return false}
+    let fd=std.os.from_raw(channel.client)
+    defer {let _=std.os.into_raw(move fd)}
+    if channel.epoch!=epoch || now-channel.started>=8000000000 {
+        let error=if channel.epoch!=epoch {"Access changed."} else {"Timed out. Read the document again before retrying."}
+        if channel.sent==0 {let _=try std.os.send(fd,problem(error))}
+        close_client(mut channel)
+        return false
+    }
+    if channel.waiting {return false}
+    if channel.output.is_empty() {
+        if now-channel.progress>=3000000000 {
+            agent_reply(mut channel,problem("Invalid request."))
+        } else if receive_request(mut channel,fd,now) {
+            return true
+        }
+    }
+    if !channel.output.is_empty() {
+        let n=try {send_from(fd,channel.output,channel.sent)?} catch {
+            std.os.Errno {code} => {if code==std.os.EAGAIN {return false};0u64}
+        }
+        channel.sent+=n
+        if n==0 || channel.sent==channel.output.len() {close_client(mut channel)}
+    }
+    false
+}
+
+test "a split agent request waits for EOF without blocking on a partial message" {
+    provide {std.os.Libc} {
+        let (fd,client)=std.os.unix_pair_nonblocking() ?? {assert false;return}
+        defer std.os.close_quiet(move fd)
+        defer std.os.close_quiet(move client)
+        let c=AgentChannel {}
+        assert (try std.os.send_all(fd,"abc")).is_ok()
+        assert !receive_request(mut c,client,11)
+        assert (try std.os.send_all(fd,"🩸")).is_ok()
+        assert (try std.os.shutdown_write(fd)).is_ok()
+        assert receive_request(mut c,client,12)
+        assert (c.input.to_str() ?? "")=="abc🩸"
+    }
+}

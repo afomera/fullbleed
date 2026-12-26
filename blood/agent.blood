@@ -1,20 +1,5 @@
 namespace fullbleed
 
-// Use document generations instead of positions so reordering doesn't change IDs.
-@derive(std.Json)
-priv struct TabInfo {
-    id:u64
-    name:str
-    path:str
-    dirty:bool
-}
-
-@derive(std.Json)
-priv struct AgentReply {
-    active:u64
-    tabs:Vec<TabInfo>
-}
-
 priv fn tab_info(d:Document) -> TabInfo {
     TabInfo {id:d.generation,name:d.name.clone(),path:d.path.clone(),dirty:d.dirty}
 }
@@ -46,20 +31,6 @@ priv fn agent_selection(d:Document) -> Option<AgentSelection> needs {Mac,Foundat
 priv fn agent_change(change:Change) -> str needs {Mac,Foundation} {
     editor_apply(change)
     cocoa_text(Mac.views().revision)
-}
-
-// Every socket caller, including clients that bypass the CLI, goes through
-// the same command table before it can activate tabs, edit or install themes.
-priv fn request_error(req:std.json.Value,access:u64) -> str {
-    if !req.is_object() {return "Invalid request."}
-    let op=field_text(req,"op")
-    let .Some(tool)=tool_for(op,true) else {return "Unknown command."}
-    if access==0 || (access<2 && !tool.read_only) {return "Read only. Choose Read & Edit in Settings → General."}
-    if op=="activate" || (try req.get("id")).is_ok() {
-        let id=std.num.parse_u64(std.json.encode(req.get("id") ?? std.json.Value.Null)) ?? 0
-        if id==0 || id>4294967295 {return "Invalid tab ID."}
-    }
-    ""
 }
 
 priv fn agent_action(mut s:State,index:u64) needs {
@@ -117,16 +88,6 @@ priv fn agent_dispatch(mut s:State,req:std.json.Value) -> str needs {
     "{\"id\":$id,\"revision\":${quote_json(version)},\"length\":$length}"
 }
 
-test "direct socket callers cannot bypass tool permissions or supply malformed IDs" {
-    for raw in ["{\"op\":\"new\"}","{\"op\":\"theme_create\"}","{\"op\":\"append\"}"] {
-        let req=std.json.decode<std.json.Value>(raw) ?? {assert false;return}
-        assert request_error(req,1).contains("Read only") && request_error(req,2).is_empty()
-    }
-    for raw in ["[]","{\"op\":\"unknown\"}","{\"op\":\"activate\",\"id\":true}","{\"op\":\"activate\",\"id\":4294967296}"] {
-        assert !request_error(std.json.decode<std.json.Value>(raw) ?? std.json.Value.Null,2).is_empty()
-    }
-}
-
 test "agent tab IDs follow drafts across moves and become invalid on close" {
     let s=State {doc:Document {generation:7}}
     append_tab(mut s,Document {generation:9})
@@ -136,48 +97,6 @@ test "agent tab IDs follow drafts across moves and become invalid on close" {
     take_tab(mut s,1)
     assert tab_for_id(s,7) is .None
 }
-
-// Validate against the live draft, including overlapping occurrences. Keep
-// the user's selection anchored when the edit is entirely before it.
-priv fn agent_plan(body:str,revision:str,request:std.json.Value,caret:u64,selected:u64) -> str {
-    if revision!=field_text(request,"revision") {return problem("Stale revision. Read the active document again.")}
-    let .Str {value}=request.get("text") ?? std.json.Value.Null else {return problem("Expected Markdown text.")}
-    let op=field_text(request,"op")
-    let start:u64=0
-    let length:u64=0
-    if op=="replace" {
-        let find=field_text(request,"find")
-        if find.is_empty() {return problem("Provide a passage to replace.")}
-        let first=body.find_from(find,0) ?? body.len()
-        let next=first+1
-        while next<body.len() && !body.is_char_boundary(next) {next+=1}
-        if first==body.len() || (body.find_from(find,next) ?? body.len())<body.len() {
-            return problem("Passage must match exactly once.")
-        }
-        start=units(body[0..first])
-        length=units(find)
-    } else if op=="append" {start=units(body)}
-    else {return problem("Unknown edit.")}
-    let plan=Change {start,length,text:value.clone(),caret,selected}
-    if length>0 && caret>=start+length {plan.caret=caret-length+units(value)}
-    else if caret+selected>start {plan.caret=start;plan.selected=0}
-    std.json.encode(plan)
-}
-
-test "agent replacements reject stale or ambiguous edits and track emoji" {
-    let request=std.json.decode<std.json.Value>("{\"op\":\"replace\",\"revision\":\"r\",\"find\":\"aa\",\"text\":\"😀x\"}") ?? return
-    assert agent_plan("aaa","r",request,3,0).contains("exactly once")
-    assert agent_plan("aa","s",request,0,0).contains("Stale")
-    let result=agent_plan("🩸aa!","r",request,4,1)
-    let plan=std.json.decode<Change>(result) ?? {assert false;return}
-    assert plan.start==2 && plan.caret==5 && plan.selected==1
-}
-
-@derive(std.Json)
-priv struct ThemeInfo {name:str,dark:bool,installed:bool}
-
-@derive(std.Json)
-priv struct ThemeListing {themes:Vec<ThemeInfo>,appearance:str,active:str,light:str,dark:str}
 
 priv fn agent_theme(s:State,req:std.json.Value) -> str needs {Mac,Foundation,std.sys.Fs,std.sys.Random} {
     let state=theme_snapshot() ?? return problem("Cannot read theme library.")

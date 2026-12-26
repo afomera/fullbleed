@@ -9,16 +9,6 @@ priv fn shortcut_error(code:u64,length:u64,command:bool,control:bool) -> u64 {
     0
 }
 
-priv fn valid_overrides(item:std.json.Value) -> bool {
-    let .Object {keys,..}=item else {return false}
-    let allowed=palette_keys()
-    for i in 0..keys.len() {
-        let k=keys.get(i)
-        if !allowed.contains(k) || hex(field_text(item,k))>0xffffff {return false}
-    }
-    true
-}
-
 test "shortcut restrictions" {
     assert shortcut_error(97,1,false,false)==1
     assert shortcut_error(97,1,true,false)==0

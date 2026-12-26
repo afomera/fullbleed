@@ -38,7 +38,7 @@ priv fn rpc_error(id:str,code:i64,message:str) -> str {
 priv fn rpc_result(id:str,result:str) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
 }
-priv fn mcp_line(line:str,edit:bool,mut initialized:bool) -> str needs {Mac,std.os.Libc,std.sys.Env} {
+priv fn mcp_line(line:str,edit:bool,mut initialized:bool) -> str needs {std.os.Libc,std.sys.Env} {
     let msg=std.json.decode<std.json.Value>(line) ?? std.json.Value.Null
     if msg is .Null && line.trim()!="null" {return rpc_error("null",-32700,"Parse error")}
     let method=field_text(msg,"method")
@@ -73,7 +73,7 @@ priv fn mcp_line(line:str,edit:bool,mut initialized:bool) -> str needs {Mac,std.
 }
 
 // Read bytes until a newline so split UTF-8 and multiple messages per read both work.
-priv fn serve_mcp(edit:bool) -> u8 needs {Mac,std.os.Libc,std.sys.Env,std.sys.Stdio} {
+priv fn serve_mcp(edit:bool) -> u8 needs {std.os.Libc,std.sys.Env,std.sys.Stdio} {
     let initialized=false
     let line=std.bytes.Bytes.new()
     let chunk=std.bytes.Bytes.new()

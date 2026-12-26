@@ -4,11 +4,6 @@ priv fn same_theme(a:Theme,b:Theme) -> bool {
     a.name==b.name && a.dark==b.dark && std.json.encode(a)==std.json.encode(b)
 }
 
-priv fn named_theme(library:Vec<Theme>,name:str) -> Option<Theme> {
-    for t in library {if t.name==name {return .Some(t.clone())}}
-    .None
-}
-
 priv fn theme_library(local:Vec<Theme>,stock:Vec<Theme>) -> Vec<Theme> {
     let out=local.clone()
     for entry in stock {
