@@ -104,4 +104,13 @@ Images use GdkPixbuf for static PNG, JPEG, GIF, BMP and WebP frames, subject to 
 
 On X11 and Wayland desktops that supply window controls, FullBleed keeps the desktop frame. On Wayland compositors that leave decoration to the application, FullBleed draws a title bar with minimize, maximize, restore and close controls. Drag the title bar to move the window or its edges to resize it. Physical printers, screen-reader workflows, hardware GPU drivers and large-document performance still need broader testing.
 
+### Remaining differences from macOS
+
+- **Preview selection.** You can copy a code block, follow links and jump to Source. Selecting rendered prose across paragraphs and copying it still requires switching to an editor.
+- **Editor selection.** Dragging beyond the viewport needs continuous edge scrolling while the pointer stays still. Source and Visual also draw their own scroll indicators, with no draggable thumb.
+- **Window management.** Settings and detached panes reopen at their initial sizes. Opening another document through a separate file-manager launch starts a new process. To keep files in the same window, drop them into FullBleed or use **Open file** with tabs enabled.
+- **Input and accessibility.** See [Input and accessibility](#input-and-accessibility) for the supported input methods and screen-reader controls. Real-world Orca and multi-window testing remain priorities.
+
+### Build workaround
+
 Blood 0.0.23 rejects the Linux UI backend's ELF assembly when compiled as an external dependency. `stage.sh` assembles a local workspace under `.build/linux/native` from packages verified against `blood/package.lock`. It applies the Linux input, zoom and window frame patches only to this staged copy and omits upstream tests requiring the separate verify package. The original sources and the global package cache stay unchanged.
