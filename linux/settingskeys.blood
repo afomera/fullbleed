@@ -50,7 +50,7 @@ priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRST
 priv fn commands(p:LinuxPreferences) -> Vec<LinuxCommand> {
     let list=default_commands()
     if p.bindings.is_empty() {return move list}
-    let used="acvxyzZ"
+    let used="acvVxyzZ"
     let pdf=list.len()
     for i in 0..list.len() {
         let prefix="${list[i].op}="
@@ -80,7 +80,7 @@ priv fn shortcut_error(list:Vec<LinuxCommand>) -> str {
     for i in 0..list.len() {
         let chord=list[i].chord
         if chord.len()!=1 || !allowed_chords().contains(chord) {return "Invalid shortcut"}
-        if "acvxyzZ".contains(chord) {return "Reserved for editing"}
+        if "acvVxyzZ".contains(chord) {return "Reserved for editing"}
         for j in 0..i {if list[j].chord==chord {return "Already assigned"}}
     }
     ""

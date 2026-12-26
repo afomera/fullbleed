@@ -4,6 +4,7 @@ priv extern service PictureHost {
     fn start(data:[u8],source:u64,limit:u64) -> u64 = "fb_picture_start"
     fn poll(job:u64,cancel:u64,mut size:[u64]) -> u64 = "fb_picture_poll"
     fn source(job:u64,mut dst:[u8]) = "fb_picture_source"
+    fn validate(src:[u8]) -> u64 = "fb_picture_validate"
     fn png(src:[u8],mut dst:[u8]) -> u64 = "fb_picture_png"
     fn take(job:u64,mut rgba:[u8]) = "fb_picture_take"
 }
@@ -28,6 +29,7 @@ priv struct LinuxPictures {
     auto_load:bool=false
     roles:str=""
     zoom:str=""
+    copy_hint:str=""
     items:Vec<Picture> =[]
     cancelled:Vec<u64> =[]
 }
@@ -188,15 +190,29 @@ priv fn update_pictures(mut s:Linux,mut win:ui.Window) -> bool needs {PictureHos
     redraw
 }
 
-priv fn picture_action(mut s:Linux,a:Action) -> bool {
+// Copy the rendered raster, without exporting a local path, metadata,
+// or fetching the original URL a second time.
+priv fn copy_picture(p:LinuxPictures,win:ui.Window) -> bool needs {PictureHost,DesktopInput} {
+    let i=picture_index(p,p.zoom) ?? return false
+    let item=p.items[i]
+    if item.compressed.is_empty() {return false}
+    let data:Vec<u8> =Vec.filled(std.num.min(image_bytes,item.w*item.h*5+8192),0)
+    let n=PictureHost.png(item.compressed,mut data)
+    n>0 && n<=data.len() && DesktopInput.copy_png(win.core.host_handle(),data[0..n])!=0
+}
+
+priv fn picture_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {PictureHost,DesktopInput} {
     if s.pictures.zoom!="" {
+        if a.op=="copy" || a.op=="copyPicture" {
+            s.pictures.copy_hint=if copy_picture(s.pictures,win) {"Copied image"} else {"Unable to copy image"}
+        }
         if a.op=="hide" || a.op=="quit" {s.pictures.zoom=""}
         return a.op!="quit"
     }
     if a.op=="editFigure" {edit_figure(mut s,a.index);return true}
     if a.op!="picture" {return false}
     if picture_index(s.pictures,a.text) is .Some(i) {
-        if !s.pictures.items[i].image.is_none() {s.pictures.zoom=a.text.clone()}
+        if !s.pictures.items[i].image.is_none() {s.pictures.zoom=a.text.clone();s.pictures.copy_hint=""}
         else {s.pictures.items[i].requested=true;s.pictures.items[i].failed=false}
     }
     true
@@ -240,6 +256,11 @@ priv fn picture_overlay(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         }
         v.stack("art",at((w-size.w)/2.0,(h-size.h)/2.0,size.w,size.h)) {mut v =>
             v.image("image",size,s.pictures.items[i].image)
+        }
+        if !s.pictures.items[i].compressed.is_empty() {
+            v.key(.Char {ch:'c'},ui.Mods {cmd:true},Action {op:"copyPicture"})
+            let hint=if s.pictures.copy_hint.is_empty() {"Ctrl+C to copy image"} else {s.pictures.copy_hint.clone()}
+            label(mut v,"copyHint",hint,18.0,h-38.0,240.0,30.0,13.0,"#ffffff",ui.FACE_MEDIUM)
         }
         label(mut v,"close","×",w-37.0,5.0,32.0,32.0,24.0,"#ffffff",ui.FACE_MEDIUM)
     }

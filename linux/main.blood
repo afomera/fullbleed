@@ -120,7 +120,7 @@ priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Ac
     move cmds
 }
 
-priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process,PictureHost,PrintDialog,std.sys.Clock} {
+priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {DesktopInput,ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process,PictureHost,PrintDialog,std.sys.Clock} {
     if a.op.starts_with("scroll:") && scroll_action(mut s,a,win) {return true}
     if a.op!="agent" {s.scroll.edge=SelectionEdge {}}
     if composition_action(mut s,a) {return true}
@@ -145,7 +145,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         return true
     }
     if slash_action(mut s,a) {return true}
-    if picture_action(mut s,a) {return true}
+    if picture_action(mut s,a,win) {return true}
     if s.popup.kind=="folder" && library_action(mut s,a,win) {return true}
     if !s.confirm && !s.starting && separate_action(mut s,a) {return true}
     if !s.confirm && (op=="settings" || op=="zoomIn" || op=="zoomOut" || op=="zoomReset") {return settings_action(mut s,a)}
@@ -247,7 +247,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     else if op=="back" || op=="delete" {editor_erase(mut s.d,op=="back",a.text=="word" && s.mode!="visual")}
     else if op=="all" {s.d.sel=ui.doc.Selection {caret:s.d.doc.len()}}
     else if op=="paste" {
-        if win.clipboard_read() is .Some(value) {insert(mut s.d,value)}
+        if editor_paste(mut s,win,a.text=="plain") is .Some(text) {insert(mut s.d,text)}
     } else if op=="cut" || op=="copy" {
         let start=std.num.min(s.d.sel.anchor,s.d.sel.caret)
         let end=std.num.max(s.d.sel.anchor,s.d.sel.caret)
@@ -404,6 +404,10 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
                 let id=if reading {root.child("preview${s.tabs.id}").child("preview").child("page")} else {root.child("source")}
                 if outside {secondary.input_with(mut s,.Focus {id},detached_view,queue)}
                 else {scene.input_with(mut s,.Focus {id},draw,queue)}
+            }
+            if a.op=="readingCopy" && !s.pictures.zoom.is_empty() {
+                let _=picture_action(mut s,Action {op:"copyPicture"},win)
+                continue
             }
             if a.op.starts_with("reading") {
                 // Keep the same clipboard owner as Paste, even for a detached

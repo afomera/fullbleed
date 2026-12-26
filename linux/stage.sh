@@ -91,5 +91,5 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
 fi
-cp ../../../linux/surrounding.h pkg/ui/linux/
+cp ../../../linux/paste.h ../../../linux/surrounding.h pkg/ui/linux/
 sh ../../../linux/ime.sh

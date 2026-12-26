@@ -1,0 +1,68 @@
+namespace fullbleed
+
+// Saved documents carry portable, relative links. Untitled drafts have
+// no stable base directory yet, so link the permanent file by its URI.
+priv fn attach_image(d:Draft,home:str,bytes:[u8],ext:str) -> Option<str> needs {std.sys.Fs} {
+    let dir=if d.untitled {
+        if !home.starts_with("/") {return .None}
+        let folder=std.path.join(home,"Pictures/FullBleed")
+        std.sys.Fs.make_dir_all(folder) ?? return .None
+        move folder
+    } else {std.path.parent(d.path) ?? return .None}
+    let (_,nonce)=std.sys.Fs.temp_seed("fullbleed")
+    let name="pasted-$nonce.$ext"
+    let path=std.path.join(dir,name)
+    // CreateNew also rejects existing symlinks and races with another writer.
+    if !export_write(path,bytes,false) {return .None}
+    let src=if d.untitled {location_uri(path)} else {move name}
+    .Some("![Pasted image]($src)")
+}
+
+priv fn editor_paste(mut s:Linux,win:ui.Window,plain:bool) -> Option<str> needs {DesktopInput,ui.WindowHost,PictureHost,std.sys.Fs} {
+    let pos=std.num.min(s.d.sel.caret,s.d.sel.anchor)
+    if !plain && !literal_region(s,pos) {
+        let kind:Vec<u64> =[0]
+        let len=DesktopInput.paste(win.core.host_handle(),mut kind)
+        if len>0 && len<=image_bytes {
+            let bytes:Vec<u8> =Vec.filled(len,0)
+            if DesktopInput.take_paste(mut bytes)!=len {s.d.status="Clipboard unavailable";return .None}
+            if kind[0]==0 {
+                let ext=match PictureHost.validate(bytes) {
+                    1=>"png",2=>"jpg",3=>"webp",4=>"gif",5=>"bmp",
+                    _=>{s.d.status="Invalid or unsupported clipboard image";return .None}
+                }
+                let link=attach_image(s.d,s.home,bytes,ext) ?? {s.d.status="Could not save pasted image";return .None}
+                return .Some(move link)
+            }
+            let html=bytes.to_str() ?? ""
+            if !html.is_empty() {
+                let text=paste_markdown(html)
+                if !text.is_empty() {return .Some(move text)}
+            }
+        }
+    }
+    if win.clipboard_read() is .Some(value) {
+        if !value.is_empty() {return .Some(move value)}
+    }
+    s.d.status="No supported clipboard content"
+    .None
+}
+
+test "clipboard images survive Save As from an untitled draft and use relative links for saved notes" {
+    provide {std.sys.MemFs} {
+        let d=draft("/my notes/Test.md","",true)
+        std.sys.Fs.make_dir_all("/my notes") ?? {assert false;return}
+        let bytes:Vec<u8> =[7,0,42]
+        let link=attach_image(d,"",bytes,"png") ?? {assert false;return}
+        assert link.starts_with("![Pasted image](pasted-") && link.ends_with(".png)")
+        let path=picture_file(link[16..link.len()-1].clone(),d.path,"")
+        assert !export_write(path,"overwrite",false)
+        let saved=std.sys.Fs.read_regular_bounded_nofollow(path,10) ?? {assert false;return}
+        assert (saved.to_str() ?? "")=="\u{7}\0*"
+        d.untitled=true
+        let uri=attach_image(d,"/my notes",bytes,"jpg") ?? {assert false;return}
+        assert uri.starts_with("![Pasted image](file:///my%20notes/Pictures/FullBleed/")
+        let file=picture_file(uri[16..uri.len()-1].clone(),"/elsewhere.md","")
+        assert (std.sys.Fs.exists(file) ?? false)
+    }
+}

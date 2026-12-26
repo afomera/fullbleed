@@ -4,6 +4,9 @@ priv extern service DesktopInput {
     fn surrounding(handle:u64,text:[u8],cursor:u64,anchor:u64,generation:u64) = "fb_desktop_surrounding"
     fn activate(handle:u64,token:[u8]) = "fb_desktop_activate"
     fn frame(handle:u64,height:u64,buttons:u64,op:u64) -> u64 = "fb_desktop_frame"
+    fn copy_png(handle:u64,data:[u8]) -> u64 = "fb_desktop_copy_png"
+    fn paste(handle:u64,mut kind:[u64]) -> u64 = "fb_desktop_paste"
+    fn take_paste(mut bytes:[u8]) -> u64 = "fb_desktop_take_paste"
     fn take(mut bytes:[u8]) -> u64 = "fb_desktop_drop"
 }
 

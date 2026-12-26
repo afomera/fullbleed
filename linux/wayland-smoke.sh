@@ -107,6 +107,35 @@ focus_pane 1e1d24
 xdotool key --delay 250 ctrl+Home ctrl+shift+d ctrl+1
 sleep .5
 echo 'Wayland detached Preview, rich clipboard and plain copy reset passed.'
+# Supply external formats without giving either client an X11 connection.
+convert -size 260x180 xc:tomato "$HOME/image.png"
+timeout 8 env -u DISPLAY wl-copy --type image/png < "$HOME/image.png"
+sleep .6
+focus_pane 1e1d24
+xdotool key --delay 250 ctrl+End ctrl+v
+sleep .7
+"$app" read | grep -Fq '![Pasted image](pasted-'
+cmp "$HOME/image.png" "$HOME"/pasted-*.png
+printf sentinel | timeout 8 env -u DISPLAY wl-copy --type text/plain
+sleep .6
+focus_pane 1e1d24
+xdotool key ctrl+3
+sleep 1
+focus_pane ff6347
+xdotool key ctrl+c
+sleep .6
+paste -n -t image/png > "$HOME/copied.png"
+test "$(identify -format '%wx%h' "$HOME/copied.png")" = 260x180
+xdotool key --delay 250 Escape ctrl+1 ctrl+z
+printf '<p>A <b>Wayland</b> paste</p>' | timeout 8 env -u DISPLAY wl-copy --type text/html
+sleep .6
+focus_pane 1e1d24
+xdotool key --delay 250 ctrl+End ctrl+v
+sleep .7
+"$app" read | grep -Fq 'A **Wayland** paste'
+xdotool key ctrl+z
+sleep .4
+echo 'Wayland clipboard PNG and HTML imports passed.'
 # GTK provides a real native drag source. The green handle can be anywhere
 # on the desktop because each compositor chooses its own initial placement.
 env -u DISPLAY GDK_BACKEND=wayland /usr/bin/python3 - <<'PY' &

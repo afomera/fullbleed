@@ -51,7 +51,10 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 ## Panes and export
 
 - Select text in Preview and press **Ctrl+C**. **Ctrl+A** selects the rendered text. Apps that accept HTML can paste headings, emphasis, links, highlights, tables and code blocks. Plain-text apps get the visible text with tabs between table columns. Double-click a paragraph to edit its source.
-- Visual offers HTML on **Ctrl+C** and **Ctrl+X** while keeping the exact Markdown available as plain text. Partial YAML and selections that cut through a transformed character like an emoji alias can fall back to Markdown alone. Source copies Markdown. **Ctrl+V** in FullBleed uses plain text.
+- Visual offers HTML on **Ctrl+C** and **Ctrl+X** while keeping the exact Markdown available as plain text. Partial YAML and selections that cut through a transformed character like an emoji alias can fall back to Markdown alone. Source copies Markdown. Pasting text copied within FullBleed keeps its plain representation.
+- **Ctrl+V** in Source or Visual converts external HTML to Markdown, including headings, inline formatting, links, lists, quotes, code and simple tables. HTML images contribute alt text only. Use **Ctrl+Shift+V** for plain text. Fenced code and YAML use plain text automatically.
+- Paste a screenshot or copied raster image with **Ctrl+V**. FullBleed saves the original bytes beside the document and inserts a relative Markdown link. Untitled drafts use a file URI in `~/Pictures/FullBleed`. Undo removes the link but keeps the file for redo. The clipboard accepts up to 24 MiB per image and 1 MiB of UTF-8 HTML.
+- To copy a loaded picture, click to enlarge it, then press **Ctrl+C**. FullBleed copies the rendered PNG without sharing the source path. This needs the image in the active document’s 12 MiB compressed image cache.
 - Drag the scrollbar or click its track in Source, Visual or Preview. With wrapping off, Source also has a horizontal scrollbar. Hold a selection near an edge to keep scrolling. In Preview, **Page Up** and **Page Down** keep two lines of overlap. **Home** and **End** jump to either end of the document.
 - The document, Settings and detached pane windows remember their sizes independently. FullBleed fits them to the available desktop, down to their minimum sizes. The window manager controls placement and focus.
 - **Ctrl+Shift+R** swaps panes. **Ctrl+Shift+P** opens Preview in a separate window and **Ctrl+Shift+W** detaches the editor. Close the second window or use **Ctrl+Shift+D** to dock again. Synchronized scrolling follows the relative position in both panes.
@@ -118,13 +121,13 @@ With Docker, run `make linux-docker` from macOS or Linux to build and run all th
 
 The Linux window uses Blood’s `pkg/ui` and `ui.doc` undo history. It shares the macOS tab strip, folder and outline views, settings widgets, pane geometry, Markdown parser, table formatter, syntax engine, diagram and math renderers, themes and agent protocol. Both versions support a subset of GFM, Mermaid and TeX. Try the [playground](../examples/Playground.md) and [figure examples](../examples/Figures.md).
 
-Images use GdkPixbuf for static PNG, JPEG, GIF, BMP and WebP frames, subject to installed loaders. The native adapter runs downloads and decoding on workers. Blood manages image state and rendering. The current limits are 24 MiB per input, 80 sources and 96 MiB of decoded image data per active document.
+Images use GdkPixbuf for static PNG, JPEG, GIF, BMP and WebP frames, subject to installed loaders. The native adapter runs downloads and preview decoding on workers. Clipboard images are validated before writing. Blood manages image state and rendering. The current limits are 24 MiB per input, 80 sources and 96 MiB of decoded image data per active document.
 
 On X11 and Wayland desktops that supply window controls, FullBleed keeps the desktop frame. On Wayland compositors that leave decoration to the application, FullBleed draws a title bar with minimize, maximize, restore and close controls. Drag the title bar to move the window or its edges to resize it. Physical printers, screen-reader workflows, hardware GPU drivers and large-document performance still need broader testing.
 
 ### Remaining differences from macOS
 
-- **Clipboard.** Rich copy uses HTML. FullBleed pastes plain text and does not embed images in clipboard HTML. Text drawn inside images, math and diagrams has no independent selection handles.
+- **Clipboard.** Formatted text selections use HTML without embedded image bytes. Copy individual pictures separately. Text drawn inside images, math and diagrams has no independent selection handles.
 - **Window management.** FullBleed restores sizes. The desktop decides where to place a window and whether to activate it after another process opens a file.
 - **Input and accessibility.** See [Input and accessibility](#input-and-accessibility) for the supported input methods and screen-reader controls. Real-world Orca and multi-window testing remain priorities.
 

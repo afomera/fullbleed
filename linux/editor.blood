@@ -210,6 +210,7 @@ priv fn key_action(key:ui.KeyIn,mods:ui.Mods) -> ui.Reply<Action> {
         if key is .Delete {return .Send(Action {op:"delete",text:"word"})}
         if key is .Char {ch:c} {
             // Give shifted commands (e.g. strikethrough) to the shortcut map.
+            if mods.shift && c=='v' {return .Send(Action {op:"paste",text:"plain"})}
             if mods.shift && c!='z' {return .Pass}
             let op=if c=='a' {"all"} else if c=='z' {if mods.shift {"redo"} else {"undo"}}
                 else if c=='y' {"redo"} else if c=='c' {"copy"} else if c=='x' {"cut"}

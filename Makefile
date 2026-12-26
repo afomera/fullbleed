@@ -174,6 +174,7 @@ linux-desktop-smoke: linux
 	sh linux/window-smoke.sh
 	sh linux/scroll-smoke.sh
 	sh linux/selection-smoke.sh
+	sh linux/paste-smoke.sh
 	sh linux/navigation-smoke.sh
 	sh linux/print-smoke.sh
 	sh linux/accessibility-smoke.sh

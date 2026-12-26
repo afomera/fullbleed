@@ -57,10 +57,10 @@ static void bounds(GdkPixbufLoader *loader, int w, int h, Picture *p) {
 
 // Only FullBleed's own generated artwork can reach the SVG loader. Files
 // and network responses always go through the explicit raster allowlist.
-static void decode(Picture *p) {
+static const char *decode(Picture *p) {
     const guint8 *data = p->input->data;
     guint len = p->input->len;
-    if (len < 12) return;
+    if (len < 12) return NULL;
     const char *type =
         p->figure ? "svg" :
         !memcmp(data,"\x89PNG\r\n\x1a\n",8) ? "png" :
@@ -68,9 +68,9 @@ static void decode(Picture *p) {
         !memcmp(data,"RIFF",4) && !memcmp(data+8,"WEBP",4) ? "webp" :
         !memcmp(data,"GIF8",4) ? "gif" :
         !memcmp(data,"BM",2) ? "bmp" : NULL;
-    if (!type) return;
+    if (!type) return NULL;
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type(type,NULL);
-    if (!loader) return;
+    if (!loader) return NULL;
     g_signal_connect(loader,"size-prepared",G_CALLBACK(bounds),p);
     gboolean ok = gdk_pixbuf_loader_write(loader,data,len,NULL);
     if (gdk_pixbuf_loader_close(loader,NULL) && ok && !p->invalid) {
@@ -79,6 +79,20 @@ static void decode(Picture *p) {
             p->result = gdk_pixbuf_get_has_alpha(buf) ? g_object_ref(buf) : gdk_pixbuf_add_alpha(buf,FALSE,0,0,0);
     }
     g_object_unref(loader);
+    return p->result ? type : NULL;
+}
+
+// Validate the bytes using the same raster-only loader and pixel limits
+// as Preview. The attachment itself retains its original resolution.
+uint64_t fb_picture_validate(const guint8 *data, uint64_t len) {
+    if (!data || !len || len > G_MAXUINT) return 0;
+    GByteArray bytes = { (guint8 *)data, (guint)len };
+    Picture p = { .input = &bytes };
+    const char *type = decode(&p);
+    if (!type) return 0;
+    g_object_unref(p.result);
+    return !strcmp(type,"png") ? 1 : !strcmp(type,"jpeg") ? 2 :
+           !strcmp(type,"webp") ? 3 : !strcmp(type,"gif") ? 4 : 5;
 }
 
 static gpointer worker(gpointer arg) {

@@ -129,7 +129,7 @@ priv fn visual_step(layout:VisualState,text:str,pos:u64,right:bool) -> u64 {
     previous
 }
 
-priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost} {
+priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,DesktopInput,PictureHost,std.sys.Fs} {
     let op=a.op
     if s.visual.lines.is_empty() {return false}
     if op=="scrollUp" || op=="scrollDown" {
@@ -200,7 +200,7 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
             if op=="back" || op=="delete" {
                 if !selected && table_delete(mut s,index,op=="back") {return true}
             } else if op=="enter" || op=="insert" || op=="space" || op=="paste" {
-                let text=if op=="paste" {win.clipboard_read() ?? return true}
+                let text=if op=="paste" {editor_paste(mut s,win,a.text=="plain") ?? return true}
                     else if op=="enter" {"\n"} else if op=="space" {" "} else {a.text.clone()}
                 if !selected {select_to(mut s.d,std.num.clamp(pos,visual_begin(s.visual,line),visual_end(s.visual,line)),false)}
                 insert_cell_text(mut s.d,line.missing,cell_text(text))

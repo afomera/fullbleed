@@ -9,6 +9,7 @@ priv fn command_field() -> ui.Id {
 // Menu and keyboard shortcuts share dispatch, including selection handling,
 // unsaved-document prompts and the user's current key assignments.
 priv fn command_action(op:str) -> Action {
+    if op=="pastePlain" {return Action {op:"paste",text:"plain"}}
     if op.starts_with("mark:") {return Action {op:"mark",text:op[5..op.len()].clone()}}
     if op.starts_with("preview:") {return Action {op:"positionPreview",text:op[8..op.len()].clone()}}
     Action {op:op.clone()}
@@ -20,7 +21,7 @@ priv fn menu_items(p:LinuxPreferences,query:str) -> Vec<LinuxCommand> {
     // Group file operations together and leave Quit at the bottom.
     let extra=[
         ["undo","Undo","z"],["redo","Redo","Z"],["cut","Cut","x"],["copy","Copy","c"],
-        ["paste","Paste","v"],["all","Select all","a"],["mark:highlight","Highlight",""],
+        ["paste","Paste","v"],["pastePlain","Paste as Plain Text","V"],["all","Select all","a"],["mark:highlight","Highlight",""],
         ["outline","Toggle outline",""],["flipEditor","Switch editor",""],
         ["pane:sync","Synchronize scrolling",""],["pane:balance","Balance panes",""],
         ["preview:right","Preview on the right",""],["preview:left","Preview on the left",""],
@@ -40,7 +41,7 @@ priv fn menu_items(p:LinuxPreferences,query:str) -> Vec<LinuxCommand> {
         for c in items {
             let category=match c.op {
                 "new"|"open"|"openFolder"|"save"|"saveAs"|"export"|"print"|"savePDF"|"revealCurrent"=>"File",
-                "undo"|"redo"|"copy"|"cut"|"paste"|"all"|"find"=>"Edit",
+                "undo"|"redo"|"copy"|"cut"|"paste"|"pastePlain"|"all"|"find"=>"Edit",
                 "newTab"|"close"|"reopen"|"prevTab"|"nextTab"=>"Tabs",
                 "settings"|"quit"=>"FullBleed",
                 "codePicker"|"formatTable"=>"Format",

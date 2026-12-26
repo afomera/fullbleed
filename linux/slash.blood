@@ -1,5 +1,17 @@
 namespace fullbleed
 
+priv fn literal_region(s:Linux,pos:u64) -> bool {
+    if front_bounds(s.d.doc.text(),s.d.editing_properties) is .Some(meta) {if pos<meta.after {return true}}
+    for card in s.page.layout.cards {
+        if !card.code {continue}
+        if pos<s.offsets[card.first] {break}
+        let i=card.end
+        if i<s.page.runs.len() && s.page.runs[i].kind=="hide" {i+=1}
+        if i>=s.offsets.len() || pos<s.offsets[i] {return true}
+    }
+    false
+}
+
 // Called just after editing, while the offsets still describe the source
 // before the keystroke. The line start has not moved on a fresh slash.
 priv fn update_slash(mut s:Linux,a:Action) {
@@ -16,16 +28,7 @@ priv fn update_slash(mut s:Linux,a:Action) {
     let start=pos
     while start>0 && text.byte(start-1)!=10 {start-=1}
     let line=quick_query(text[start..pos],open) ?? return
-    if !open {
-        if front_matter(text) is .Some(meta) {if start<meta.after {return}}
-        for card in s.page.layout.cards {
-            if !card.code {continue}
-            if start<s.offsets[card.first] {break}
-            let i=card.end
-            if i<s.page.runs.len() && s.page.runs[i].kind=="hide" {i+=1}
-            if i>=s.offsets.len() || start<s.offsets[i] {return}
-        }
-    }
+    if !open && literal_region(s,start) {return}
     let query=line[1..line.len()].clone()
     if quick_matches(query).is_empty() {return}
     s.popup=Popover {kind:"slash",query:move query}
