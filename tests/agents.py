@@ -62,7 +62,10 @@ def mcp(env,program,edit):
         hello=rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
         assert hello['result']['protocolVersion']=='2025-06-18'
         info=plistlib.loads((program.parents[1]/'Info.plist').read_bytes())
-        assert hello['result']['serverInfo']=={'name':'fullbleed','version':info['CFBundleShortVersionString']}
+        version=info['CFBundleShortVersionString']
+        if 'FullBleedPrerelease' in info:
+            version+='-'+info['FullBleedPrerelease']
+        assert hello['result']['serverInfo']=={'name':'fullbleed','version':version}
         rpc('notifications/initialized',notify=True)
         tools=rpc('tools/list')['result']['tools']
         assert len(tools)==(11 if edit else 4)

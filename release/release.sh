@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-version=$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)
-build=$(plutil -extract CFBundleVersion raw -o - Info.plist)
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $build =~ ^[0-9]+$ ]] || exit 1
-folder=".build/release/$version-$build"
+source release/version.sh
+read_version Info.plist
+grep -Fqx "    version: \"$release_id\"" blood/package.blood || { echo "Package version must be $release_id" >&2; exit 1; }
+folder=".build/release/$release_id-$build"
 arch=arm64
 dist_target=build-dist
 case "${1:-}" in
@@ -15,7 +15,7 @@ case "${1:-}" in
     dist_target=build-dist-intel
     folder="$folder-$arch" ;;
 esac
-file="FullBleed-$version-$arch"
+file="FullBleed-$release_id-$arch"
 app=FullBleed.app
 dmg="$file.dmg"
 identity=${SIGN_IDENTITY:-"Developer ID Application: Andrea Fomera (TU4485Z3KR)"}
@@ -31,8 +31,7 @@ check_signature() {
   grep -q '^Timestamp=' <<<"$details" || fail "Missing secure timestamp on $1"
   if [[ "$1" == *.app ]]; then
     grep -q '(runtime)' <<<"$details" || fail 'Missing hardened runtime'
-    [[ $(plutil -extract CFBundleShortVersionString raw -o - "$1/Contents/Info.plist") == "$version" &&
-       $(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist") == "$build" ]] || fail "Wrong version in $1"
+    [[ $(read_version "$1/Contents/Info.plist" && echo "$release_id-$build") == "$release_id-$build" ]] || fail "Wrong version in $1"
     [[ $(lipo -archs "$1/Contents/MacOS/FullBleed") == "$arch" ]] || fail "Expected $arch executable"
   fi
 }
@@ -115,6 +114,10 @@ finish_release() (
 
 stage_download() {
   (cd "$folder" && shasum -a 256 -c "$dmg.sha256" && verify_disk)
+  if [[ -n $channel ]]; then
+    echo "Prerelease only. Keeping $folder/$dmg out of stable downloads."
+    return
+  fi
   mkdir -p site/downloads
   cp "$folder/$dmg" "$folder/$dmg.sha256" site/downloads/
   # GitHub's latest/download URL needs the same asset name on every release.

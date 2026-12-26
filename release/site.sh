@@ -2,7 +2,12 @@
 # Stage web files and keep older versioned installer URLs working.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)
+source release/version.sh
+read_version Info.plist
+if [[ -n $channel ]]; then
+  # During a beta, keep serving the last stable version shown on the homepage.
+  version=$(sed -nE 's/.*<span data-version>v([0-9.]+)<\/span>.*/\1/p' site/index.html | sort -u)
+fi
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 releases=https://github.com/afomera/fullbleed/releases
 if [[ $(grep -Fc "<span data-version>v$version</span>" site/index.html) != 2 ]]; then

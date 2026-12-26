@@ -14,7 +14,25 @@ SIGN_IDENTITY := Developer ID Application: Andrea Fomera (TU4485Z3KR)
 NOTARY_TIMEOUT := 30m
 ```
 
-## Prepare a release
+## Prepare a beta
+
+Keep the short version numeric in `Info.plist` and increment the build once for both Macs. Set `FullBleedPrerelease` to `beta.1`, update the Finder display name and info string, and use the full version (e.g. `0.5.0-beta.1`) in `blood/package.blood`, `blood/mcp.blood` and the notes filename. For stable builds remove all three beta-specific plist entries and the version suffix, then increment the build.
+
+Run the Mac tests and signing steps below. With a beta suffix, staging skips website changes and stable aliases. The website continues to use the version printed on the stable homepage.
+
+On a Debian 13 build host for each Linux architecture, run `make linux-package` with the [Linux prerequisites](../linux/README.md), `patchelf` and `dpkg-deb`. Use the wgpu-native version and SHA-256 checks in `linux/Dockerfile`. The target builds a generic CPU binary, packages the graphics library alongside it, then checks the runtime path and MCP version in both extracted packages. Copy the files from `.build/linux/release/` back to the Mac under `.build/linux/release/` for ARM64 and `.build/linux-amd64/release/` for x86_64.
+
+Run `make beta-assets` to collect the two DMGs, four Linux packages and checksums. This step is local. After approval, push the intended revision and its beta tag, then create a GitHub **pre-release**. For Beta 1 use
+
+```sh
+gh release create v0.5.0-beta.1 --verify-tag --prerelease --latest=false \
+  --title 'FullBleed 0.5.0 Beta 1' --notes-file release/notes/0.5.0-beta.1.md \
+  .build/release/0.5.0-beta.1-11/assets/FullBleed-0.5.0-beta.1-*
+```
+
+Leave the stable website and latest release unchanged.
+
+## Prepare a stable release
 
 `make sign` and `make release` use Blood’s `--strip-blame` to reduce the installed size. Runtime checks still fire, but trap messages lose the function, file and line. Local builds, tests and `make dmg` previews keep these diagnostics.
 

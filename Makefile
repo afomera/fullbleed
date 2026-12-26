@@ -121,6 +121,10 @@ dmg sign notarize sign-intel notarize-intel download:
 release: test
 	bash release/release.sh release
 
+.PHONY: beta-assets
+beta-assets:
+	bash release/beta.sh
+
 dmg-art:
 	node release/artwork.mjs
 
@@ -153,6 +157,12 @@ linux-stage: $(if $(wildcard syntax/compile.py),$(GRAMMAR))
 
 linux: linux-stage
 	cd .build/linux/native && $(BLOOD) build fullbleed.main $(RELEASE_FLAGS) -o ../fullbleed
+
+.PHONY: linux-package
+linux-package: export BLOOD_CPU := generic
+linux-package: RELEASE_FLAGS += --strip-blame
+linux-package: linux $(if $(wildcard extras/notices.py),.build/ThirdParty.txt)
+	bash release/linux.sh
 
 linux-install: linux
 	install -Dm755 .build/linux/fullbleed "$(DESTDIR)$(LINUX_PREFIX)/bin/fullbleed"

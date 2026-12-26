@@ -2,9 +2,10 @@
 # The 660 x 420 artwork allows space for the Finder title bar and label baselines.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-version=$(plutil -extract CFBundleShortVersionString raw -o - "$root/Info.plist")
-volume="FullBleed $version"
+source "$root/release/version.sh"
 app=${1:?Expected path to FullBleed.app}
+read_version "$app/Contents/Info.plist"
+volume="FullBleed $label"
 out=${2:?Expected new DMG path}
 if [[ $(lipo -archs "$app/Contents/MacOS/FullBleed") == x86_64 ]]; then
   volume="$volume Intel"

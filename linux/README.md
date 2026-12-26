@@ -1,6 +1,24 @@
 # FullBleed on Linux
 
-This is a development build. Use a copy of your notes while testing.
+This is the first Linux beta. Use a copy of your notes while testing.
+
+## Install the beta
+
+Run `uname -m`. Choose **x86_64** for Intel or AMD, or **arm64** for aarch64. Both packages target Debian 13 with X11 or Wayland and a Vulkan driver.
+
+- For desktop integration, download the matching `.deb` and run `sudo apt install ./FullBleed-0.5.0-beta.1-linux-x86_64.deb` from your download folder. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed Beta from your app menu.
+- To try FullBleed without installing it, extract the matching `.tar.gz`, open the extracted directory and run `./bin/fullbleed`. Keep `bin` and `lib` together. This archive includes wgpu-native. It still needs the system libraries below.
+
+On Debian 13, install the archive's dependencies with
+
+```sh
+sudo apt install liblzma5 libcurl4t64 libgdk-pixbuf-2.0-0 libglib2.0-0t64 \
+  libatk-bridge2.0-0t64 libatk1.0-0t64 libwayland-client0 libxkbcommon0 libxcb1 \
+  libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 \
+  librsvg2-common webp-pixbuf-loader fonts-inter zenity weasyprint libgtk-4-1
+```
+
+Install the Vulkan driver for your GPU. Mesa users can install `mesa-vulkan-drivers`.
 
 ## Build and run
 
