@@ -52,6 +52,8 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,win:ui.Window,editor_h
     let page=scene.rect_of(id.child("page")) ?? return
     let extent=std.num.max(0.0f32,page.h-frame.h)
     let requested=std.mem.take(mut s.scroll.preview)
+    let shift=measure_sections(mut s.preview,mut scene,id,frame.h)
+    if shift!=0.0 && requested.is_none() {requested=.Some(scene.scroll_of(id)+shift)}
     // Hit-test newly revealed text even after the pointer stops moving.
     if s.selection.dragging && s.panes.drag_at!=0 {
         let y=std.num.clamp(s.panes.drag_y,frame.y,frame.y+frame.h)
@@ -72,10 +74,20 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,win:ui.Window,editor_h
     } else {s.panes.drag_at=0}
     if s.panes.jump!=std.u64.MAX {
         let index=s.panes.jump
-        s.panes.jump=std.u64.MAX
-        let line=scene.rect_of(id.child("page").child("line$index")) ?? return
-        let target=std.num.clamp(line.y-page.y-22.0,0.0f32,extent)
-        requested=.Some(target)
+        let parent=id.child("page")
+        let target=0.0f32
+        let visible=true
+        if !s.preview.sections.is_empty() {
+            let n=preview_section(s.preview,index)
+            parent=parent.child("section$n")
+            target=s.preview.sections[n].y
+            visible=scene.rect_of(parent).is_some()
+        }
+        if visible {
+            s.panes.jump=std.u64.MAX
+            if scene.rect_of(parent.child("line$index")) is .Some(line) {target=line.y-page.y-22.0}
+        }
+        requested=.Some(std.num.clamp(target,0.0f32,extent))
     }
     if requested is .Some(target) {
         let shown=scene.eph.scroll_at(id,scene.now_ns).x
@@ -110,13 +122,12 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,win:ui.Window,editor_h
 }
 
 priv fn pane_pointer(s:Linux,scene:ui.Scene<Action>,mut win:ui.Window) needs {ui.WindowHost} {
-    if s.mode!="split" {return}
     let id=scene.hovered()
     if s.resizing || id==ui.key("desktop").child("main").child("divider").child("handle") {
         let _=win.set_cursor(if s.settings.prefs.vertical {.ResizeNS} else {.ResizeEW})
     } else if id==ui.key("desktop").child("main").child("grip").child("handle") {
         let _=win.set_cursor(.Pointer)
-    }
+    } else {let _=win.set_cursor(scene.hover_cursor())}
 }
 
 priv fn pane_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
@@ -164,6 +175,7 @@ priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
         v.stack("handle",ui.Box {h:.Fill,style:st}) {mut v =>
             v.describe(ui.SELECTABLE,"Resize panes. Double-click to balance.")
         }
+        v.cursor_hint(if vertical {.ResizeNS} else {.ResizeEW})
         v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
             if e.kind is .Down {button:.Left,clicks:n} {return .Send(Action {op:if n==2 {"pane:balance"} else {"pane:begin"}})}
             if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"pane:end"})}

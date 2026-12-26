@@ -1,0 +1,127 @@
+namespace fullbleed
+
+// Keep the complete Markdown and selection model, but only declare controls
+// around the viewport. A section ends between paragraphs, never inside a card.
+@derive(Copy)
+priv struct PreviewSection {first:u64,card:u64,y:f32}
+
+priv struct PreviewWindow {
+    // The final entry is a sentinel giving the total height and run count.
+    sections:Vec<PreviewSection> =[]
+    first:u64=0
+    end:u64=0
+    width:f32=0.0
+}
+
+priv fn preview_section(index:PreviewWindow,run:u64) -> u64 {
+    let lo=0u64
+    let hi=index.sections.len()-1
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if index.sections[mid].first<=run {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+priv fn preview_at(index:PreviewWindow,y:f32) -> u64 {
+    let lo=0u64
+    let hi=index.sections.len()-1
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if index.sections[mid].y<=y {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+priv fn preview_window(page:Page,width:f32) -> PreviewWindow {
+    let index=PreviewWindow {width}
+    if page.runs.len()<1200 {return move index}
+    let cols=std.num.max(10u64,(std.num.max(0.0f32,width-60.0)/8.0).to_u64())
+    let i=0u64
+    let card=0u64
+    let y=0.0f32
+    let start=0.0f32
+    while i<page.runs.len() {
+        if index.sections.is_empty() || y-start>=640.0 {
+            index.sections.push(PreviewSection {first:i,card,y})
+            start=y
+        }
+        while card<page.layout.cards.len() && page.layout.cards[card].first<i {card+=1}
+        if card<page.layout.cards.len() && page.layout.cards[card].first==i {
+            i=page.layout.cards[card].end
+            card+=1
+            while i<page.runs.len() && (page.runs[i].kind=="hide" || page.runs[i].kind=="quoteEnd") {i+=1}
+            if i<page.runs.len() && page.runs[i].kind=="break" {i+=1}
+            y+=120.0
+            continue
+        }
+        if page.runs[i].folded || page.runs[i].kind=="detailsEnd" {i+=1;continue}
+        if page.runs[i].kind=="table" || page.runs[i].kind=="row" {
+            if table_row_index(page.layout.cells,i) is .Some(cell) {
+                i=page.layout.cells[cell+page.layout.cells[cell].columns-1].end
+                y+=40.0
+                continue
+            }
+        }
+        let next=if card<page.layout.cards.len() {page.layout.cards[card].first} else {page.runs.len()}
+        let a=i
+        let bytes=0u64
+        while i<next && !paragraph_end(page.runs[i].kind) {
+            bytes+=page.runs[i].text.len()
+            i+=1
+        }
+        y+=if i==a {14.0} else {27.5+27.5*((std.num.max(1u64,bytes)-1)/cols).to_f32()}
+        if i<next {i+=1}
+    }
+    index.sections.push(PreviewSection {first:i,card,y})
+    index.end=std.num.min(4u64,index.sections.len()-1)
+    move index
+}
+
+// Replace estimates with actual laid-out heights; compensate only for changes
+// above the viewport so wrapping, images and theme changes don't move the anchor.
+priv fn measure_sections(mut index:PreviewWindow,mut scene:ui.Scene<Action>,id:ui.Id,view:f32) -> f32 {
+    if index.sections.is_empty() {return 0.0}
+    let page=id.child("page")
+    let at=scene.scroll_of(id)
+    let anchor=preview_at(index,at)
+    let shift=0.0f32
+    let delta=0.0f32
+    for n in index.first..index.end {
+        let box=scene.rect_of(page.child("section$n")) ?? continue
+        let change=box.h-(index.sections[n+1].y-index.sections[n].y)
+        index.sections[n].y+=delta
+        delta+=change
+        if n<anchor {shift+=change}
+    }
+    if delta!=0.0 {
+        for n in index.end..index.sections.len() {index.sections[n].y+=delta}
+    }
+    let first=preview_at(index,at+shift-480.0)
+    let end=preview_at(index,at+shift+view+480.0)+1
+    if first!=index.first || end!=index.end || delta!=0.0 {
+        index.first=first
+        index.end=end
+        scene.invalidate()
+    }
+    shift
+}
+
+test "Large previews retain offscreen links and keep fenced blocks intact" {
+    let text=""
+    for i in 0..1800 {text.push("Paragraph $i\n\n")}
+    text.push("```ruby\nputs 42\n```\n\n# Last heading\n")
+    let page=presented_page(text,1,false,[])
+    let index=preview_window(page,600.0)
+    assert index.sections.len()>index.end+1
+    let last=index.sections.len()-1
+    assert index.sections[last].first==page.runs.len()
+    assert preview_at(index,index.sections[last].y)==last-1
+    for card in page.layout.cards {
+        assert preview_section(index,card.first)==preview_section(index,card.end-1)
+    }
+    for n in 1..last {
+        assert index.sections[n].first>index.sections[n-1].first
+        assert preview_at(index,index.sections[n].y)==n
+    }
+}

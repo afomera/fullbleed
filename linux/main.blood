@@ -40,6 +40,7 @@ priv struct Linux {
     tabs:LinuxTabs=LinuxTabs {}
     pictures:LinuxPictures=LinuxPictures {}
     syntax:LinuxSyntax=LinuxSyntax {}
+    preview:PreviewWindow=PreviewWindow {}
     visual:VisualState=VisualState {}
     tool:str=""
     query:str=""
@@ -91,6 +92,9 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
         refresh_syntax(mut s.syntax,s.page,s.d.doc,s.offsets)
         s.words=word_count(s.d.doc.text())
     }
+    let body=w-panel_width(s,w)
+    let paper=if s.detached=="read" {s.pane_w} else if s.mode=="split" && !s.settings.prefs.vertical {body-width-1.0} else {body}
+    if dirty || s.preview.width!=paper {s.preview=preview_window(s.page,paper)}
     let count=capacity(if s.detached=="write" {s.pane_h} else {source_height(s,h-content_top(s)-42.0)})
     s.page_rows=std.num.max(1u64,count-1)
     if reveal {

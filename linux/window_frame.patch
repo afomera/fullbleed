@@ -51,6 +51,14 @@ diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 +    }
 +    wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shape);
      if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
+@@ -553,6 +580,6 @@
+     s->ptr_inside = true;
+-    (void)apply_cursor(s, s->cur_kind);
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    (void)apply_cursor(s, s->cur_kind);
+     // Report the entry point so hover and a wheel before motion hit what is under the pointer.
 @@ -577,2 +604,3 @@
      LinuxShell *s = d;
 +    uint32_t old_edge = fb_edge(s);

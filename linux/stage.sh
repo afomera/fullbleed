@@ -36,7 +36,7 @@ Package {
         linux: Link {
             c_sources: ["tables.c","images.c","appearance.c","print.c","accessibility.c","x11_ime.c"]
             c_flags: [$includes]
-            libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
+            libs: ["lzma","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
         }
     }}
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
@@ -55,6 +55,7 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
    ! cmp -s ../../../linux/desktop_input.patch staged.patch ||
    ! cmp -s ../../../linux/activation.patch staged.activation ||
    ! cmp -s ../../../linux/window_frame.patch staged.frame ||
+   ! cmp -s ../../../linux/font_fallback.patch staged.fonts ||
    ! cmp -s ../../../linux/text_fragment.patch staged.fragment ||
    ! cmp -s ../../../linux/clipboard.patch staged.clipboard ||
    ! cmp -s ../../../linux/surrounding.patch staged.surrounding ||
@@ -84,6 +85,8 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     (cd ../../.. && git apply --directory=.build/linux/native linux/clipboard.patch)
     cp ../../../linux/surrounding.patch staged.surrounding
     cp ../../../linux/clipboard.patch staged.clipboard
+    (cd ../../.. && git apply --directory=.build/linux/native linux/font_fallback.patch)
+    cp ../../../linux/font_fallback.patch staged.fonts
     cp ../../../linux/text_fragment.patch staged.fragment
     cp ../../../linux/x11_ime.patch staged.ime
     cp ../../../linux/window_frame.patch staged.frame
@@ -91,5 +94,5 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
 fi
-cp ../../../linux/paste.h ../../../linux/surrounding.h pkg/ui/linux/
+cp ../../../linux/font_fallback.h ../../../linux/paste.h ../../../linux/surrounding.h pkg/ui/linux/
 sh ../../../linux/ime.sh

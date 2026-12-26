@@ -235,6 +235,15 @@ priv fn lex(p:Language,s:str) -> str {
             else if row.starts_with("@@") {role="blue"}
             else if b==43 {role="green"}
             else if b==45 {role="accent"}
+        } else if p.diagram && b==124 {
+            // Flowchart edges carry prose between pipes. An unfinished
+            // label must never swallow the following line.
+            while i<s.len() && s.byte(i)!=10 && s.byte(i)!=13 {
+                let c=s.byte(i)
+                i+=1
+                if c==124 {break}
+                if c==92 && i<s.len() && s.byte(i)!=10 && s.byte(i)!=13 {i+=1}
+            }
         } else if p.diagram && (b==45 || b==61) && next==b && at(s,i+1)==62 {
             i+=2;role="gold"
         } else if p.title=="Lua" && b==45 && next==45 && at(s,i+1)==91 && bracket_end(s,i+1)>i+1 {

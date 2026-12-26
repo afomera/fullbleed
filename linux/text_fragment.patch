@@ -1,8 +1,31 @@
 --- a/pkg/ui/view.blood
 +++ b/pkg/ui/view.blood
-@@ -21,5 +21,38 @@
+@@ -21,6 +21,63 @@
  namespace ui
 -
++
++// Custom input handlers (prose, links, dividers) are distinct from
++// normal controls in the authority hit test. Prefer the topmost control.
++pub fn View.cursor_hint<Msg>(mut v: ui.View<Msg>, kind: ui.PointerCursor) {
++    if v.is_probe { return }
++    let node = last_scoped_node(v) ?? return
++    v.cursor_hints.push((v.decl.id[node.to_u64()],kind))
++}
++
++pub fn Scene.hover_cursor<Msg>(w: ui.Scene<Msg>) -> ui.PointerCursor {
++    let id = w.hovered()
++    if !id.is_none() {
++        if w.slab.v.decl.find(id) is .Some(ix) {
++            if ui.engine.field_flags(w.slab.v.decl,ix.to_u64()).1 { return .Text }
++            if w.slab.v.decl.msg[ix.to_u64()] is .Some(_) { return .Pointer }
++        }
++    }
++    let input = w.eph.input_hover ?? return .Default
++    for hint in w.slab.v.cursor_hints {
++        if hint.0.bits == input.owner.key { return hint.1 }
++    }
++    .Default
++}
 +
 +/// Byte range covered by one displayed text fragment. Use the presented
 +/// bounds so nested layout, alignment and scrolling stay in the same space.
@@ -39,20 +62,19 @@
 +
  /// Phase 1's writer. Only this draw's declaration and message slots are published.
  pub struct View<Msg> {
++    cursor_hints: Vec<(ui.Id,ui.PointerCursor)> = []
      window: u64 = 1
-@@ -28,6 +61,7 @@
-     priv simple_fields: ui.engine.SimpleFieldBook = ui.engine.SimpleFieldBook {}
+     decl: ui.engine.Decl
+@@ -29,4 +86,5 @@
      /// The numbers `View.spring` keeps moving. Only one of a scene's two views holds any.
      springs: ui.engine.SpringBook = ui.engine.SpringBook {}
 +    fragments: Vec<ui.TextFragment> = []
      msgs: Vec<Msg>
      fields: Vec<ui.engine.FieldBinding>
-     field_stops: Vec<ui.authority.GlyphStop>
-@@ -164,6 +198,7 @@
-     v.simple_fields.begin_frame()
+@@ -165,4 +223,6 @@
      v.springs.begin()
      v.decl.clear()
 +    v.fragments.clear()
++    v.cursor_hints.clear()
      v.msgs.clear()
      v.fields.clear()
-     v.field_stops.clear()

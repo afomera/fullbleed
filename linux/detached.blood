@@ -30,7 +30,7 @@ priv fn draw_external(s:Linux,mut v:ui.View<Action>) {
         }
         settings_shortcuts(mut v,s)
         if s.detached=="read" {
-            v.stack("preview${s.tabs.id}",ui.Box.fill()) {mut v => preview(mut v,s.page,t,w,s.syntax,s.pictures,s.selection);preview_scrollbar(mut v,s,w,h)}
+            v.stack("preview${s.tabs.id}",ui.Box.fill()) {mut v => preview(mut v,s.page,t,w,s.syntax,s.pictures,s.selection,s.preview);preview_scrollbar(mut v,s,w,h)}
             if s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
             note_tip(mut v,s,w,h)
         } else {
@@ -52,6 +52,7 @@ priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>
         scene.invalidate()
     }
     let kind=scene.step_host_with(s,mut pane,detached_view)
+    let _=pane.set_cursor(scene.hover_cursor())
     if redraw && !s.confirm {
         if external_picker(s) && s.syntax.menu.open {scene.input_with(mut s,.Focus {id:language_field()},detached_view,queue)}
         else if s.detached=="write" {scene.input_with(mut s,.Focus {id:ui.key("desktop").child("main").child("source")},detached_view,queue)}

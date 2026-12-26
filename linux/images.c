@@ -1,6 +1,7 @@
 // GdkPixbuf and curl do blocking work on a worker. Blood owns the document
 // cache, transfer budget, local file reads, GPU uploads and view lifecycle.
 #include <curl/curl.h>
+#include <dlfcn.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <stdint.h>
 #include <string.h>
@@ -21,24 +22,52 @@ static size_t receive(void *data, size_t unit, size_t count, void *userdata) {
     return count;
 }
 
+// Debian versions its libcurl symbols by TLS backend. Fedora exports
+// the same libcurl.so.4 ABI without those versions. Resolve once on the
+// first remote request, keeping local images independent of the network stack.
+static struct {
+    __typeof__(&curl_easy_init) init;
+    __typeof__(&curl_easy_setopt) option;
+    __typeof__(&curl_easy_perform) perform;
+    __typeof__(&curl_easy_getinfo) info;
+    __typeof__(&curl_easy_cleanup) cleanup;
+} http;
+
+static gboolean load_http(void) {
+    static gsize state;
+    if (g_once_init_enter(&state)) {
+        void *lib = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+        if (lib) {
+            http.init = dlsym(lib, "curl_easy_init");
+            http.option = dlsym(lib, "curl_easy_setopt");
+            http.perform = dlsym(lib, "curl_easy_perform");
+            http.info = dlsym(lib, "curl_easy_getinfo");
+            http.cleanup = dlsym(lib, "curl_easy_cleanup");
+        }
+        g_once_init_leave(&state, http.init && http.option && http.perform && http.info && http.cleanup ? 1 : 2);
+    }
+    return state == 1;
+}
+
 static gboolean fetch(Picture *p) {
-    CURL *c = curl_easy_init();
+    if (!load_http()) return FALSE;
+    CURL *c = http.init();
     if (!c) return FALSE;
     long code = 0;
-    gboolean ok = !curl_easy_setopt(c, CURLOPT_URL, p->url) &&
-        !curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https") &&
-        !curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") &&
-        !curl_easy_setopt(c, CURLOPT_DISALLOW_USERNAME_IN_URL, 1L) &&
-        !curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L) &&
-        !curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L) &&
-        !curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L) &&
-        !curl_easy_setopt(c, CURLOPT_TIMEOUT, 25L) &&
-        !curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)p->limit) &&
-        !curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, receive) &&
-        !curl_easy_setopt(c, CURLOPT_WRITEDATA, p) &&
-        !curl_easy_perform(c) && !curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code) &&
+    gboolean ok = !http.option(c, CURLOPT_URL, p->url) &&
+        !http.option(c, CURLOPT_PROTOCOLS_STR, "http,https") &&
+        !http.option(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") &&
+        !http.option(c, CURLOPT_DISALLOW_USERNAME_IN_URL, 1L) &&
+        !http.option(c, CURLOPT_FOLLOWLOCATION, 1L) &&
+        !http.option(c, CURLOPT_MAXREDIRS, 5L) &&
+        !http.option(c, CURLOPT_NOSIGNAL, 1L) &&
+        !http.option(c, CURLOPT_TIMEOUT, 25L) &&
+        !http.option(c, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)p->limit) &&
+        !http.option(c, CURLOPT_WRITEFUNCTION, receive) &&
+        !http.option(c, CURLOPT_WRITEDATA, p) &&
+        !http.perform(c) && !http.info(c, CURLINFO_RESPONSE_CODE, &code) &&
         code >= 200 && code < 300;
-    curl_easy_cleanup(c);
+    http.cleanup(c);
     return ok;
 }
 

@@ -151,6 +151,7 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     }
     scroll_track(mut v,s,"visual",w-12.0,0.0,h,scroll,h,s.visual.total)
     v.end(move area)
+    v.cursor_hint(.Text)
     v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
         if e.kind is .Key {key:k,repeat:_} {return key_action(k,e.mods)}
         if e.kind is .Composing {text:value,caret:at} {return .Send(Action {op:"preedit",text:value.clone(),index:at})}

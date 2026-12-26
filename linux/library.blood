@@ -213,6 +213,7 @@ priv fn resize_edge(mut v:ui.View<Action>,s:Linux,n:u64,x:f32,h:f32,available:f3
     let st=v.style(ui.Style {overlay:true,blocks_input:true})
     v.stack("sideEdge$n",at(x-4.0,55.0,8.0,h-55.0)) {mut v =>
         v.rect("drag",ui.Box {style:st,h:.Fill})
+        v.cursor_hint(.ResizeEW)
         v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
             if e.kind is .Down {button:.Left,clicks:_} {return .Send(Action {op:"startSide",index:n})}
             if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"finishSide"})}

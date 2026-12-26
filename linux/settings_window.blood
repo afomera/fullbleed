@@ -61,6 +61,7 @@ priv fn preferences_frame(mut s:Linux,mut win:ui.Window,mut scene:ui.Scene<Actio
     if redraw || frame.state!=s.settings.frame.state {scene.invalidate()}
     s.settings.frame=frame
     let kind=scene.step_host_with(s,mut win,draw_settings)
+    let _=win.set_cursor(scene.hover_cursor())
     if s.settings.focus_filter {
         scene.input_with(mut s,.Focus {id:ui.key("desktop").child("settings").child("search").child("filter")},draw_settings,queue_preferences)
         s.settings.focus_filter=false

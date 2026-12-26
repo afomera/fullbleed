@@ -20,6 +20,7 @@ priv fn tone_color(tone:str,t:Theme) -> str {
 // Wrap a run at the last space that fits, falling back to a grapheme
 // boundary for long URLs and unbroken code.
 priv fn fragment(mut v:ui.View<Action>,text:str,font:ui.Font,room:f32,empty:bool) -> u64 {
+    if text.len()<=512 && v.measure_text(text,font)<=room {return text.len()}
     let i:u64=0
     let space:u64=0
     while i<text.len() {
@@ -156,6 +157,10 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
     v.end(move row)
 }
 
+priv fn paragraph_end(kind:str) -> bool {
+    kind=="break" || kind=="propertyLine" || kind=="propertyGap" || kind=="propertyEnd"
+}
+
 priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictures:LinuxPictures,sel:ReadingSelection) {
     let i=start
     while i<end {
@@ -167,8 +172,7 @@ priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictu
             }
         }
         let a=i
-        while i<end && p.runs[i].kind!="break" && p.runs[i].kind!="propertyLine" &&
-            p.runs[i].kind!="propertyGap" && p.runs[i].kind!="propertyEnd" {i+=1}
+        while i<end && !paragraph_end(p.runs[i].kind) {i+=1}
         if i==a {v.spacer("gap$a",fixed(1.0),fixed(14.0))}
         else {
             v.col("line$a",ui.Box {}) {mut v => paragraph(mut v,p,t,a,i,w,"",pictures,sel)}
@@ -185,7 +189,7 @@ priv fn language_badge(mut v:ui.View<Action>,key:str,t:Theme,x:f32,y:f32,span:f3
             v.on_click(Action {op:"languages",index:run,anchor:v.scope_id()})
             language_icon(mut v,badges,t,tag,4.0,4.5)
             label(mut v,"lang",lang,23.0,0.0,span-43.0,25.0,13.0,t.ink,ui.FACE_BOLD)
-            if span>54.0 {label(mut v,"arrow","⌄",span-17.0,-2.0,15.0,25.0,13.0,t.muted,ui.FACE_REGULAR)}
+            if span>54.0 {icon(mut v,"arrow","chevron.down",span-17.0,6.0,10.0,t.muted)}
         }
     }
 }
@@ -245,37 +249,55 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,synt
     }
 }
 
-priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSyntax,pictures:LinuxPictures,sel:ReadingSelection) {
+priv fn preview_content(mut v:ui.View<Action>,page:Page,t:Theme,w:f32,syntax:LinuxSyntax,pictures:LinuxPictures,sel:ReadingSelection,from:PreviewSection,to:PreviewSection) {
+    let i=from.first
+    for n in from.card..to.card {
+        let card=page.layout.cards[n]
+        if card.first<i {continue}
+        prose(mut v,page,t,i,card.first,w,pictures,sel)
+        let pad=if card.first==0 && page.runs[0].kind=="properties" {2.0f32} else if card.code {5.0f32} else {14.0f32}
+        v.col("block${card.first}",ui.Box {pad:ui.Insets {top:pad,bottom:4.0}}) {mut v =>
+            if card.first==0 && page.runs[0].kind=="properties" {
+                let plan=metadata_layout(page,w,false)
+                metadata_card(mut v,plan,t,w)
+            } else if card.code {code_card(mut v,page,t,card,w,syntax,pictures,sel)}
+            else {
+                let tint=tone_color(card.tone,t)
+                let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(tint),0.028)),
+                    border:.Some(ui.Color.from_rgb(hex(tint),0.065)),border_w:1.0,radius:10.0})
+                v.row("quote",ui.Box {style:st,pad:ui.Insets {left:14.0,top:9.0,bottom:9.0,right:14.0},gap:10.0}) {mut v =>
+                    if card.symbol=="lightbulb" {icon(mut v,"bulb","lightbulb",0.0,5.0,17.0,tint)}
+                    else {v.rect("bar",ui.Box {w:fixed(3.0),h:.Fill,style:v.style(ui.Style {bg:.Some(color(tint))})})}
+                    v.col("body",ui.Box {}) {mut v => prose(mut v,page,t,card.first,card.end,w-56.0,pictures,sel)}
+                }
+            }
+        }
+        i=card.end
+        while i<page.runs.len() && (page.runs[i].kind=="hide" || page.runs[i].kind=="quoteEnd") {i+=1}
+        if i<page.runs.len() && page.runs[i].kind=="break" {i+=1}
+    }
+    prose(mut v,page,t,i,to.first,w,pictures,sel)
+}
+
+priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSyntax,pictures:LinuxPictures,sel:ReadingSelection,index:PreviewWindow) {
     let paper=v.style(ui.Style {bg:.Some(color(t.paper))})
     let w=std.num.max(80.0f32,width-60.0)
     v.scroll("preview",ui.Box {h:.Fill,style:paper}) {mut v =>
         v.col("page",ui.Box {pad:ui.Insets {top:22.0,left:24.0,right:36.0,bottom:40.0}}) {mut v =>
-            let i:u64=0
-            for card in page.layout.cards {
-                if card.first<i {continue}
-                prose(mut v,page,t,i,card.first,w,pictures,sel)
-                let pad=if card.first==0 && page.runs[0].kind=="properties" {2.0f32} else if card.code {5.0f32} else {14.0f32}
-                v.col("block${card.first}",ui.Box {pad:ui.Insets {top:pad,bottom:4.0}}) {mut v =>
-                    if card.first==0 && page.runs[0].kind=="properties" {
-                        let plan=metadata_layout(page,w,false)
-                        metadata_card(mut v,plan,t,w)
-                    } else if card.code {code_card(mut v,page,t,card,w,syntax,pictures,sel)}
-                    else {
-                        let tint=tone_color(card.tone,t)
-                        let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(tint),0.028)),
-                            border:.Some(ui.Color.from_rgb(hex(tint),0.065)),border_w:1.0,radius:10.0})
-                        v.row("quote",ui.Box {style:st,pad:ui.Insets {left:14.0,top:9.0,bottom:9.0,right:14.0},gap:10.0}) {mut v =>
-                            if card.symbol=="lightbulb" {icon(mut v,"bulb","lightbulb",0.0,5.0,17.0,tint)}
-                            else {v.rect("bar",ui.Box {w:fixed(3.0),h:.Fill,style:v.style(ui.Style {bg:.Some(color(tint))})})}
-                            v.col("body",ui.Box {}) {mut v => prose(mut v,page,t,card.first,card.end,w-56.0,pictures,sel)}
-                        }
+            if index.sections.is_empty() {
+                preview_content(mut v,page,t,w,syntax,pictures,sel,PreviewSection {first:0,card:0,y:0.0},
+                    PreviewSection {first:page.runs.len(),card:page.layout.cards.len(),y:0.0})
+            } else {
+                let rows=index.sections
+                if index.first>0 {v.spacer("before",fixed(1.0),fixed(rows[index.first].y))}
+                for n in index.first..index.end {
+                    v.col("section$n",ui.Box {}) {mut v =>
+                        preview_content(mut v,page,t,w,syntax,pictures,sel,rows[n],rows[n+1])
                     }
                 }
-                i=card.end
-                while i<page.runs.len() && (page.runs[i].kind=="hide" || page.runs[i].kind=="quoteEnd") {i+=1}
-                if i<page.runs.len() && page.runs[i].kind=="break" {i+=1}
+                let tail=rows[rows.len()-1].y-rows[index.end].y
+                if tail>0.0 {v.spacer("after",fixed(1.0),fixed(tail))}
             }
-            prose(mut v,page,t,i,page.runs.len(),w,pictures,sel)
         }
         reading_input(mut v,sel.dragging,std.u64.MAX,false,"")
     }

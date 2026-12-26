@@ -1,0 +1,119 @@
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -18,3 +18,3 @@
+ #include <strings.h>
+-#include <fontconfig/fontconfig.h>
++#include "font_fallback.h"
+ #include <ft2build.h>
+@@ -80,2 +80,3 @@
+     bool     fb;
++    uint16_t extra;
+ } Shaped;
+@@ -278,3 +279,5 @@
+ }
+-
++
++static SizedFont *font_at_px(UiText *t, uint32_t slot, uint32_t px_q4);
++
+ // Slot 'slot' at 'size_milli', made on first use and kept in a small LRU; a slot nobody filled
+@@ -284,11 +287,2 @@
+     if (!t || size_milli == 0u) return NULL;
+-    const FaceFile *ff;
+-    if (slot == FALLBACK_SLOT + 1 && t->cjk.set) {
+-        ff = &t->cjk;
+-    } else if (slot == FALLBACK_SLOT) {
+-        ff = &t->fallback;
+-    } else {
+-        if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
+-        ff = &t->faces[slot];
+-    }
+     float pt = (float)size_milli / 16.0f;
+@@ -297,2 +291,7 @@
+     uint32_t px_q4 = q4 < 24.0f ? 24u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
++    return font_at_px(t, slot, px_q4);
++}
++
++static SizedFont *font_at_px(UiText *t, uint32_t slot, uint32_t px_q4) {
++    if (slot < UI_FACE_SLOTS && !t->faces[slot].set) slot = 0;
+     uint32_t key = (slot << 16) | px_q4;
+@@ -311,2 +310,10 @@
+     }
++    FaceFile extra;
++    const FaceFile *ff;
++    if (slot >= FB_EXTRA_SLOT) {
++        if (!fb_symbol_file(slot, extra.path, sizeof(extra.path), &extra.index)) return NULL;
++        ff = &extra;
++    } else if (slot == FALLBACK_SLOT + 1) ff = &t->cjk;
++    else if (slot == FALLBACK_SLOT) ff = &t->fallback;
++    else ff = &t->faces[slot];
+     // Evicting a sized face leaves the atlas alone: a raster stays keyed by slot, size and glyph,
+@@ -354,3 +361,3 @@
+ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t subbin) {
+-    // slot and size 25 bits | glyph 24 | subpixel bin 2.
++    // slot and size 32 bits | glyph 24 | subpixel bin 2.
+     uint64_t key = ((uint64_t)f->key << 26) | ((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u);
+@@ -506,2 +513,20 @@
+         }
++        if (!g.gid) {
++            uint32_t slot = fb_symbol_slot(ui_utf8_scalar_at(s, len, g.cluster));
++            if (slot) {
++                f->last_use = ++t->clock;
++                if (fb) fb->last_use = ++t->clock;
++                SizedFont *alt = font_at_px(t, slot, f->key & 0xffffu);
++                FT_UInt gid = alt ? FT_Get_Char_Index(alt->ft, ui_utf8_scalar_at(s, len, g.cluster)) : 0;
++                if (gid && FT_Load_Glyph(alt->ft, gid, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                    g = (Shaped){ .gid = gid, .cluster = g.cluster, .extra = (uint16_t)slot,
++                                  .adv = (float)alt->ft->glyph->advance.x / 64.0f };
++                }
++            }
++        }
++        if (g.fb || g.extra) {
++            float cell = fb_advance(f->hb, FT_IS_FIXED_WIDTH(f->ft), ui_utf8_scalar_at(s, len, g.cluster), g.adv);
++            g.dx = (cell - g.adv) * 0.5f;
++            g.adv = cell;
++        }
+         t->shaped[i] = g;
+@@ -577,3 +602,9 @@
+         const Shaped *g = &shaped[i];
+-        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
++        SizedFont *face = g->fb ? fb : f;
++        if (g->extra) {
++            f->last_use = ++t->clock;
++            if (fb) fb->last_use = ++t->clock;
++            face = font_at_px(t, g->extra, f->key & 0xffffu);
++        }
++        if (face) emit_glyph(t, em, face, g->gid, pen + g->dx, base_px, g->dy);
+         pen += g->adv;
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -2191,3 +2191,3 @@
+ #include <strings.h>
+-#include <fontconfig/fontconfig.h>
++#include "font_fallback.h"
+ #include <ft2build.h>
+@@ -2567,4 +2567,24 @@
+             if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
+-                w_px += (double)fb->ft->glyph->advance.x / 64.0;
++                w_px += fb_advance(f->hb, FT_IS_FIXED_WIDTH(f->ft),
++                    ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster),
++                    (float)fb->ft->glyph->advance.x / 64.0f);
+                 continue;
++            }
++        }
++        if (info[i].codepoint == 0u) {
++            uint32_t scalar = ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster);
++            uint32_t slot = fb_symbol_slot(scalar);
++            MeasureFaceFile extra;
++            if (slot && fb_symbol_file(slot, extra.path, sizeof(extra.path), &extra.face_ix)) {
++                extra.set = true;
++                extra.path_hash = ui_measure_fnv1a((const uint8_t *)extra.path, strlen(extra.path));
++                f->last_use = ++g_measure.clock;
++                if (fb) fb->last_use = ++g_measure.clock;
++                MeasureSizedFont *alt = ui_measure_get_sized_locked(&extra, px_q4);
++                FT_UInt gid = alt ? FT_Get_Char_Index(alt->ft, scalar) : 0;
++                if (gid && FT_Load_Glyph(alt->ft, gid, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                    w_px += fb_advance(f->hb, FT_IS_FIXED_WIDTH(f->ft), scalar,
++                        (float)alt->ft->glyph->advance.x / 64.0f);
++                    continue;
++                }
+             }

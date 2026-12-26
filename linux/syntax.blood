@@ -165,6 +165,20 @@ priv fn paint_tokens(mut v:ui.View<Action>,block:SyntaxBlock,t:Theme,start:u64,e
     }
 }
 
+test "Mermaid edge labels are prose, including capitals, keywords and numbers" {
+    provide {SyntaxHost} {
+        for label in ["Can be","Yes","No","end 123","Yes \\| No","🩸 Yes"] {
+            let text="D -->|$label| C"
+            let tokens=syntax_tokens("mermaid",text)
+            assert tokens.len()==3
+            assert tokens[0].start==0 && tokens[1].start==2 && tokens[1].end==5
+            assert tokens[2].start==text.len()-1
+        }
+        let tokens=syntax_tokens("mmd","A -->|Yes\nB --> C")
+        assert tokens.len()==5 && tokens[2].start==10
+    }
+}
+
 test "Linux maps grammar tokens after emoji and falls back to plain text" {
     provide {SyntaxHost} {
         let rows=language_rows(syntax_data(":languages",""))

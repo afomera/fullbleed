@@ -56,6 +56,11 @@ expected=width if sys.argv[3]=='restore' else 1260
 assert right-left==expected, (sys.argv[3],right-left,expected)
 def mouse(x,y,*args):
     subprocess.run(['xdotool','mousemove','--window',sys.argv[1],str(x),str(y),'sleep','0.3',*args],check=True)
+if sys.argv[3]=='maximize':
+    # Visit a neutral area, the sidebar button, the editor and the frame.
+    # Entering away from the edge must not select a corner resize cursor.
+    for dx,dy in [(400,65),(28,65),(130,160),(1259,250),(400,65)]:
+        mouse(left+dx,y+dy)
 if sys.argv[3]=='resize':
     mouse(right-2,y+250,'mousedown','1','sleep','0.2','mousemove_relative','--','-100','0','sleep','0.2','mouseup','1')
 else:
@@ -64,6 +69,15 @@ PY
     sleep 1
 }
 window_action maximize
+if grep -q 'wp_cursor_shape_manager_v1.*get_pointer' "$HOME/app.log"; then
+    for shape in 1 4 9 26; do
+        grep -Eq "wp_cursor_shape_device_v1.*set_shape\([0-9]+, $shape\)" "$HOME/app.log" || {
+            grep 'set_shape' "$HOME/app.log"
+            exit 1
+        }
+    done
+    echo 'Wayland default, pointer, text and resize cursor transitions passed.'
+fi
 grep -q 'xdg_toplevel.*\.set_maximized(' "$HOME/app.log"
 window_action restore
 grep -q 'xdg_toplevel.*\.unset_maximized(' "$HOME/app.log"

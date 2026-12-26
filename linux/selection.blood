@@ -86,6 +86,7 @@ priv fn reading_hit(p:Page,scene:ui.Scene<Action>,win:ui.Window,x:f32,y:f32) -> 
 }
 
 priv fn reading_input(mut v:ui.View<Action>,dragging:bool,paragraph:u64,reference:bool,note:str) {
+    v.cursor_hint(if reference {.Pointer} else {.Text})
     v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
         if e.kind is .Key {key:k,repeat:_} {
             if e.mods.ctrl || e.mods.cmd {
