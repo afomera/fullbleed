@@ -15,7 +15,7 @@ diff -U1 -r a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
 diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
 --- a/pkg/ui/linux/x11_linux.c
 +++ b/pkg/ui/linux/x11_linux.c
-@@ -1330,3 +1330,56 @@
+@@ -1330,3 +1330,67 @@
 
 +// Use the same preedit buffer and ordered commit queue as text-input-v3.
 +extern void *fb_desktop_ibus_new(void *, void (*)(void *, const char *, int));
@@ -23,8 +23,19 @@ diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
 +extern void fb_desktop_ibus_reset(void *);
 +extern void fb_desktop_ibus_focus(void *, bool);
 +extern void fb_desktop_ibus_cursor(void *, int, int, int, int);
-+extern bool fb_desktop_ibus_key(void *, uint32_t, uint32_t, uint32_t);
++extern bool fb_desktop_ibus_key(void *, uint32_t, uint32_t, uint32_t, uint32_t);
 +extern void fb_desktop_ibus_pump(void);
++
++// Dispatch keys returned by the engine once, without filtering them again.
++void fb_desktop_ime_forward(void *host, uint32_t sym, uint32_t state) {
++    LinuxShell *s = host;
++    if (!s->focused || !s->xkb_st || s->no_key || !sym) return;
++    uint32_t mods = xkb_state_serialize_mods(s->xkb_st, XKB_STATE_MODS_DEPRESSED);
++    uint32_t group = xkb_state_serialize_layout(s->xkb_st, XKB_STATE_LAYOUT_LOCKED);
++    xkb_state_update_mask(s->xkb_st, x11_state_mods(s, state), 0, 0, 0, 0, group);
++    key_down_sym_repeat(s, sym, xkb_keysym_to_utf32(sym), false);
++    xkb_state_update_mask(s->xkb_st, mods, 0, 0, 0, 0, group);
++}
 +
 +static void x11_ime_emit(void *host, const char *text, int cursor) {
 +    LinuxShell *s = host;
@@ -72,35 +83,35 @@ diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
  UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
 +    fb_desktop_ibus_pump();
      X11ClipState *cs = x11_clip_find(s);
-@@ -1349,2 +1402,3 @@
+@@ -1349,2 +1413,3 @@
              // size, so clamping up would diverge the wgpu swapchain on tiling WMs or small displays.
 +            if (s->x11_ime) x11_sync_ime_cursor(s, s->ti_cursor, true);
              if (x11_configure_size_pt(cn->width, cn->height, effective_scale(s), &nw, &nh)) {
-@@ -1363,3 +1417,6 @@
+@@ -1363,3 +1428,6 @@
                  xkb_keysym_t core_sym = x11_lookup_core_keysym(s, kp->detail, kp->state, xkb_sym, &core_override);
 -                if (core_override) {
 +                if (fb_desktop_ibus_key(s->x11_ime, core_override ? core_sym : xkb_sym,
-+                                        kp->detail - 8u, kp->state)) {
++                                        kp->detail - 8u, kp->state, kp->time)) {
 +                    compose_reset(s);
 +                } else if (core_override) {
                      if (core_sym != XKB_KEY_NoSymbol) {
-@@ -1373,2 +1430,5 @@
+@@ -1373,2 +1441,5 @@
              const xcb_key_release_event_t *kr = (const xcb_key_release_event_t *)ev;
 +            if (s->x11_ime && s->xkb_st)
 +                fb_desktop_ibus_key(s->x11_ime, xkb_state_key_get_one_sym(s->xkb_st, kr->detail),
-+                                    kr->detail - 8u, kr->state | (1u << 30));
++                                    kr->detail - 8u, kr->state | (1u << 30), kr->time);
              x11_repeat_record_release(
-@@ -1386,2 +1446,3 @@
+@@ -1386,2 +1457,3 @@
                  set_focus(s, type == XCB_FOCUS_IN);
 +                x11_sync_ime_cursor(s, s->ti_cursor, true);
              }
-@@ -1410,2 +1471,5 @@
+@@ -1410,2 +1482,5 @@
                  if (bp->detail >= 1 && bp->detail <= 3) {
 +                    // A pointer click can move the insertion point or change documents.
 +                    if (type == XCB_BUTTON_PRESS && s->ime_preedit_len)
 +                        fb_desktop_ibus_reset(s->x11_ime);
                      uint32_t button = bp->detail == 1 ? 0 : bp->detail == 2 ? 2 : 1;
-@@ -1669,2 +1733,4 @@
+@@ -1669,2 +1744,4 @@
  UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
 +    fb_desktop_ibus_free(s->x11_ime);
 +    s->x11_ime = NULL;

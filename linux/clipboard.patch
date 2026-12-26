@@ -1,0 +1,317 @@
+diff -U2 -r a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -464,4 +464,5 @@
+     fn clipboard_read(host: u64, mut out: [u8]) -> u64 = "blood_ui_clipboard_read"
+     fn clipboard_write(host: u64, text: [u8]) -> u64 = "blood_ui_clipboard_write"
++    fn clipboard_write_html(host: u64, text: [u8], html: [u8]) -> u64 = "blood_ui_clipboard_write_html"
+     fn measure_text(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u8]) -> f32 = "blood_ui_measure_text"
+     /// Fills `out` with `ui.FONT_METRICS_LEN` points (ascent, descent, leading, cap height) of
+diff -U2 -r a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -2472,7 +2472,7 @@
+ #ifndef UI_LINUX_SHELL_UNITY
+ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
+-UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
++UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len, const uint8_t *html, size_t html_len);
+ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
+-UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
++UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len, const uint8_t *html, size_t html_len);
+ #endif
+
+@@ -2489,9 +2489,17 @@
+
+ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
++    return blood_ui_clipboard_write_html(host, text, len, NULL, 0);
++}
++
++uint64_t blood_ui_clipboard_write_html(uint64_t host, const uint8_t *text, uint64_t len,
++                                       const uint8_t *html, uint64_t html_len) {
+     BORROW_SHELL(s, host);
+     if (!s || s->dead || (len > 0uLL && !text) || len > (4uLL * 1024uLL * 1024uLL)) return 0uLL;
+     if (len > 0uLL && ui_utf8_clamp(text, (size_t)len, (size_t)len) != (size_t)len) return 0uLL;
+-    if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_write(s, text, (size_t)len);
+-    if (s->kind == UI_SURFACE_XCB) return x11_clipboard_write(s, text, (size_t)len);
++    // Bound the optional representation independently. An oversized fragment
++    // must never prevent a plain-text copy, or survive a later plain write.
++    if (!len || !html || html_len > 16uLL * 1024uLL * 1024uLL) html_len = 0;
++    if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_write(s, text, len, html, html_len);
++    if (s->kind == UI_SURFACE_XCB) return x11_clipboard_write(s, text, len, html, html_len);
+     return 0uLL;
+ }
+@@ -2788,4 +2796,9 @@
+     errno = ENOSYS;
+     return 0uLL;
++}
++uint64_t blood_ui_clipboard_write_html(uint64_t host, const uint8_t *text, uint64_t len,
++                                       const uint8_t *html, uint64_t html_len) {
++    (void)html; (void)html_len;
++    return blood_ui_clipboard_write(host, text, len);
+ }
+ #endif
+diff -U2 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -85,5 +85,5 @@
+     bool                           has_serial;
+     uint8_t                       *buf;
+-    size_t                         len;
++    size_t                         len, html_len;
+     bool                           owns_sel;
+     bool                           has_local;
+@@ -96,6 +96,11 @@
+ static WlClipState     g_wl_clip[UI_MAX_WINDOWS];
+
++// Each window has a separate wl_display. Use the keyboard window's serial
++// for clipboard operations, even when FullBleed routes commands to the main
++// host. These references live only on the windows' owning UI thread.
++static _Thread_local LinuxShell *wl_clip_keyboard, *wl_clip_writer;
++
+ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
+-UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
++UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len, const uint8_t *html, size_t html_len);
+
+ static WlClipState *wl_clip_find(const LinuxShell *s) {
+@@ -155,4 +160,6 @@
+
+ static void wl_clip_release(const LinuxShell *s) {
++    if (wl_clip_keyboard == s) wl_clip_keyboard = NULL;
++    if (wl_clip_writer == s) wl_clip_writer = NULL;
+     if (!s) return;
+     pthread_mutex_lock(&g_wl_clip_mu);
+@@ -303,5 +310,5 @@
+         free(cs->buf);
+         cs->buf = NULL;
+-        cs->len = 0u;
++        cs->len = cs->html_len = 0u;
+     }
+ }
+@@ -363,6 +370,7 @@
+ static void wl_clip_ds_send(void *d, struct wl_data_source *src, const char *mime, int32_t fd) {
+     WlClipState *cs = (WlClipState *)d;
+-    if (cs && cs->src == src && cs->buf && cs->len > 0u && wl_clip_mime_rank(mime) > 0) {
+-        wl_clip_write_fd(fd, cs->buf, cs->len);
++    if (cs && cs->src == src && cs->buf && mime) {
++        if (cs->html_len && !strcmp(mime, "text/html")) wl_clip_write_fd(fd, cs->buf + cs->len, cs->html_len);
++        else if (wl_clip_mime_rank(mime) > 0) wl_clip_write_fd(fd, cs->buf, cs->len);
+     }
+     if (fd >= 0) close(fd);
+@@ -376,5 +384,5 @@
+         free(cs->buf);
+         cs->buf = NULL;
+-        cs->len = 0u;
++        cs->len = cs->html_len = 0u;
+     }
+     if (src) wl_data_source_destroy(src);
+@@ -466,4 +474,5 @@
+     wl_clip_set_serial(s, ser);
+     set_focus(s, true);
++    wl_clip_keyboard = s;
+ }
+ // The pointer may stay over the surface after the keyboard stops reporting modifiers.
+@@ -478,4 +487,5 @@
+     reset_keyboard_state(s);
+     set_focus(s, false);
++    if (wl_clip_keyboard == s) wl_clip_keyboard = NULL;
+ }
+ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, uint32_t key, uint32_t state) {
+@@ -1464,5 +1474,6 @@
+ #endif
+
+-UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t nbytes) {
++UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t nbytes, const uint8_t *html, size_t html_len) {
++    if (wl_clip_keyboard && !wl_clip_keyboard->dead) s = wl_clip_keyboard;
+     if (!s || !s->wl_dpy || (nbytes > 0u && !text) || nbytes > WL_CLIP_MAX) return 0uLL;
+     if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
+@@ -1471,8 +1482,8 @@
+     if (!cs) return 0uLL;
+     if (nbytes == 0u) {
+-        ui_linux_scrub(cs->buf, cs->len);
++        ui_linux_scrub(cs->buf, cs->len + cs->html_len);
+         free(cs->buf);
+         cs->buf = NULL;
+-        cs->len = 0u;
++        cs->len = cs->html_len = 0u;
+         cs->owns_sel = false;
+         cs->has_local = false;
+@@ -1496,10 +1507,13 @@
+         return 1uLL;
+     }
+-    uint8_t *dup = malloc(nbytes);
++    // One allocation ties both representations to this selection's lifetime.
++    uint8_t *dup = malloc(nbytes + html_len);
+     if (!dup) return 0uLL;
+     memcpy(dup, text, nbytes);
++    if (html_len) memcpy(dup + nbytes, html, html_len);
+     free(cs->buf);
+     cs->buf = dup;
+     cs->len = nbytes;
++    cs->html_len = html_len;
+     cs->has_local = true;
+     wl_clip_clear_pend(cs);
+@@ -1508,4 +1522,5 @@
+         if (nsrc) {
+             wl_data_source_add_listener(nsrc, &wl_clip_ds_l, cs);
++            if (html_len) wl_data_source_offer(nsrc, "text/html");
+             wl_data_source_offer(nsrc, "text/plain;charset=utf-8");
+             wl_data_source_offer(nsrc, "UTF8_STRING");
+@@ -1514,4 +1529,5 @@
+             cs->src = nsrc;
+             cs->owns_sel = true;
++            wl_clip_writer = s;
+             wl_data_device_set_selection(cs->dev, nsrc, cs->last_serial);
+             if (old) wl_data_source_destroy(old);
+@@ -1523,4 +1539,5 @@
+
+ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap) {
++    if (wl_clip_keyboard && !wl_clip_keyboard->dead) s = wl_clip_keyboard;
+     if (!s || !s->wl_dpy) return 0uLL;
+     if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
+@@ -1541,4 +1558,12 @@
+     }
+     if (!cs->sel_offer || cs->sel_mime[0] == '\0') return 0uLL;
++    // A synchronous receive would block the sibling that needs to serve
++    // it. Drain pending cancellations on that connection before reading.
++    LinuxShell *writer = wl_clip_writer;
++    if (writer && writer != s && !writer->dead && wayland_wait(writer, 0, 0) &&
++        wl_display_dispatch_pending(writer->wl_dpy) >= 0) {
++        WlClipState *other = wl_clip_find(writer);
++        if (other && other->owns_sel) return wl_clip_copy_out(other->buf, other->len, out, cap);
++    }
+     return wl_offer_read(s, cs, cs->sel_offer, cs->sel_mime, out, cap);
+ }
+diff -U2 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -165,4 +165,5 @@
+     xcb_atom_t        atom_text_plain_utf8;
+     xcb_atom_t        atom_text_plain;
++    xcb_atom_t        atom_html;
+     xcb_atom_t        atom_prop;
+     xcb_atom_t        atom_incr;
+@@ -172,5 +173,5 @@
+     bool dnd_ok, dnd_wait;
+     uint8_t          *buf;
+-    size_t            len;
++    size_t            len, html_len;
+     bool              owns_sel;
+     bool              has_local;
+@@ -192,5 +193,5 @@
+
+ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
+-UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
++UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len, const uint8_t *html, size_t html_len);
+
+ static X11ClipState *x11_clip_find(const LinuxShell *s) {
+@@ -341,18 +342,21 @@
+         xcb_atom_t prop = sr->property != XCB_ATOM_NONE ? sr->property : sr->target;
+         if (sr->target == cs->atom_targets && cs->atom_targets != XCB_ATOM_NONE) {
+-            xcb_atom_t cand[5] = {
+-                cs->atom_targets, cs->atom_utf8, cs->atom_text_plain_utf8, cs->atom_text_plain, XCB_ATOM_STRING,
++            xcb_atom_t atoms[] = {
++                cs->atom_targets, cs->html_len ? cs->atom_html : XCB_ATOM_NONE,
++                cs->atom_utf8, cs->atom_text_plain_utf8, cs->atom_text_plain, XCB_ATOM_STRING,
+             };
+-            xcb_atom_t atoms[5];
+             uint32_t na = 0u;
+-            for (uint32_t i = 0u; i < 5u; i++) {
+-                if (cand[i] != XCB_ATOM_NONE) atoms[na++] = cand[i];
++            for (size_t i = 0u; i < sizeof(atoms) / sizeof(*atoms); i++) {
++                if (atoms[i] != XCB_ATOM_NONE) atoms[na++] = atoms[i];
+             }
+             xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, XCB_ATOM_ATOM, 32u, na, atoms);
+             notify.property = prop;
+-        } else if (x11_clip_is_text_target(cs, sr->target) && cs->buf && cs->len > 0u) {
++        } else if (cs->buf) {
++            bool rich = cs->atom_html != XCB_ATOM_NONE && sr->target == cs->atom_html;
++            size_t bytes = rich ? cs->html_len : (x11_clip_is_text_target(cs, sr->target) ? cs->len : 0);
+             uint64_t max_bytes = (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL;
+-            if (max_bytes > 1024uLL && (uint64_t)cs->len <= max_bytes - 1024uLL) {
+-                xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, sr->target, 8u, (uint32_t)cs->len, cs->buf);
++            if (bytes && bytes + 1024uLL <= max_bytes) {
++                const uint8_t *data = rich ? cs->buf + cs->len : cs->buf;
++                xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, sr->target, 8u, (uint32_t)bytes, data);
+                 notify.property = prop;
+             }
+@@ -1224,4 +1228,5 @@
+         cs->atom_text_plain_utf8 = intern(s->xcb, "text/plain;charset=utf-8");
+         cs->atom_text_plain = intern(s->xcb, "text/plain");
++        cs->atom_html = intern(s->xcb, "text/html");
+         cs->atom_prop = intern(s->xcb, "BLOOD_UI_CLIPBOARD");
+         cs->atom_incr = intern(s->xcb, "INCR");
+@@ -1496,5 +1501,5 @@
+                 free(cs->buf);
+                 cs->buf = NULL;
+-                cs->len = 0u;
++                cs->len = cs->html_len = 0u;
+                 x11_clip_clear_pend(cs);
+             }
+@@ -1602,5 +1607,5 @@
+ }
+
+-UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len) {
++UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len, const uint8_t *html, size_t html_len) {
+     if (!s || !s->xcb || !s->xwin || (len > 0u && !text) || len > X11_CLIP_MAX) return 0uLL;
+     if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
+@@ -1608,8 +1613,8 @@
+     if (!cs) return 0uLL;
+     if (len == 0u) {
+-        ui_linux_scrub(cs->buf, cs->len);
++        ui_linux_scrub(cs->buf, cs->len + cs->html_len);
+         free(cs->buf);
+         cs->buf = NULL;
+-        cs->len = 0u;
++        cs->len = cs->html_len = 0u;
+         cs->has_local = false;
+         cs->owns_sel = false;
+@@ -1623,10 +1628,14 @@
+         return 1uLL;
+     }
+-    uint8_t *dup = malloc(len);
++    if (html_len && html_len + 1024uLL > (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL) html_len = 0;
++    // One allocation ties both representations to this selection's lifetime.
++    uint8_t *dup = malloc(len + html_len);
+     if (!dup) return 0uLL;
+     memcpy(dup, text, len);
++    if (html_len) memcpy(dup + len, html, html_len);
+     free(cs->buf);
+     cs->buf = dup;
+     cs->len = len;
++    cs->html_len = html_len;
+     cs->has_local = true;
+     cs->owns_sel = false;
+@@ -1677,5 +1686,5 @@
+         free(cs->buf);
+         cs->buf = NULL;
+-        cs->len = 0u;
++        cs->len = cs->html_len = 0u;
+     }
+     xcb_atom_t targets[3] = { cs->atom_utf8, cs->atom_text_plain_utf8, XCB_ATOM_STRING };
+diff -U2 -r a/pkg/ui/ui_host_abi_gen.h b/pkg/ui/ui_host_abi_gen.h
+--- a/pkg/ui/ui_host_abi_gen.h
++++ b/pkg/ui/ui_host_abi_gen.h
+@@ -137,4 +137,5 @@
+ extern uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out_ptr, uint64_t out_len);
+ extern uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text_ptr, uint64_t text_len);
++extern uint64_t blood_ui_clipboard_write_html(uint64_t host, const uint8_t *text_ptr, uint64_t text_len, const uint8_t *html_ptr, uint64_t html_len);
+ extern float blood_ui_measure_text(uint64_t host, const uint8_t *text_ptr, uint64_t text_len, float size_pt, uint64_t weight, const uint8_t *family_ptr, uint64_t family_len);
+ extern uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t face, float *out_ptr, uint64_t out_len);
+diff -U2 -r a/pkg/ui/window/core.blood b/pkg/ui/window/core.blood
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -576,5 +576,14 @@
+ }
+
++/// Offer both representations of one selection. Reads still request plain UTF-8.
++pub fn Window.clipboard_write_html(sh: ui.Window, text: str, html: str) -> bool needs { ui.WindowHost } {
++    let host = sh.core.host_handle()
++    if host == 0u64 { return false }
++    let plain = std.bytes.of_str(text)
++    let rich = std.bytes.of_str(html)
++    ui.WindowHost.clipboard_write_html(host, plain.view_of(), rich.view_of()) == 1u64
++}
++
+ namespace ui.engine
+
+ @derive(Copy, Eq)

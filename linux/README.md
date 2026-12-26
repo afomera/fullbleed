@@ -50,7 +50,8 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 
 ## Panes and export
 
-- Select text in Preview and press **Ctrl+C** to copy it without Markdown formatting. **Ctrl+A** selects the rendered text. When copying a table, tabs separate its columns. Double-click a paragraph to edit its source.
+- Select text in Preview and press **Ctrl+C**. **Ctrl+A** selects the rendered text. Apps that accept HTML can paste headings, emphasis, links, highlights, tables and code blocks. Plain-text apps get the visible text with tabs between table columns. Double-click a paragraph to edit its source.
+- Visual offers HTML on **Ctrl+C** and **Ctrl+X** while keeping the exact Markdown available as plain text. Partial YAML and selections that cut through a transformed character like an emoji alias can fall back to Markdown alone. Source copies Markdown. **Ctrl+V** in FullBleed uses plain text.
 - Drag the scrollbar or click its track in Source, Visual or Preview. With wrapping off, Source also has a horizontal scrollbar. Hold a selection near an edge to keep scrolling. In Preview, **Page Up** and **Page Down** keep two lines of overlap. **Home** and **End** jump to either end of the document.
 - The document, Settings and detached pane windows remember their sizes independently. FullBleed fits them to the available desktop, down to their minimum sizes. The window manager controls placement and focus.
 - **Ctrl+Shift+R** swaps panes. **Ctrl+Shift+P** opens Preview in a separate window and **Ctrl+Shift+W** detaches the editor. Close the second window or use **Ctrl+Shift+D** to dock again. Synchronized scrolling follows the relative position in both panes.
@@ -67,7 +68,11 @@ Preferences, saved locations, folder styles and Recents live in `$XDG_CONFIG_HOM
 
 ## Input and accessibility
 
-On Wayland, compositors supporting `text-input-v3` can display their input method candidates at the caret. On X11, FullBleed uses IBus when `libibus-1.0.so.5` is installed and the session sets `GTK_IM_MODULE=ibus`, `XMODIFIERS=@im=ibus` or `IBUS_ADDRESS`. XKB dead keys and Compose remain available without IBus. In Source and Visual, composing text is underlined and stays outside the draft until committed. Undo removes a committed phrase in one step. Direct Fcitx and XIM support and surrounding-text reconversion are still missing.
+In Source and Visual, composing text is underlined and stays outside the draft until committed. Undo removes a committed phrase in one step. The active input method can use up to 4,000 UTF-8 bytes around the selection to reconvert nearby text. Visual limits this to contiguous editable text so the input method cannot delete hidden Markdown delimiters.
+
+- Wayland uses the compositor’s `text-input-v3` support for composition, surrounding text and candidate placement.
+- X11 uses Fcitx5 with `libFcitx5GClient.so.2` (Debian package `libfcitx5gclient2`) and `GTK_IM_MODULE=fcitx` or `XMODIFIERS=@im=fcitx`. Both settings also accept `fcitx5` in place of `fcitx`.
+- X11 uses IBus with `libibus-1.0.so.5` and `GTK_IM_MODULE=ibus`, `XMODIFIERS=@im=ibus` or `IBUS_ADDRESS`. XKB dead keys and Compose remain available without either engine. Direct XIM is unsupported.
 
 With desktop accessibility enabled, AT-SPI clients can read the active document as Markdown in any view, follow text and selection changes, move the caret in the editor and navigate commands. Settings exposes individual sections, switches, theme choices and pane controls with their checked or selected states. Separate window trees, control bounds and semantic navigation for rendered Markdown remain incomplete.
 
@@ -96,7 +101,16 @@ The smoke test launches a disposable document on a private Xvfb display with iso
 
 The smoke suite also opens disposable copies of every Markdown file in `examples/` and a Unicode document with CRLF endings. It switches views, appends text via the CLI, saves using the keyboard, undoes and saves again. Both saves are compared byte for byte. Run `sh linux/roundtrip.sh` to repeat just this check against an existing build.
 
-The desktop suite checks rendered selection and clipboard transfers, scrolling, window restoration and file launches with agent access disabled. It also checks command search and file-manager requests on a private bus, GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition, Wayland maximize and restore, and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks. For Japanese composition on X11, install `ibus` and `ibus-anthy` and run `sh linux/x11_ime-smoke.sh`. To test in headless Sway, install Sway and wtype, then run `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` as a non-root user.
+The desktop suite checks rendered selection and clipboard transfers with `xclip` and `wl-paste`, scrolling, window restoration and file launches with agent access disabled. It also checks command search and file-manager requests on a private bus, GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition, Wayland maximize and restore, and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks.
+
+Optional input tests run on disposable displays.
+
+| Test | Additional dependencies |
+| --- | --- |
+| `sh linux/x11_ime-smoke.sh` | IBus and Anthy |
+| `sh linux/x11-context-smoke.sh` | IBus, `gir1.2-ibus-1.0` and `python3-gi` |
+| `sh linux/fcitx-smoke.sh` | Fcitx5, `libfcitx5gclient2`, `fcitx5-pinyin` and `dbus-monitor` |
+| `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` | Sway and wtype, run as a non-root user |
 
 With Docker, run `make linux-docker` from macOS or Linux to build and run all three targets in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
 
@@ -110,7 +124,7 @@ On X11 and Wayland desktops that supply window controls, FullBleed keeps the des
 
 ### Remaining differences from macOS
 
-- **Preview selection.** Copy produces plain text. Text drawn inside images, math and diagrams has no independent selection handles.
+- **Clipboard.** Rich copy uses HTML. FullBleed pastes plain text and does not embed images in clipboard HTML. Text drawn inside images, math and diagrams has no independent selection handles.
 - **Window management.** FullBleed restores sizes. The desktop decides where to place a window and whether to activate it after another process opens a file.
 - **Input and accessibility.** See [Input and accessibility](#input-and-accessibility) for the supported input methods and screen-reader controls. Real-world Orca and multi-window testing remain priorities.
 

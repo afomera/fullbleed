@@ -13,7 +13,7 @@ export HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_RUNTIME_DIR="$tmp"
 export GSK_RENDERER=cairo GTK_A11Y=none
 mkdir -p "$XDG_CONFIG_HOME/fullbleed"
 echo '{"agent":"read","theme":"Dark","remote_images":false}' > "$XDG_CONFIG_HOME/fullbleed/settings.json"
-echo '# Before' > "$tmp/Before.md"
+echo 'Hello **café**' > "$tmp/Before.md"
 echo '# Wayland file drop' > "$tmp/After drop.md"
 dbus-run-session -- xvfb-run -a -s '-screen 0 1500x1020x24 -nolisten tcp' sh -eu <<'SESSION'
 weston --backend=x11-backend.so --renderer=pixman --socket=fullbleed-check --width=1430 --height=950 --idle-time=0 --no-config >"$HOME/weston.log" 2>&1 &
@@ -70,6 +70,43 @@ grep -q 'xdg_toplevel.*\.unset_maximized(' "$HOME/app.log"
 window_action resize
 grep -q 'xdg_toplevel.*\.resize(' "$HOME/app.log"
 echo 'Wayland maximize, restore and edge resize passed.'
+# The two windows have independent Wayland connections. Click inside each
+# surface by its theme color, since Weston chooses the initial locations.
+focus_pane() {
+    import -window "$host" "$HOME/window.png"
+    convert "$HOME/window.png" -depth 8 rgb:"$HOME/window.rgb"
+    /usr/bin/python3 - "$host" "$(identify -format '%w' "$HOME/window.png")" "$1" <<'PY'
+import pathlib, subprocess, sys
+pixels=(pathlib.Path.home()/'window.rgb').read_bytes()
+width=int(sys.argv[2])
+i=pixels.find(bytes.fromhex(sys.argv[3])*140)
+assert i>=0, 'Missing pane '+sys.argv[3]
+x,y=i//3%width+35,i//3//width+34
+subprocess.run(['xdotool','mousemove','--window',sys.argv[1],str(x),str(y),'sleep','.3','click','1'],check=True)
+PY
+    sleep .4
+}
+paste() { timeout 6 env -u DISPLAY wl-paste "$@"; }
+xdotool key --delay 250 ctrl+1 ctrl+shift+p
+sleep 1.5
+focus_pane 222128
+xdotool key --delay 250 ctrl+a ctrl+c
+sleep .5
+paste -n -t text/html | grep -Fq 'Hello <strong>café</strong>'
+paste -n -t text/plain | grep -Fxq 'Hello café'
+focus_pane 1e1d24
+xdotool key --delay 250 ctrl+End ctrl+v
+sleep .5
+"$app" read | grep -Fq 'Hello **café**\nHello café'
+xdotool key --delay 250 ctrl+z ctrl+a ctrl+c
+sleep .5
+paste --list-types > "$HOME/types"
+if grep -Fxq text/html "$HOME/types"; then exit 1; fi
+paste -n -t text/plain | cmp "$HOME/Before.md" -
+focus_pane 1e1d24
+xdotool key --delay 250 ctrl+Home ctrl+shift+d ctrl+1
+sleep .5
+echo 'Wayland detached Preview, rich clipboard and plain copy reset passed.'
 # GTK provides a real native drag source. The green handle can be anywhere
 # on the desktop because each compositor chooses its own initial placement.
 env -u DISPLAY GDK_BACKEND=wayland /usr/bin/python3 - <<'PY' &

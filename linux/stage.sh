@@ -56,6 +56,8 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
    ! cmp -s ../../../linux/activation.patch staged.activation ||
    ! cmp -s ../../../linux/window_frame.patch staged.frame ||
    ! cmp -s ../../../linux/text_fragment.patch staged.fragment ||
+   ! cmp -s ../../../linux/clipboard.patch staged.clipboard ||
+   ! cmp -s ../../../linux/surrounding.patch staged.surrounding ||
    ! cmp -s ../../../linux/x11_ime.patch staged.ime; then
     rm -rf pkg
     awk -F'"' '/hash: "blake3:/ {sub(/^blake3:/,"",$2); hash=$2} /path: "pkg\// {print hash,$2}' ../fetch/package.lock |
@@ -78,6 +80,10 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     (cd ../../.. && git apply --directory=.build/linux/native linux/window_frame.patch)
     (cd ../../.. && git apply --directory=.build/linux/native linux/x11_ime.patch)
     (cd ../../.. && git apply --directory=.build/linux/native linux/text_fragment.patch)
+    (cd ../../.. && git apply --directory=.build/linux/native linux/surrounding.patch)
+    (cd ../../.. && git apply --directory=.build/linux/native linux/clipboard.patch)
+    cp ../../../linux/surrounding.patch staged.surrounding
+    cp ../../../linux/clipboard.patch staged.clipboard
     cp ../../../linux/text_fragment.patch staged.fragment
     cp ../../../linux/x11_ime.patch staged.ime
     cp ../../../linux/window_frame.patch staged.frame
@@ -85,4 +91,5 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
 fi
+cp ../../../linux/surrounding.h pkg/ui/linux/
 sh ../../../linux/ime.sh

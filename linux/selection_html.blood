@@ -1,0 +1,131 @@
+namespace fullbleed
+
+// The row marker and delimiters can fall outside a partial selection.
+// Use the existing layout to recover column alignment without copying any
+// of the text on the other side of an endpoint.
+priv fn selected_row(p:Page,first:u64,a:ReadingPoint,b:ReadingPoint) -> str {
+    let row="<tr>"
+    for j in first..first+p.layout.cells[first].columns {
+        let cell=p.layout.cells[j]
+        if cell.end<=a.run || cell.first>b.run {continue}
+        let tag=if cell.row==0 {"th"} else {"td"}
+        row.push(cell_markup(tag,cell))
+        for i in cell.first..cell.end-1 {
+            let value=selected_run(p,i,a,b)
+            if !value.is_empty() {row.push(inline_markup(p.runs[i],value))}
+        }
+        row.push("</$tag>")
+    }
+    row.push("</tr>")
+    move row
+}
+
+priv fn reading_line_end(k:str) -> bool {
+    k=="break" || k=="propertyLine" || k=="propertyEnd" || k=="propertyGap"
+}
+
+priv fn selected_reading_html(p:Page,sel:ReadingSelection) -> str {
+    let (a,b)=ordered_reading(sel)
+    let i=a.run
+    if i>=p.runs.len() || (a.run==b.run && a.byte==b.byte) {return ""}
+    // Recover leading quote and table markers even for a backwards drag.
+    while i>0 && !reading_line_end(p.runs[i-1].kind) {i-=1}
+    let charset="<meta charset=\"utf-8\">"
+    let html=charset.clone()
+    let group=""
+    while i<p.runs.len() && i<=b.run {
+        let first=i
+        while i<p.runs.len() && i<=b.run && !reading_line_end(p.runs[i].kind) {i+=1}
+        let end=i
+        i+=1
+        let k=p.runs[first].kind
+        let next=""
+        let line=""
+        if (k=="table" || k=="row") && table_row_index(p.layout.cells,first) is .Some(cell) {
+            next="table"
+            line=selected_row(p,cell,a,b)
+        } else {
+            if !p.runs[first].folded && (k=="quote" || k=="alert") {next="blockquote"}
+            let tag="p"
+            for j in first..end {
+                let r=p.runs[j]
+                let value=selected_run(p,j,a,b)
+                if value.is_empty() {continue}
+                if r.kind=="bullet" {
+                    next="ul"
+                    tag="li"
+                    continue
+                }
+                if r.kind=="code" || r.kind=="diagram" || r.kind=="equation" {
+                    line="<pre><code>${xml_label(value)}</code></pre>"
+                    tag=""
+                    break
+                }
+                if r.kind=="rule" {line="<hr>";tag="";break}
+                if r.size>16 {tag=paragraph_tag(r)}
+                line.push(inline_markup(r,value))
+            }
+            if !tag.is_empty() && (!line.is_empty() || tag=="li") {line="<$tag>$line</$tag>"}
+        }
+        if next!=group || k=="table" {
+            if !group.is_empty() {html.push("</$group>")}
+            if !next.is_empty() {html.push("<$next>")}
+            group=move next
+        }
+        html.push(line)
+    }
+    if !group.is_empty() {html.push("</$group>")}
+    if html==charset {return ""}
+    move html
+}
+
+test "Rich preview copy clips reversed selections to UTF-8 and keeps link semantics" {
+    let p=presented_page("skip **café** [great](https://example.org/?a=1&b=2) end",1,false,[])
+    let sel=ReadingSelection {anchor:ReadingPoint {run:6,byte:3},caret:ReadingPoint {run:2,byte:2}}
+    assert selected_reading(p,sel)=="fé gre"
+    let html=selected_reading_html(p,sel)
+    assert html.contains("<strong>fé</strong> <a href=\"https://example.org/?a=1&amp;b=2\">gre</a>")
+    assert !html.contains("skip") && !html.contains("end")
+}
+
+test "Rich preview copy preserves block structure and suppresses hidden content" {
+    let p=presented_page("# Heading\n\n> *quote*\n> ==again==\n\n- one\n- two\n\n```rb\nputs \"<&>\"\n```\n\n<details><summary>More</summary>\nsecret\n</details>",1,false,[])
+    let html=selected_reading_html(p,ReadingSelection {caret:ReadingPoint {run:p.runs.len()}})
+    assert html.contains("<h1>") && html.contains("<blockquote><p><em>quote</em></p><p><mark>again</mark></p></blockquote>")
+    assert html.contains("<ul><li>one</li><li>two</li></ul>")
+    assert html.contains("<pre><code>puts &quot;&lt;&amp;&gt;&quot;</code></pre>")
+    assert !html.contains("secret")
+}
+
+test "Partial table selections retain only selected cells, alignment and line breaks" {
+    let p=presented_page("| A | B | C |\n| --- | ---: | --- |\n| skip | fox<br>**jumps** | over |\n| end | skip | skip |",1,false,[])
+    let sel=ReadingSelection {}
+    for i in 0..p.runs.len() {
+        if p.runs[i].text=="fox" {sel.anchor=ReadingPoint {run:i,byte:1}}
+        if p.runs[i].text=="end" {sel.caret=ReadingPoint {run:i,byte:2}}
+    }
+    let html=selected_reading_html(p,sel)
+    assert html.contains("<table><tr><td style=\"text-align:right\">ox<br><strong>jumps</strong></td>")
+    assert html.contains("over</td></tr><tr>") && html.ends_with("en</td></tr></table>")
+    assert !html.contains("skip") && !html.contains("<th")
+}
+
+test "Clipboard markup cannot activate raw tags or local links" {
+    let p=presented_page("<script>unsafe</script> [local](file:///private) [bad](javascript:test) ![image](https://example.org) <!--hidden-->",1,false,[])
+    let html=selected_reading_html(p,ReadingSelection {caret:ReadingPoint {run:p.runs.len()}})
+    assert html.contains("&lt;script&gt;unsafe&lt;/script&gt; local bad")
+    assert !html.contains("href") && !html.contains("<img") && !html.contains("hidden")
+}
+
+test "Rich preview copy clips code and includes visible text after a disclosure" {
+    let p=presented_page("<details>\nsecret\n</details> after\n\n```html\npreface<br>tail\n```",1,false,[])
+    let sel=ReadingSelection {}
+    for i in 0..p.runs.len() {
+        if p.runs[i].kind=="code" {sel.caret=ReadingPoint {run:i,byte:11}}
+    }
+    let html=selected_reading_html(p,sel)
+    assert html.contains("after") && !html.contains("secret")
+    assert html.ends_with("<pre><code>preface&lt;br&gt;</code></pre>")
+    sel.anchor=ReadingPoint {run:sel.caret.run,byte:7}
+    assert selected_reading_html(p,sel).ends_with("<pre><code>&lt;br&gt;</code></pre>")
+}

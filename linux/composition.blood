@@ -8,6 +8,7 @@ priv struct Composition {
 }
 
 priv fn composition_action(mut s:Linux,a:Action) -> bool {
+    if a.op=="reconvert" || a.op=="imeDelete" {reconvert(mut s,a);return true}
     if a.op=="preedit" {
         let end=a.text.floor_char_boundary(std.num.min(a.index,a.text.len()))
         s.composition=Composition {text:a.text.clone(),caret:end}
@@ -24,23 +25,29 @@ priv fn composition_action(mut s:Linux,a:Action) -> bool {
 // The custom document controls use on_input rather than a TextField.
 // Forward the *presented* caret rectangle, including split/scroll offsets.
 // Native fields (Find, language picker, paths) own their own cursor.
-priv fn sync_composition(s:Linux,mut win:ui.Window,scene:ui.Scene<Action>,detached:bool) needs {ui.WindowHost} {
-    if win.core.ime_cursor.active!=0 {return}
+priv fn sync_composition(mut s:Linux,mut win:ui.Window,scene:ui.Scene<Action>,detached:bool) needs {ui.WindowHost,DesktopInput} {
+    let host=win.core.host_handle()
+    if win.core.ime_cursor.active!=0 {sync_surrounding(mut s,host,false);return}
     let root=ui.key("desktop").child("main")
     let id=if detached {root.child("source")} else {root.child("body").child("panes").child("source")}
     let next=ui.ImeCursor.inactive()
-    if scene.focused()==id && !s.confirm && s.pictures.zoom.is_empty() {
+    if scene.focused()==id && !s.confirm && !s.starting && s.pictures.zoom.is_empty() {
         let mark=if !s.composition.text.is_empty() {"imeCaret"} else if s.mode=="visual" {"caret"} else {"cursor"}
-        let rect=scene.rect_of(id.child(mark).child("bg")) ?? scene.rect_of(id) ?? return
-        next=ui.ImeCursor.at(ui.Rect.new(rect.x,rect.y,1.5,std.num.clamp(rect.h,12.0f32,42.0f32)),0,0)
+        if scene.rect_of(id) is .Some(area) {
+            let rect=scene.rect_of(id.child(mark).child("bg")) ?? area
+            // Position the candidate window below the composition underline.
+            let height=if mark=="imeCaret" {22.0f32} else {std.num.clamp(rect.h,12.0f32,42.0f32)}
+            next=ui.ImeCursor.at(ui.Rect.new(rect.x,rect.y,1.5,height),0,0)
+        }
     }
+    sync_surrounding(mut s,host,next.active!=0)
     let _=win.set_ime_cursor(next)
 }
 
 priv fn composition_mark(mut v:ui.View<Action>,mark:Composition,t:Theme,x:f32,y:f32,w:f32) {
     let font=ui.Font.sized(14.0,ui.FACE_USER)
     let width=std.num.min(std.num.max(12.0f32,w-8.0),v.measure_text(mark.text,font)+10.0)
-    let left=std.num.max(2.0f32,std.num.min(x-4.0,w-width-3.0))
+    let left=std.num.max(2.0f32,std.num.min(x,w-width-3.0))
     let offset=std.num.min(width-5.0,v.measure_text(mark.text[0..mark.caret],font)+4.0)
     fill(mut v,"imeBase",left,y,width,22.0,t.panel,3.0)
     label(mut v,"imeText",mark.text,left+4.0,y,width-6.0,21.0,14.0,t.ink,ui.FACE_USER)

@@ -24,18 +24,26 @@ priv fn reading_text(r:Run) -> str {
     r.text.clone()
 }
 
+// Plain text and HTML must use identical visibility and endpoint rules.
+priv fn selected_run(p:Page,j:u64,a:ReadingPoint,b:ReadingPoint) -> str {
+    if j<a.run || j>b.run {return ""}
+    let r=p.runs[j]
+    let k=r.kind
+    if r.folded || k=="hide" || k=="comment" || k=="yaml" || k=="editProperties" || k=="quote" ||
+        k=="language" || k=="image" || k=="detailsEnd" || (k=="break" && j>0 && p.runs[j-1].kind=="language") {return ""}
+    let text=reading_text(r)
+    let lo=if j==a.run {a.byte} else {0}
+    let hi=if j==b.run {b.byte} else {text.len()}
+    if lo>=hi || hi>text.len() {return ""}
+    if lo==0 && hi==text.len() {return move text}
+    text[lo..hi].clone()
+}
+
 priv fn selected_reading(p:Page,sel:ReadingSelection) -> str {
     let (a,b)=ordered_reading(sel)
     let out=""
     for j in a.run..std.num.min(b.run+1,p.runs.len()) {
-        let r=p.runs[j]
-        let k=r.kind
-        if r.folded || k=="hide" || k=="comment" || k=="yaml" || k=="editProperties" || k=="quote" ||
-            k=="language" || k=="image" || k=="detailsEnd" || (k=="break" && j>0 && p.runs[j-1].kind=="language") {continue}
-        let text=reading_text(r)
-        let lo=if j==a.run {a.byte} else {0}
-        let hi=if j==b.run {b.byte} else {text.len()}
-        if lo<hi && hi<=text.len() {out.push(text[lo..hi])}
+        out.push(selected_run(p,j,a,b))
     }
     move out
 }
@@ -115,6 +123,10 @@ priv fn reading_input(mut v:ui.View<Action>,dragging:bool,paragraph:u64,referenc
     })
 }
 
+priv fn copy_selection(win:ui.Window,value:str,html:str) -> bool needs {ui.WindowHost} {
+    (!html.is_empty() && win.clipboard_write_html(value,html)) || win.clipboard_write(value)
+}
+
 priv fn selection_action(mut s:Linux,a:Action,scene:ui.Scene<Action>,win:ui.Window) needs {ui.WindowHost} {
     if a.op=="readingBlur" {s.selection=ReadingSelection {};return}
     if a.op=="readingCancel" {s.selection.dragging=false;return}
@@ -124,7 +136,10 @@ priv fn selection_action(mut s:Linux,a:Action,scene:ui.Scene<Action>,win:ui.Wind
     }
     if a.op=="readingCopy" {
         let value=selected_reading(s.page,s.selection)
-        if !value.is_empty() && win.clipboard_write(value) {s.d.status="Copied"}
+        if value.is_empty() {return}
+        let html=selected_reading_html(s.page,s.selection)
+        let copied=copy_selection(win,value,html)
+        s.d.status=if copied {"Copied"} else {"Clipboard unavailable"}
         return
     }
     let down=a.op=="readingStart" || a.op=="readingExtend"

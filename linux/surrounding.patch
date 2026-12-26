@@ -1,0 +1,77 @@
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -724,2 +724,3 @@
+ #include "third_party/xdg-activation-v1-protocol.c"
++#include "surrounding.h"
+ #include "wayland_linux.c"
+@@ -2418,3 +2419,8 @@
+     }
+-    if (s->kind == UI_SURFACE_XCB) return x11_sync_ime_cursor(s, next, false);
++    if (s->kind == UI_SURFACE_XCB) {
++        bool active = x11_sync_ime_cursor(s, next, false);
++        if (active && s->focused && next.active)
++            fb_desktop_ibus_surrounding(s->x11_ime, s->ime_context, s->ime_cursor, s->ime_anchor);
++        return active;
++    }
+     if (s->kind == UI_SURFACE_WAYLAND) return wayland_sync_ime_cursor(s, next);
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -175,2 +175,6 @@
+     bool                              ti_entered, ti_enabled;
++    char ime_context[4001];
++    int ime_length, ime_cursor, ime_anchor;
++    uint32_t ime_generation, ti_before, ti_after;
++    bool ime_changed;
+     bool                              ti_pending_preedit;
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -853,2 +853,3 @@
+     s->ti_entered = false;
++    s->ti_before = s->ti_after = 0;
+     s->ti_enabled = false;
+@@ -882,3 +883,6 @@
+ static void ti_delete_surrounding(void *d, struct zwp_text_input_v3 *ti, uint32_t before, uint32_t after) {
+-    (void)d; (void)ti; (void)before; (void)after;
++    LinuxShell *s = d;
++    if (!s->ti_enabled || ti != s->ti) return;
++    s->ti_before = before;
++    s->ti_after = after;
+ }
+@@ -889,4 +893,13 @@
+     pthread_mutex_lock(&s->mu);
++    bool replace = s->ti_before || s->ti_after;
++    if (replace) {
++        int left = s->ime_cursor < s->ime_anchor ? s->ime_cursor : s->ime_anchor;
++        int right = s->ime_cursor > s->ime_anchor ? s->ime_cursor : s->ime_anchor;
++        if (s->ti_before <= (uint32_t)left && s->ti_after <= (uint32_t)(s->ime_length - right))
++            fb_replace_locked(s, left - s->ti_before, right + s->ti_after,
++                              s->ti_commit_pend, s->ti_pending_commit ? s->ti_commit_pend_len : 0);
++        s->ti_before = s->ti_after = 0;
++    }
+     if (s->ti_pending_commit) {
+-        if (s->ti_commit_pend_len > 0u) {
++        if (!replace && s->ti_commit_pend_len > 0u) {
+             ui_linux_ime_queue_commit_locked(s, (const uint8_t *)s->ti_commit_pend, s->ti_commit_pend_len, s->ime_preedit_len > 0u, ts);
+@@ -1438,3 +1451,3 @@
+     s->ti_cursor = next;
+-    if (!s->ti_entered || (active == s->ti_enabled && (!active || same))) return 1u;
++    if (!s->ti_entered || (active == s->ti_enabled && (!active || (same && !s->ime_changed)))) return 1u;
+     if (active) {
+@@ -1443,2 +1456,6 @@
+         if (!s->ti_enabled) zwp_text_input_v3_enable(s->ti);
++        if (!s->ti_enabled || s->ime_changed) {
++            zwp_text_input_v3_set_surrounding_text(s->ti, s->ime_context, s->ime_cursor, s->ime_anchor);
++            s->ime_changed = false;
++        }
+         s->ti_enabled = true;
+@@ -1456,2 +1473,3 @@
+         s->ti_enabled = false;
++        s->ti_before = s->ti_after = 0;
+         s->ti_pending_preedit = s->ti_pending_commit = false;
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -1150,3 +1150,3 @@
+ @inline
+-fn route_event_step_with<A, Msg: std.Clone + std.Storable>(
++pub fn route_event_step_with<A, Msg: std.Clone + std.Storable>(
+     mut sh: ui.Window,

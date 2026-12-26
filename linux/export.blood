@@ -24,21 +24,32 @@ priv fn export_inline(r:Run,t:Theme,pics:LinuxPictures,used:u64) -> str needs {P
     let k=r.kind
     if r.folded || k=="hide" || k=="comment" || k=="detailsEnd" {return ""}
     if generated_figure(r) {return tint_figure(r.rendered,t)}
-    let text=xml_label(r.text)
-    let href=xml_label(r.arg)
     if k=="image" {
         let limit=48u64*1024*1024
         if used<limit && export_image(r,pics,limit-used) is .Some(tag) {return move tag}
+        let text=xml_label(r.text)
         if text.is_empty() {text="Image"}
-        if remote_source(r.arg) {return "<a href=\"$href\">[$text]</a>"}
+        if remote_source(r.arg) {return "<a href=\"${xml_label(r.arg)}\">[$text]</a>"}
         return "[$text]"
     }
+    inline_markup(r,r.text)
+}
+
+// Clipboard and export both construct markup from visible parser runs.
+// Never copy document markup, arbitrary CSS or local link paths.
+priv fn inline_markup(r:Run,value:str) -> str {
+    let k=r.kind
+    if k=="html" && (value=="\n" || value=="\u{2028}") {return "<br>"}
+    let text=xml_label(value)
     if k=="link" && (remote_source(r.arg) || r.arg.starts_with("mailto:") || r.arg.starts_with("#")) {
-        text="<a href=\"$href\">$text</a>"
+        text="<a href=\"${xml_label(r.arg)}\">$text</a>"
     }
     if k=="inline" {text="<code>$text</code>"}
     if k=="keycap" {text="<kbd>$text</kbd>"}
-    if k=="footnote" {text="<sup>$text</sup>"}
+    if k=="footnote" || r.decoration=="sup" {text="<sup>$text</sup>"}
+    if r.decoration=="sub" {text="<sub>$text</sub>"}
+    if r.decoration=="u" && k!="link" {text="<u>$text</u>"}
+    if hex(r.foreground)<=0xffffff {text="<span style=\"color:${r.foreground}\">$text</span>"}
     if r.marked {text="<mark>$text</mark>"}
     if r.strike {text="<del>$text</del>"}
     if r.italic {text="<em>$text</em>"}
@@ -62,6 +73,15 @@ priv fn export_code(mut html:str,r:Run,i:u64,syntax:LinuxSyntax,t:Theme) {
     html.push("</code></pre>\n")
 }
 
+priv fn cell_markup(tag:str,cell:TableCell) -> str {
+    let align=if cell.align=="c" {"center"} else if cell.align=="r" {"right"} else {"left"}
+    "<$tag style=\"text-align:$align\">"
+}
+
+priv fn paragraph_tag(r:Run) -> str {
+    if r.size==33 {"h1"} else if r.size==24 {"h2"} else if r.size==20 {"h3"} else if r.size==17 {"h4"} else {"p"}
+}
+
 priv fn export_table(mut html:str,p:Page,first:u64,t:Theme,pics:LinuxPictures) -> u64 needs {PictureHost} {
     html.push("<table>")
     let i=first
@@ -71,8 +91,7 @@ priv fn export_table(mut html:str,p:Page,first:u64,t:Theme,pics:LinuxPictures) -
         html.push("<tr>")
         for j in start..start+p.layout.cells[start].columns {
             let cell=p.layout.cells[j]
-            let align=if cell.align=="c" {"center"} else if cell.align=="r" {"right"} else {"left"}
-            html.push("<$tag style=\"text-align:$align\">")
+            html.push(cell_markup(tag,cell))
             for a in cell.first..cell.end-1 {html.push(export_inline(p.runs[a],t,pics,html.len()))}
             html.push("</$tag>")
             i=cell.end
@@ -113,8 +132,7 @@ priv fn linux_html(p:Page,syntax:LinuxSyntax,title:str,pics:LinuxPictures) -> st
         else if k=="rule" {html.push("<hr>")}
         else {
             if tag.is_empty() {
-                tag=if k=="quote" || k=="alert" {"blockquote"} else if r.size==33 {"h1"}
-                    else if r.size==24 {"h2"} else if r.size==20 {"h3"} else if r.size==17 {"h4"} else {"p"}
+                tag=if k=="quote" || k=="alert" {"blockquote"} else {paragraph_tag(r)}
                 html.push("<$tag>")
             }
             html.push(export_inline(r,t,pics,html.len()))

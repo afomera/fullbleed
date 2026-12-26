@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtk-4-1 wayland-protocols libwayland-bin libatk-bridge2.0-dev at-spi2-core python3-pyatspi \
-    weston gir1.2-gtk-4.0 x11-xserver-utils fonts-noto-cjk \
+    weston gir1.2-gtk-4.0 x11-xserver-utils fonts-noto-cjk xclip wl-clipboard \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/blood:$PATH
 WORKDIR /work

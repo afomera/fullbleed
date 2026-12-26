@@ -1,0 +1,220 @@
+namespace fullbleed
+
+// Wayland text-input-v3 allows at most 4000 UTF-8 bytes, including the
+// selection. Keep the absolute range here. Only send the excerpt to the IM.
+priv struct Surrounding {
+    generation:u64=0
+    host:u64=0
+    tab:u64=0
+    rev:u64=0
+    visual:bool=false
+    anchor:u64=0
+    caret:u64=0
+    start:u64=0
+    end:u64=0
+}
+
+priv fn same_context(s:Linux,c:Surrounding) -> bool {
+    c.tab==s.tabs.id && c.rev==s.d.doc.rev() && c.anchor==s.d.sel.anchor &&
+        c.caret==s.d.sel.caret && c.visual==(s.mode=="visual")
+}
+
+priv fn surrounding_range(text:str,lo:u64,hi:u64,first:u64,last:u64) -> (u64,u64) {
+    if lo<first || hi>last || hi-lo>4000 {return (lo,lo)}
+    let spare=4000-(hi-lo)
+    let right=std.num.min(last-hi,spare/2)
+    let start=lo-std.num.min(lo-first,spare-right)
+    let end=text.floor_char_boundary(std.num.min(last,start+4000))
+    while start<lo && text.floor_char_boundary(start)!=start {start+=1}
+    (start,end)
+}
+
+// Limit Visual reconversion to contiguous editable spans. In particular a
+// delete at the edge of bold text must never consume a hidden asterisk.
+priv fn visual_context(layout:VisualState,lo:u64,hi:u64) -> (u64,u64) {
+    if layout.lines.is_empty() {return (lo,lo)}
+    let line=layout.lines[visual_at(layout,lo)]
+    if line.picture!=std.u64.MAX || line.summary!=std.u64.MAX {return (lo,lo)}
+    for i in line.first..line.last {
+        let span=layout.spans[i]
+        if span.start>lo || span.end<lo || span.math_height>0.0 {continue}
+        let a=i
+        let b=i
+        while a>0 && layout.spans[a].start==layout.spans[a-1].end && layout.spans[a-1].math_height==0.0 && lo-layout.spans[a].start<4000 {a-=1}
+        while b+1<layout.spans.len() && layout.spans[b].end==layout.spans[b+1].start && layout.spans[b+1].math_height==0.0 && layout.spans[b].end-lo<4000 {b+=1}
+        if layout.spans[b].end>=hi {return (layout.spans[a].start,layout.spans[b].end)}
+    }
+    (lo,lo)
+}
+
+priv fn editor_context(s:Linux,host:u64) -> Surrounding {
+    let sel=s.d.sel
+    let lo=std.num.min(sel.caret,sel.anchor)
+    let hi=std.num.max(sel.caret,sel.anchor)
+    let visual=s.mode=="visual"
+    let (first,last)=if visual {visual_context(s.visual,lo,hi)} else {(0u64,s.d.doc.len())}
+    let (start,end)=surrounding_range(s.d.doc.text(),lo,hi,first,last)
+    Surrounding {generation:s.context.generation%4294967295+1,host,tab:s.tabs.id,rev:s.d.doc.rev(),
+        visual,anchor:sel.anchor,caret:sel.caret,start,end}
+}
+
+priv fn sync_surrounding(mut s:Linux,host:u64,active:bool) needs {DesktopInput} {
+    if !active {
+        if s.context.host==host {s.context.host=0}
+        DesktopInput.surrounding(host,"",0,0,0)
+        return
+    }
+    if s.context.host==host && same_context(s,s.context) {return}
+    s.context=editor_context(s,host)
+    let c=s.context
+    if c.start==c.end {DesktopInput.surrounding(host,"",0,0,0);return}
+    DesktopInput.surrounding(host,s.d.doc.text()[c.start..c.end],c.caret-c.start,c.anchor-c.start,c.generation)
+}
+
+// Interpret offsets against the same tab, revision and selection that were
+// presented. ui.doc otherwise expands partial graphemes to a larger deletion.
+priv fn reconvert(mut s:Linux,a:Action) {
+    let c=s.context
+    if c.host==0 || !same_context(s,c) || s.confirm || s.starting || s.menu.open || s.syntax.menu.open ||
+        (s.mode=="read" && s.detached!="write") || a.index>=a.target || a.target>c.end-c.start {return}
+    let start=c.start+a.index
+    let end=c.start+a.target
+    if ui.doc.boundary(s.d.doc.text(),start,.Before)!=start || ui.doc.boundary(s.d.doc.text(),end,.After)!=end {return}
+    let replacement=a.text.replace("\r\n","\n").replace("\r","\n")
+    if c.visual {
+        let (first,last)=visual_context(s.visual,start,end)
+        if start<first || end>last {return}
+        if s.visual.lines[visual_at(s.visual,start)].cell!=std.u64.MAX {
+            replacement=cell_text(replacement)
+        }
+    }
+    let preserve=a.op!="imeDelete" && a.text.is_empty() && c.anchor!=c.caret && start<=std.num.min(c.anchor,c.caret) && end>=std.num.max(c.anchor,c.caret)
+    if preserve {replacement=s.d.doc.text()[std.num.min(c.anchor,c.caret)..std.num.max(c.anchor,c.caret)].clone()}
+    let range=ui.doc.Selection {anchor:start,caret:end}
+    apply_edit(mut s.d,.Replace {selection:range,text:move replacement})
+    if a.text.is_empty() {
+        if preserve {
+            let shift=std.num.min(c.anchor,c.caret)-start
+            s.d.sel=ui.doc.Selection {anchor:ui.doc.boundary(s.d.doc.text(),c.anchor-shift,.After),
+                caret:ui.doc.boundary(s.d.doc.text(),c.caret-shift,.After)}
+        } else {
+            s.d.sel=ui.doc.Selection {anchor:after_ime_delete(s.d.doc.text(),c.anchor,start,end),
+                caret:after_ime_delete(s.d.doc.text(),c.caret,start,end)}
+        }
+    } else {s.composition=Composition {}}
+}
+
+priv fn after_ime_delete(text:str,at:u64,start:u64,end:u64) -> u64 {
+    let pos=if at<=start {at} else if at>=end {at-(end-start)} else {start}
+    ui.doc.boundary(text,pos,.After)
+}
+
+// X11 reports a reconversion as adjacent deletion and composed text events.
+// Coalesce only when the replacement lands in the range being deleted.
+priv fn paired_commit(c:Surrounding,ev:ui.engine.HostEvent,next:ui.engine.HostEvent) -> bool {
+    if ev.a<0 || ev.b<=ev.a || c.caret!=c.anchor || next.kind!=ui.engine.EV_COMMIT ||
+        (next.mods & ui.engine.COMMIT_COMPOSED)==0 {return false}
+    c.start+ev.a.to_u64()<=c.caret && c.caret<=c.start+ev.b.to_u64()
+}
+
+// Interleave delete-surrounding with ordinary keyboard and commit events.
+// Always drain a paired payload, even when focus changed in this batch.
+priv fn poll_editor(mut s:Linux,mut win:ui.Window,wait:u64,mut events:[ui.engine.HostEvent],
+    mut scene:ui.Scene<Action>,detached:bool) -> bool needs {ui.WindowHost} {
+    if scene.quit {return false}
+    let n=win.poll_window(wait,mut events,mut scene,ui.OutlineText {})
+    let i=0u64
+    while i<n {
+        let ev=events[i]
+        i+=1
+        if ev.kind==0x4642 || ev.kind==0x4643 || ev.kind==0x4644 {
+            let value=""
+            let paired=ev.kind==0x4644 && i<n && paired_commit(s.context,ev,events[i])
+            if paired {i+=1}
+            if ev.kind==0x4643 || paired {
+                let bytes:Vec<u8> =Vec.filled(1024,0)
+                let count=win.ime_commit(mut bytes)
+                if count==0 {continue}
+                value=std.text.from_utf8_lossy(bytes[0..count])
+            }
+            if ev.mods.to_u64()==s.context.generation && s.context.host==win.core.host_handle() && ev.a>=0 && ev.b>ev.a {
+                let op=if ev.kind==0x4644 && !paired {"imeDelete"} else {"reconvert"}
+                s.pending.push(Action {op,index:ev.a.to_u64(),target:ev.b.to_u64(),text:move value})
+            }
+        } else if detached {
+            if !ui.engine.route_event_step_with(mut win,ev,mut scene,mut s,detached_view,queue) {return false}
+        } else if !ui.engine.route_event_step_with(mut win,ev,mut scene,mut s,draw,queue) {return false}
+    }
+    true
+}
+
+test "IME excerpts stay within 4000 bytes at either edge and skip oversized selections" {
+    let text=""
+    for _ in 0..1800 {text.push("日🩸")}
+    for caret in [0u64,3,7003,text.len()-4,text.len()] {
+        let (a,b)=surrounding_range(text,caret,caret,0,text.len())
+        assert a<=caret && b>=caret && b-a<=4000 && b-a>=3993
+        assert text.is_char_boundary(a) && text.is_char_boundary(b)
+    }
+    let (a,b)=surrounding_range(text,0,4200,0,text.len())
+    assert a==b
+}
+
+test "Reconversion applies as one edit and rejects stale or partial Unicode ranges" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("ime.md","日本e\u{301}!",false),palette:move t}
+    select_to(mut s.d,6,false)
+    s.context=editor_context(s,1)
+    let change=Action {op:"reconvert",index:0,target:6,text:"日本語"}
+    reconvert(mut s,Action {op:"reconvert",index:1,target:6})
+    reconvert(mut s,Action {op:"reconvert",index:6,target:7})
+    reconvert(mut s,Action {op:"reconvert",index:0,target:9999})
+    s.tabs.id+=1
+    reconvert(mut s,change)
+    s.tabs.id-=1
+    select_to(mut s.d,0,false)
+    reconvert(mut s,change)
+    assert !s.d.dirty
+    select_to(mut s.d,6,false)
+    reconvert(mut s,change)
+    assert s.d.doc.text()=="日本語e\u{301}!" && s.d.sel.caret==9
+    apply_edit(mut s.d,.Undo)
+    select_to(mut s.d,6,false)
+    reconvert(mut s,change)
+    assert !s.d.dirty
+}
+
+test "Visual IME sees text across wraps but cannot erase hidden delimiters" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("ime.md","**abcd** tail",false),palette:move t,mode:"visual"}
+    s.visual.spans.push(VisualSpan {run:1,start:2,end:4,x:0.0,width:14.0,size:14.0,face:ui.FACE_BOLD})
+    s.visual.spans.push(VisualSpan {run:1,start:4,end:6,x:0.0,width:14.0,size:14.0,face:ui.FACE_BOLD})
+    s.visual.spans.push(VisualSpan {run:3,start:8,end:13,x:14.0,width:32.0,size:14.0,face:ui.FACE_USER})
+    s.visual.lines.push(VisualLine {start:0,end:4,first:0,last:1,x:0.0,y:0.0,height:20.0})
+    s.visual.lines.push(VisualLine {start:4,end:13,first:1,last:3,x:0.0,y:20.0,height:20.0})
+    select_to(mut s.d,5,false)
+    s.context=editor_context(s,1)
+    assert s.context.start==2 && s.context.end==6
+    reconvert(mut s,Action {op:"reconvert",index:0,target:5})
+    assert !s.d.dirty
+    reconvert(mut s,Action {op:"reconvert",index:0,target:4,text:"é"})
+    assert s.d.doc.text()=="**é** tail"
+    apply_edit(mut s.d,.Undo)
+    select_to(mut s.d,5,false)
+    s.visual.lines[0].cell=0
+    s.visual.lines[1].cell=0
+    s.context=editor_context(s,1)
+    reconvert(mut s,Action {op:"reconvert",index:0,target:4,text:"a|b\nc"})
+    assert s.d.doc.text()=="**a\\|b<br>c** tail"
+}
+
+test "Deleting surrounding text retains the reversed selection and undo restores both sides" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("ime.md","a日本b",false),palette:move t}
+    s.d.sel=ui.doc.Selection {anchor:7,caret:1}
+    s.context=editor_context(s,1)
+    reconvert(mut s,Action {op:"reconvert",index:0,target:8})
+    assert s.d.doc.text()=="日本" && s.d.sel.anchor==6 && s.d.sel.caret==0
+    apply_edit(mut s.d,.Undo)
+    assert !s.d.dirty
+}

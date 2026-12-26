@@ -1,0 +1,71 @@
+namespace fullbleed
+
+// The low endpoint belongs to the following run at a boundary. The
+// exclusive high endpoint belongs to the preceding run, so that neither
+// endpoint accidentally picks up zero-length synthetic runs.
+priv fn visual_copy_point(s:Linux,pos:u64,high:bool) -> Option<ReadingPoint> {
+    let lo=0u64
+    let hi=s.offsets.len()
+    let seek=if high {pos-1} else {pos}
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if s.offsets[mid]<=seek {lo=mid} else {hi=mid}
+    }
+    let start=s.offsets[lo]
+    let end=if hi<s.offsets.len() {s.offsets[hi]} else {s.d.doc.len()}
+    if pos==start {return .Some(ReadingPoint {run:lo})}
+    let shown=reading_text(s.page.runs[lo])
+    if pos==end {return .Some(ReadingPoint {run:lo,byte:shown.len()})}
+    // An emoji alias, checkbox, etc. can change both length and content.
+    // Only map a partial run when source and display bytes agree exactly.
+    if s.d.doc.text()[start..end]!=shown {return .None}
+    .Some(ReadingPoint {run:lo,byte:pos-start})
+}
+
+priv fn visual_selection_html(s:Linux,start:u64,end:u64) -> str {
+    if start>=end || end>s.d.doc.len() || s.page.generation!=s.d.doc.rev() ||
+        s.offsets.is_empty() || s.offsets.len()!=s.page.runs.len() {return ""}
+    let text=s.d.doc.text()
+    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {return ""}
+    // All property labels share one source position. Never include them
+    // when copying an individual field or an incomplete YAML selection.
+    if s.page.runs[0].kind=="properties" {
+        let meta=front_bounds(text,s.d.editing_properties) ?? return ""
+        if start<meta.after && (start!=0 || end<meta.after || s.d.editing_properties) {return ""}
+    }
+    let anchor=visual_copy_point(s,start,false) ?? return ""
+    let caret=visual_copy_point(s,end,true) ?? return ""
+    selected_reading_html(s.page,ReadingSelection {anchor,caret})
+}
+
+test "Visual rich copy maps source byte offsets inside Unicode and formatted runs" {
+    provide {SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let text="🩸 **café** and *more* please"
+        let s=Linux {d:draft("test.md",text.clone(),false),palette:move t,mode:"visual"}
+        refresh(mut s,1000.0,500.0,false)
+        let start="🩸 **ca".len()
+        let end=start+"fé** and *mo".len()
+        let html=visual_selection_html(s,start,end)
+        assert html.ends_with("<p><strong>fé</strong> and <em>mo</em></p>")
+        assert s.d.doc.text()[start..end]=="fé** and *mo"
+        assert visual_selection_html(s,1,end).is_empty()
+        insert(mut s.d,"new")
+        assert visual_selection_html(s,start,end).is_empty()
+    }
+}
+
+test "Visual rich copy falls back to plain Markdown for partial transformed runs and YAML" {
+    provide {SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let text="---\nprivate: value\n---\n:smile: **ok**"
+        let s=Linux {d:draft("test.md",text.clone(),false),palette:move t,mode:"visual"}
+        refresh(mut s,1000.0,500.0,false)
+        let pos="---\nprivate: value\n---\n".len()
+        assert visual_selection_html(s,4,text.len()).is_empty()
+        assert visual_selection_html(s,pos+1,text.len()).is_empty()
+        assert visual_selection_html(s,pos,pos+4).is_empty()
+        let html=visual_selection_html(s,pos,text.len())
+        assert html.contains("😄 <strong>ok</strong>") && !html.contains("private")
+    }
+}

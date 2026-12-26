@@ -74,7 +74,11 @@ for mode in 1 4; do
     "$app" read | grep -q '"dirty":false'
     touch "$tmp/commit-$mode"
     check_text '日本Hello 中文'
+    touch "$tmp/replace-$mode"
+    check_text '日本語Hello 中文'
+    wtype -M ctrl -k z -m ctrl
+    check_text '日本Hello 中文'
     wtype -M ctrl -k z -m ctrl
     check_text 'Hello 中文'
 done
-echo 'Wayland text-input-v3 preedit, commit and undo passed in Source and Visual.'
+echo 'Wayland text-input-v3 preedit, commit, reconversion and undo passed in Source and Visual.'

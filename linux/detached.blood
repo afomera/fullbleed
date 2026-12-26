@@ -60,8 +60,8 @@ priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>
     if !(kind is .Idle) || pane.has_pending_submit() || (!active && (pane.core.last_present_flags & 1u64)!=0) {
         let _=pane.present(mut scene,kind,active)
     }
-    sync_composition(s,mut pane,scene,true)
-    if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},detached_view,queue) {
+    sync_composition(mut s,mut pane,scene,true)
+    if !poll_editor(mut s,mut pane,0,mut events,mut scene,true) {
         s.pending.push(Action {op:"dock"})
     }
 }

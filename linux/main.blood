@@ -5,6 +5,7 @@ priv struct Linux {
     external_frame:WindowFrame=WindowFrame {}
     selection:ReadingSelection=ReadingSelection {}
     composition:Composition=Composition {}
+    context:Surrounding=Surrounding {}
     menu:CommandMenu=CommandMenu {}
     note:NoteTip=NoteTip {}
     theme_link:ThemeLink=ThemeLink {}
@@ -250,7 +251,11 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     } else if op=="cut" || op=="copy" {
         let start=std.num.min(s.d.sel.anchor,s.d.sel.caret)
         let end=std.num.max(s.d.sel.anchor,s.d.sel.caret)
-        if start<end && win.clipboard_write(s.d.doc.text()[start..end]) && op=="cut" {insert(mut s.d,"")}
+        if start<end {
+            let html=if s.mode=="visual" {visual_selection_html(s,start,end)} else {""}
+            if !copy_selection(win,s.d.doc.text()[start..end],html) {s.d.status="Clipboard unavailable"}
+            else if op=="cut" {insert(mut s.d,"")}
+        }
     } else {navigate(mut s.d,s.rows,op,a.index!=0,s.page_rows)}
     if op=="write" || op=="visual" || op=="edit" || op=="flipEditor" || op=="split" || op=="read" {
         s.settings.prefs.initial=if s.mode=="visual" {"write"} else {s.mode.clone()}
@@ -468,7 +473,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         if !(kind is .Idle) || win.has_pending_submit() || (!active && (win.core.last_present_flags & 1u64)!=0) {
             let _=win.present(mut scene,kind,active)
         }
-        sync_composition(s,mut win,scene,false)
+        sync_composition(mut s,mut win,scene,false)
         if pane.is_open() {
             detached_frame(mut s,mut pane,mut secondary,mut events.slice_mut(0,48),images || !batch.is_empty() || prior_top!=s.top)
             if s.detached=="read" {
@@ -487,7 +492,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         let wait:u64=if scene.wants_frame_now() || !s.pending.is_empty() || !s.settings.pending.is_empty() {0}
             else if s.scroll.edge.last!=0 || (s.selection.dragging && s.panes.drag_at!=0) {16}
             else if pane.is_open() || preferences.is_open() || s.channel.client>=0 {12} else {75}
-        if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},draw,queue) {
+        if !poll_editor(mut s,mut win,wait,mut events.slice_mut(0,48),mut scene,false) {
             s.pending.push(Action {op:"quit"})
         }
     }
