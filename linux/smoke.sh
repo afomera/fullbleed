@@ -11,6 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR="$tmp"
+export XDG_CONFIG_HOME="$tmp/config"
 unset WAYLAND_DISPLAY DISPLAY
 Xvfb -displayfd 3 -screen 0 1320x880x24 -nolisten tcp 3>"$tmp/display" &
 server=$!
@@ -25,6 +26,45 @@ if [ -z "$id" ]; then cat "$tmp/log"; exit 1; fi
 timeout 10 xdotool windowfocus --sync "$id"
 sleep 2
 import -window "$id" .build/linux/split.png
+# Open the enclosing folder, customize its icon, and verify XDG storage.
+xdotool key ctrl+shift+o
+sleep .7
+xdotool key Return
+sleep .7
+grep -Fq "$tmp" "$XDG_CONFIG_HOME/fullbleed/locations.json"
+xdotool mousemove --window "$id" 39 114 click 1
+sleep .5
+xdotool mousemove --window "$id" 420 129 click 1
+sleep .6
+grep -Fq '#38aeae' "$XDG_CONFIG_HOME/fullbleed/locations.json"
+xdotool mousemove --window "$id" 739 333 click 1
+sleep .5
+import -window "$id" .build/linux/sidebar-smoke.png
+xdotool mousemove --window "$id" 60 810 click 1
+sleep .6
+import -window "$id" .build/linux/settings-smoke.png
+xdotool key Escape
+sleep .5
+xdotool mousemove --window "$id" 26 27 click 1
+sleep .5
+
+# Visual heading edits must retain the hidden source marker through a save.
+xdotool key ctrl+4
+sleep .7
+xdotool mousemove --window "$id" 98 96 click 1
+sleep .3
+xdotool key Home shift+End
+xdotool type --delay 60 'Test title'
+xdotool key ctrl+s
+sleep .8
+grep -Fxq '# Test title' "$file"
+import -window "$id" .build/linux/visual-smoke.png
+xdotool key ctrl+2
+sleep .5
+xdotool mousemove --window "$id" 91 92 click 1
+sleep .3
+xdotool key Home Right Right shift+End
+xdotool type --delay 50 'Bloody good Markdown'
 xdotool key End
 xdotool type --delay 45 ' on Linux'
 xdotool key ctrl+s
@@ -67,4 +107,4 @@ xdotool key ctrl+s ctrl+q
 sleep .5
 kill -0 "$pid"
 test "$(cat "$file")" = 'External change'
-echo 'Linux window, editing, task toggle, undo, save, resize and conflict checks passed.'
+echo 'Linux sidebar, Visual and source editing, task toggle, undo, save, resize and conflict checks passed.'

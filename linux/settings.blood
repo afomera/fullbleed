@@ -1,0 +1,187 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct LinuxPreferences {
+    theme:str="Dark"
+    editor:str="write"
+    initial:str="split"
+    numbers:bool=true
+    code_numbers:bool=true
+    current:bool=true
+    stats:bool=true
+    reverse:bool=false
+    ratio:u64=50
+    bindings:Vec<str> =[]
+}
+
+priv struct LinuxSettings {
+    dir:str=""
+    open:bool=false
+    nav:SettingsNavigationState=SettingsNavigationState {}
+    prefs:LinuxPreferences=LinuxPreferences {}
+    library:Vec<Theme> =[]
+    warning:str=""
+    recording:str=""
+}
+
+priv fn marked_bg(t:Theme) -> str {if t.dark {"#605048"} else {"#ffde92"}}
+priv fn current_bg(t:Theme) -> str {if t.dark {"#2a232b"} else {"#faf0f2"}}
+
+priv fn config_root(xdg:str,home:str) -> str {
+    if xdg.starts_with("/") {return std.path.join(xdg,"fullbleed")}
+    if home.starts_with("/") {return std.path.join(home,".config/fullbleed")}
+    ""
+}
+
+priv fn settings_directory() -> str needs {std.sys.Env} {
+    config_root(std.sys.Env.var("XDG_CONFIG_HOME") ?? "",std.sys.Env.var("HOME") ?? "")
+}
+
+priv fn initial_mode(p:LinuxPreferences,length:u64) -> str {
+    if length==0 || p.initial=="write" {return p.editor.clone()}
+    p.initial.clone()
+}
+
+priv fn load_preferences(dir:str) -> LinuxPreferences needs {std.sys.Fs} {
+    if dir=="" {return LinuxPreferences {}}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,"settings.json"),65536) ?? return LinuxPreferences {}
+    let p=std.json.decode_bytes<LinuxPreferences>(bytes) ?? return LinuxPreferences {}
+    if p.initial!="write" && p.initial!="read" {p.initial="split"}
+    if p.editor!="visual" {p.editor="write"}
+    if shortcut_error(commands(p))!="" {p.bindings=[]}
+    p.ratio=std.num.clamp(p.ratio,30,70)
+    move p
+}
+
+priv fn write_preferences(dir:str,p:LinuxPreferences) -> bool needs {std.sys.Fs} {
+    if dir=="" {return false}
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    std.sys.Fs.write_atomic(std.path.join(dir,"settings.json"),std.json.encode_pretty(p)) ?? return false
+    true
+}
+
+priv fn save_settings(mut s:Linux) needs {std.sys.Fs} {
+    s.settings.prefs.ratio=std.num.clamp((s.ratio*100.0+0.5).to_u64(),30,70)
+    s.settings.warning=if write_preferences(s.settings.dir,s.settings.prefs) {""} else {"Could not save settings"}
+}
+
+priv fn discover_themes(dir:str) -> Vec<Theme> needs {std.sys.Fs} {
+    let library:Vec<Theme> =[]
+    for json in [linux_light_theme(),linux_theme()] {
+        let t=std.json.decode<Theme>(json) ?? continue
+        library.push(move t)
+    }
+    if dir=="" {return move library}
+    let folder=std.path.join(dir,"themes")
+    let entries=std.sys.Fs.list(folder) ?? []
+    for entry in entries {
+        if entry.kind!=.File || !std.text.ascii_lower_str(entry.name).ends_with(".json") {continue}
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(folder,entry.name),65536) ?? continue
+        let candidate=std.json.decode_bytes<Theme>(bytes) ?? continue
+        if !valid(candidate.clone()) {continue}
+        let duplicate=false
+        for t in library {if t.name==candidate.name {duplicate=true;break}}
+        if !duplicate {library.push(move candidate)}
+    }
+    move library
+}
+
+priv fn reload_themes(mut s:Linux) needs {std.sys.Fs} {
+    s.settings.library=discover_themes(s.settings.dir)
+    for t in s.settings.library {
+        if t.name==s.settings.prefs.theme {s.palette=t.clone();return}
+    }
+    // Keep the selected name if its JSON is temporarily missing or invalid.
+    s.palette=std.json.decode<Theme>(linux_theme()) ?? return
+}
+
+priv fn init_settings(mut s:Linux) needs {std.sys.Env,std.sys.Fs} {
+    s.settings.dir=settings_directory()
+    s.settings.prefs=load_preferences(s.settings.dir)
+    reload_themes(mut s)
+    s.ratio=s.settings.prefs.ratio.to_f32()/100.0
+    s.editor=s.settings.prefs.editor.clone()
+    s.mode=initial_mode(s.settings.prefs,s.d.doc.len())
+    navigate_settings(mut s.settings.nav,"select","General")
+}
+
+priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
+    if a.op=="settings" {
+        s.settings.recording=""
+        s.settings.warning=""
+        if !s.confirm {s.settings.open=!s.settings.open}
+        s.resizing=false
+        s.dragging=false
+        return true
+    }
+    if !s.settings.open {return false}
+    if a.op=="quit" {s.settings.open=false;s.settings.recording="";return true}
+    if a.op=="select" || a.op=="back" || a.op=="forward" {
+        s.settings.recording=""
+        s.settings.warning=""
+        navigate_settings(mut s.settings.nav,a.op,a.text)
+    } else if a.op=="bind" {
+        s.settings.recording=if s.settings.recording==a.text {""} else {a.text.clone()}
+        s.settings.warning=""
+    } else if a.op=="reset" {
+        s.settings.recording=""
+        s.settings.prefs.bindings=[]
+        save_settings(mut s)
+    } else if a.op=="assign" && s.settings.recording!="" {
+        let error=rebind(mut s.settings.prefs,s.settings.recording,a.text)
+        if error!="" {s.settings.warning=move error;return true}
+        s.settings.recording=""
+        save_settings(mut s)
+    } else if a.op=="reloadThemes" {
+        reload_themes(mut s)
+    } else if a.op=="appearance:choose" && a.index<s.settings.library.len() {
+        s.palette=s.settings.library[a.index].clone()
+        s.settings.prefs.theme=s.palette.name.clone()
+        save_settings(mut s)
+    } else if a.op=="setting" {
+        let on=a.index!=0
+        if a.text=="editor" {
+            s.editor=if on {"visual"} else {"write"}
+            s.settings.prefs.editor=s.editor.clone()
+        } else if a.text=="initial" {
+            s.settings.prefs.initial=if a.index==0 {"write"} else if a.index==1 {"split"} else {"read"}
+        } else if a.text=="numbers" {s.settings.prefs.numbers=on}
+        else if a.text=="code_numbers" {s.settings.prefs.code_numbers=on}
+        else if a.text=="current" {s.settings.prefs.current=on}
+        else if a.text=="stats" {s.settings.prefs.stats=on}
+        else if a.text=="reverse" {s.settings.prefs.reverse=!on}
+        else if a.text=="ratio" {s.ratio=std.num.clamp(a.index,30,70).to_f32()/100.0}
+        else {return true}
+        save_settings(mut s)
+    }
+    true
+}
+
+test "Linux preferences respect XDG, keep empty drafts editable and bound layout choices" {
+    assert config_root("/xdg","/home/me")=="/xdg/fullbleed"
+    assert config_root("relative","/home/me")=="/home/me/.config/fullbleed"
+    assert config_root("","")==""
+    provide {std.sys.MemFs} {
+        let dir="/config/fullbleed"
+        let p=LinuxPreferences {editor:"visual",theme:"Night",ratio:99,reverse:true,numbers:false}
+        assert write_preferences(dir,p)
+        let saved=load_preferences(dir)
+        assert saved.ratio==70 && saved.reverse && !saved.numbers && saved.theme=="Night"
+        assert initial_mode(saved,0)=="visual" && initial_mode(saved,1)=="split"
+        std.sys.write_text("$dir/settings.json","{bad") ?? {assert false;return}
+        assert load_preferences(dir).numbers
+    }
+}
+
+test "Linux theme discovery isolates invalid and duplicate custom palettes" {
+    provide {std.sys.MemFs} {
+        std.sys.Fs.make_dir_all("/app/themes") ?? {assert false;return}
+        let a=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        a.name="Night"
+        std.sys.write_text("/app/themes/new.json",std.json.encode(a)) ?? {assert false;return}
+        std.sys.write_text("/app/themes/dup.json",linux_theme()) ?? {assert false;return}
+        std.sys.write_text("/app/themes/bad.json","{}") ?? {assert false;return}
+        let palettes=discover_themes("/app")
+        assert palettes.len()==3 && !palettes[0].dark && palettes[1].dark && palettes[2].name=="Night"
+    }
+}

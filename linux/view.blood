@@ -11,6 +11,8 @@ priv fn control(mut v:ui.View<Action>,op:str,title:str,t:Theme,active:bool,prima
     }
 }
 
+priv fn source_inset(s:Linux) -> f32 {if s.settings.prefs.numbers {48.0} else {22.0}}
+
 priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     let bg=v.style(ui.Style {bg:.Some(color(t.editor))})
     let area=v.open_stack("source",ui.Box {w:fixed(w),h:.Fill,style:bg})
@@ -26,19 +28,19 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         let r=s.rows[i]
         let y=26.0+(i-top).to_f32()*22.0
         let active=i==caret
-        if active {fill(mut v,"active",0.0,y,w,22.0,"#2a232b",0.0)}
-        if r.first {
+        if s.settings.prefs.current && active {fill(mut v,"active",0.0,y,w,22.0,current_bg(t),0.0)}
+        if s.settings.prefs.numbers && r.first {
             let x=33.0-v.measure_text("${r.line}",ui.Font.sized(12.0,ui.FACE_MONO))
             label(mut v,"no$i","${r.line}",x,y,44.0,22.0,12.0,if active {t.accent} else {t.muted},ui.FACE_MONO)
         }
         if a<b && a<=r.end && b>r.start {
             let left=column(text,r,a)
             let right=column(text,r,b)
-            fill(mut v,"sel$i",48.0+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
+            fill(mut v,"sel$i",source_inset(s)+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
         }
         source_spans(mut v,s,t,r,y,cell)
-        if active && a==b {
-            fill(mut v,"cursor",48.0+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
+        if active && a==b && s.tool!="find" && s.tool!="open" && s.tool!="folder" && !s.syntax.menu.open {
+            fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
     if s.rows.len()>count {
@@ -56,41 +58,24 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         let press=e.kind is .Down {button:.Left,clicks:_}
         if press || (s.dragging && e.kind is .Move) {
             let row=std.num.min(s.rows.len()-1,top+(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64())
-            let col=(std.num.max(0.0f32,e.x-48.0)/std.num.max(cell,1.0f32)+0.5).to_u64()
+            let col=(std.num.max(0.0f32,e.x-source_inset(s))/std.num.max(cell,1.0f32)+0.5).to_u64()
             return .Send(Action {op:if press && !e.mods.shift {"place"} else {"extend"},index:row,target:col})
         }
         .Pass
     })
 }
 
-priv fn panel(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
+priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
     let t=s.palette
-    let files=s.panel=="sidebar"
-    fill(mut v,"panelBg",x,y,w,h,"#2a232b",0.0)
-    label(mut v,"panelTitle",if files {"FILES"} else {"OUTLINE"},x+16.0,y+12.0,w-32.0,22.0,11.0,t.muted,ui.FACE_BOLD)
-    v.stack("panel",at(x,y+42.0,w,h-42.0)) {mut v =>
-        v.scroll(s.panel,ui.Box.fill()) {mut v =>
-            let st=v.style(ui.Style {hover_bg:.Some(color(t.hover)),radius:6.0})
-            for i in 0..if files {s.files.len()} else {s.page.headings.len()} {
-                let name=if files {file_name(s.files[i])} else {s.page.headings[i].title.clone()}
-                let indent=if files {12.0f32} else {s.page.headings[i].level.to_f32()*10.0}
-                v.stack("row$i",ui.Box {h:fixed(32.0),style:st}) {mut v =>
-                    v.on_click(if files {Action {op:"file",text:s.files[i].clone()}} else {Action {op:"jump",index:s.page.headings[i].line}})
-                    label(mut v,"label",name,indent,0.0,w-indent-10.0,32.0,13.0,t.ink,ui.FACE_MEDIUM)
-                }
-            }
-        }
-    }
-}
-
-priv fn tools_row(mut v:ui.View<Action>,s:Linux,w:f32) {
-    let t=s.palette
-    v.stack("tools",at(14.0,55.0,w-28.0,44.0)) {mut v =>
+    v.stack("tools",at(left+14.0,55.0,w-28.0,44.0)) {mut v =>
         v.row("bar",ui.Box {h:.Fill,align:.Center,gap:6.0}) {mut v =>
             if s.tool=="format" {
-                let marks=["## ","**","*","~~","> ","- ","- [ ] ","`"]
-                let names=["H2","B","I","S","Quote","List","Task","Code"]
+                let marks=["heading","bold","italic","strike","quote","list","task","code","link","table","fence"]
+                let names=["H2","B","I","S","Quote","List","Task","Code","Link","Table","Block"]
+                let remaining=w-115.0
                 for i in 0..marks.len() {
+                    remaining-=v.measure_text(names[i],ui.Font.sized(13.0,ui.FACE_BOLD))+22.0
+                    if remaining<0.0 {break}
                     let st=v.style(ui.Style {font:ui.Font.sized(13.0,ui.FACE_BOLD),color:.Some(color(t.ink)),
                         hover_bg:.Some(color(t.hover)),radius:5.0})
                     v.row("m$i",ui.Box {style:st,w:.Hug,pad:ui.Insets.all(8.0)}) {mut v =>
@@ -102,20 +87,20 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,w:f32) {
             } else {
                 let open=s.tool=="open"
                 let st=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:6.0,pad:ui.Insets.all(6.0)})
-                v.field("query",if open {"File path"} else {"Find in Markdown"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
+                v.field("query",if s.tool=="folder" {"Folder path"} else if open {"File path"} else {"Find in Markdown"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
                     |move value| Action {op:"query",text:move value})
                 v.key(.Enter,ui.Mods {},Action {op:"submit"})
-                control(mut v,"submit",if open {"Open"} else {"Next"},t,true,false)
+                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if open {"Open"} else {"Next"},t,true,false)
             }
             control(mut v,"hide","Done",t,false,false)
         }
     }
-    fill(mut v,"toolsRule",0.0,99.0,w,1.0,t.line,0.0)
+    fill(mut v,"toolsRule",left,99.0,w,1.0,t.line,0.0)
 }
 
 priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
     let t=s.palette
-    let center=x+source_width(s,w)
+    let center=x+if s.settings.prefs.reverse {w-1.0-source_width(s,w)} else {source_width(s,w)}
     let st=v.style(ui.Style {overlay:true,blocks_input:true})
     v.stack("divider",at(center-9.0,y,19.0,h)) {mut v =>
         v.stack("grip",ui.Box {h:.Fill,style:st}) {mut v =>
@@ -131,7 +116,7 @@ priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
             if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"endGrip"})}
             if e.kind is .Move && s.resizing {
                 let ratio=std.num.max(0.3f32,std.num.min(0.7f32,(e.rect.x+e.x-x)/w))
-                return .Send(Action {op:"resize",index:(ratio*1000.0).to_u64()})
+                return .Send(Action {op:"resize",index:((if s.settings.prefs.reverse {1.0-ratio} else {ratio})*1000.0).to_u64()})
             }
             .Pass
         })
@@ -140,21 +125,24 @@ priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
 
 priv fn draw(s:Linux,mut v:ui.View<Action>) {
     let t=s.palette
+    if s.settings.open {draw_settings(s,mut v);return}
     let w=v.width()
     let h=v.height()
     let top=content_top(s)
     let side=panel_width(s,w)
-    let left=if s.panel=="sidebar" {side} else {0.0f32}
+    let left=sidebar_size(s,w)
+    let right=outline_size(s,w)
+    let end=w-right
     let body=w-side
+    let editing=s.mode=="write" || s.mode=="visual"
+    let compact=body<=if editing {493.0} else {409.0}
+    let status_title=compact && !s.d.status.is_empty()
     let sw=source_width(s,body)
     let bh=std.num.max(h-top-42.0,1.0f32)
     let bar=v.style(ui.Style {bg:.Some(color(t.bar))})
     let line=v.style(ui.Style {bg:.Some(color(t.line))})
     v.stack("main",ui.Box {h:.Fill,style:bar}) {mut v =>
-        v.key(.Char {ch:'s'},ui.Mods {cmd:true},Action {op:"save"})
-        v.key(.Char {ch:'q'},ui.Mods {cmd:true},Action {op:"quit"})
-        v.key(.Char {ch:'o'},ui.Mods {cmd:true},Action {op:"open"})
-        v.key(.Char {ch:'f'},ui.Mods {cmd:true},Action {op:"find"})
+        settings_shortcuts(mut v,s)
         v.key(.Escape,ui.Mods {},Action {op:if s.confirm {"cancel"} else {"hide"}})
         let name=file_name(s.d.path)
         if s.confirm {
@@ -166,10 +154,10 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
                 control(mut v,"save","Save and Quit",t,false,true)
             }
         } else {
-            button(mut v,t,"sidebar","sidebar.left","",12.0,12.0,32.0,s.panel=="sidebar")
+            button(mut v,t,"sidebar","sidebar.left","",12.0,12.0,32.0,s.sidebar)
             button(mut v,t,"open","folder","",49.0,12.0,32.0,s.tool=="open")
-            label(mut v,"filename",name,92.0,0.0,w-215.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
-            if s.d.dirty {
+            label(mut v,"filename",if status_title {s.d.status} else {name},92.0,0.0,w-215.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+            if s.d.dirty && !status_title {
                 let len=std.num.min(w-215.0,v.measure_text(name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD)))
                 fill(mut v,"dirty",100.0+len,24.0,6.0,6.0,t.accent,3.0)
             }
@@ -177,19 +165,41 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
             button(mut v,t,"saveFile","save","",w-52.0,12.0,32.0,false)
         }
         fill(mut v,"rule",0.0,54.0,w,1.0,t.line,0.0)
-        if s.tool!="" {tools_row(mut v,s,w)}
-        if side>0.0 {panel(mut v,s,if left>0.0 {0.0} else {body},top,side,bh)}
+        if left>0.0 {sidebar(mut v,s.entries,s.library.recent,s.d.path,t,left,h)}
+        if right>0.0 {
+            let active=0u64
+            let ln=s.rows[row_at(s.rows,s.d.sel.caret)].line
+            for item in s.page.headings {if item.line>ln {break};active=item.line}
+            outline_panel(mut v,s.page.headings,active,t,end,right,h)
+        }
+        if s.tool!="" {tools_row(mut v,s,left,body)}
         v.stack("body",at(left,top,body,bh)) {mut v =>
             v.row("panes",ui.Box {h:.Fill}) {mut v =>
-                if s.mode!="read" {source(mut v,s,t,sw,bh)}
-                if s.mode=="split" {v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})}
-                if s.mode!="write" {preview(mut v,s.page,t,if s.mode=="split" {body-sw-1.0} else {body})}
+                let split=s.mode=="split"
+                let reverse=split && s.settings.prefs.reverse
+                if s.mode=="visual" {visual_editor(mut v,s,t,body,bh)}
+                else {
+                    let pw=if split {body-sw-1.0} else {body}
+                    if reverse {
+                        v.stack("previewLeft",ui.Box {w:fixed(pw),h:.Fill}) {mut v => preview(mut v,s.page,t,pw,s.syntax)}
+                        v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})
+                    }
+                    if s.mode!="read" {source(mut v,s,t,sw,bh)}
+                    if split && !reverse {v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})}
+                    if s.mode!="write" && !reverse {preview(mut v,s.page,t,pw,s.syntax)}
+                }
             }
         }
         if s.mode=="split" {grip(mut v,s,left,top,body,bh)}
+        if left>0.0 {resize_edge(mut v,s,1,left,h,w-right)}
+        if right>0.0 {resize_edge(mut v,s,2,end,h,w-left)}
         let y=h-42.0
-        fill(mut v,"bottomRule",0.0,y,w,1.0,t.line,0.0)
-        layout_switcher(mut v,t,0.0,y,s.mode,false)
+        fill(mut v,"bottomRule",left,y,body,1.0,t.line,0.0)
+        layout_switcher(mut v,t,left,y,s.mode,false)
+        if editing {
+            button(mut v,t,"flipEditor","arrow.left.arrow.right",if body<432.0 {""} else if s.mode=="visual" {"Visual"} else {"Source"},
+                left+251.0,y+6.0,if body<432.0 {30.0} else {90.0},false)
+        }
         let index=row_at(s.rows,s.d.sel.caret)
         let cur=s.rows[index]
         let col=column(s.d.doc.text(),cur,s.d.sel.caret)+1
@@ -197,14 +207,18 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
             index-=1
             col+=column(s.d.doc.text(),s.rows[index],s.rows[index].end)
         }
-        let stats=if s.d.status!="" {s.d.status} else if w<780.0 {"${s.words} words"} else {
+        let stats=if s.d.status!="" {s.d.status} else if body<if editing {780.0} else {690.0} {"${s.words} words"} else {
             "${s.words} words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      100%"
         }
         let span=v.measure_text(stats,ui.Font.sized(11.5,ui.FACE_MEDIUM))
-        let start=std.num.max(264.0f32,(w-span)*0.5)
-        label(mut v,"stats",stats,start,y,w-start-88.0,42.0,11.5,t.muted,ui.FACE_MEDIUM)
-        button(mut v,t,"outline","list.bullet.indent","",w-81.0,y+6.0,32.0,s.panel=="outline")
-        button(mut v,t,"find","magnifyingglass","",w-44.0,y+6.0,32.0,s.tool=="find")
+        let start=left+std.num.max(if editing {348.0f32} else {264.0f32},(body-span)*0.5)
+        if !s.d.status.is_empty() || s.settings.prefs.stats {
+            if !compact {label(mut v,"stats",stats,start,y,end-start-88.0,42.0,11.5,t.muted,ui.FACE_MEDIUM)}
+        }
+        button(mut v,t,"outline","list.bullet.indent","",end-81.0,y+6.0,32.0,right>0.0)
+        button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.tool=="find")
+        if s.popup.kind=="folder" {style_panel(mut v,s,t,left,w,h)}
+        if s.syntax.menu.open {language_panel(mut v,s.syntax,t,w,h)}
     }
 }
 
@@ -222,10 +236,11 @@ priv fn source_spans(mut v:ui.View<Action>,s:Linux,t:Theme,row:Row,y:f32,cell:f3
         let a=std.num.max(row.start,s.offsets[i])
         let b=std.num.min(row.end,if i+1<s.offsets.len() {s.offsets[i+1]} else {text.len()})
         if b>a {
+            if paint_source_tokens(mut v,s,i,row,a,b,y,cell) {i+=1;continue}
             let value=text[a..b].clone().replace("\t","    ")
-            let x=48.0+cell*column(text,row,a).to_f32()
+            let x=source_inset(s)+cell*column(text,row,a).to_f32()
             let span=cell*(column(text,row,b)-column(text,row,a)).to_f32()
-            if run.marked {fill(mut v,"mark$a",x,y,span,22.0,"#605048",0.0)}
+            if run.marked {fill(mut v,"mark$a",x,y,span,22.0,marked_bg(t),0.0)}
             let ink=if run.kind=="language" {t.violet.clone()} else if run.kind=="task" {t.accent.clone()}
                 else if value.starts_with("flowchart ") {t.violet.clone()} else {tone_color(run.sourceTone,t)}
             let face=if run.bold || run.kind=="alert" {s.bold_mono} else {ui.FACE_MONO}

@@ -1,0 +1,180 @@
+namespace fullbleed
+
+priv fn visual_begin(layout:VisualState,line:VisualLine) -> u64 {
+    if line.first<line.last {layout.spans[line.first].start} else {line.end}
+}
+
+priv fn visual_end(layout:VisualState,line:VisualLine) -> u64 {
+    if line.first<line.last {layout.spans[line.last-1].end} else {line.end}
+}
+
+// The insertion point immediately after the formatted text can be just
+// before a hidden closing delimiter. Return belongs after that delimiter
+// so the new paragraph/list item doesn't inherit malformed markup.
+priv fn visual_return(layout:VisualState,line:VisualLine,pos:u64) -> u64 {
+    if pos==visual_end(layout,line) {line.end} else {pos}
+}
+
+priv fn visual_word_byte(c:u8) -> bool {
+    c>=128 || c==95 || c>=48 && c<=57 || c>=65 && c<=90 || c>=97 && c<=122
+}
+
+// Stay inside the span, so replacing a selected link label or emphasized
+// word keeps its syntax. Walk by graphemes to retain combining characters.
+priv fn visual_word(layout:VisualState,line:VisualLine,text:str,pos:u64) -> ui.doc.Selection {
+    for i in line.first..line.last {
+        let part=layout.spans[i]
+        if pos<part.start || pos>part.end {continue}
+        let left=pos
+        let right=pos
+        while left>part.start && visual_word_byte(text.byte(left-1)) {left=text.prev_grapheme(left)}
+        while right<part.end && visual_word_byte(text.byte(right)) {right=text.next_grapheme(right)}
+        if left<right {return ui.doc.Selection {anchor:left,caret:right}}
+    }
+    ui.doc.Selection {anchor:pos,caret:pos}
+}
+
+priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui.WindowHost} {
+    let raw=s.d.doc.text()
+    for i in line.first..line.last {
+        let part=s.visual.spans[i]
+        if x<=part.x {return part.start}
+        if x<part.x+part.width {
+            return part.start+visual_fit(win,raw[part.start..part.end],x-part.x,part.size,part.face,true)
+        }
+    }
+    visual_end(s.visual,line)
+}
+
+priv fn visual_x(s:Linux,win:ui.Window,line:VisualLine,pos:u64) -> f32 needs {ui.WindowHost} {
+    for i in line.first..line.last {
+        let part=s.visual.spans[i]
+        if pos<=part.start {return part.x}
+        if pos<part.end {return part.x+v_measure(win,s.d.doc.text()[part.start..pos],part.size,part.face)}
+        if i+1==line.last {return part.x+part.width}
+    }
+    line.x
+}
+
+// Avoid splitting a hidden "**" or "](/url)" while moving through formatted
+// text. The two ends of a run still allow typing just inside its delimiters.
+priv fn visual_step(layout:VisualState,text:str,pos:u64,right:bool) -> u64 {
+    let i=visual_at(layout,pos)
+    let line=layout.lines[i]
+    if right {
+        for j in line.first..line.last {
+            let part=layout.spans[j]
+            if pos<part.end {return text.next_grapheme(std.num.max(part.start,pos))}
+        }
+        if i+1<layout.lines.len() {return visual_begin(layout,layout.lines[i+1])}
+        return text.len()
+    }
+    let j=line.last
+    while j>line.first {
+        j-=1
+        let part=layout.spans[j]
+        if pos>part.start {return text.prev_grapheme(std.num.min(part.end,pos))}
+    }
+    if i==0 {return visual_begin(layout,line)}
+    let previous=visual_end(layout,layout.lines[i-1])
+    if previous==pos && pos>0 {return text.prev_grapheme(pos)}
+    previous
+}
+
+priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost} {
+    let op=a.op
+    if s.visual.lines.is_empty() {return false}
+    if op=="scrollUp" || op=="scrollDown" {
+        let delta=a.index.to_f32()
+        s.visual.scroll=if op=="scrollUp" {std.num.max(0.0f32,s.visual.scroll-delta)} else {s.visual.scroll+delta}
+        return true
+    }
+    if op=="visualPlace" || op=="visualExtend" || op=="visualWord" {
+        let line=s.visual.lines[std.num.min(a.index,s.visual.lines.len()-1)]
+        let pos=visual_hit(s,win,line,a.target.to_f32())
+        if op=="visualWord" {
+            s.d.sel=visual_word(s.visual,line,s.d.doc.text(),pos)
+            s.dragging=false
+            return true
+        }
+        select_to(mut s.d,pos,op=="visualExtend")
+        s.dragging=true
+        return true
+    }
+    let pos=s.d.sel.caret
+    let index=visual_at(s.visual,pos)
+    let line=s.visual.lines[index]
+    let extend=a.index!=0
+    let selected=s.d.sel.anchor!=pos
+    if op=="enter" && !selected {
+        let next=visual_return(s.visual,line,pos)
+        select_to(mut s.d,next,false)
+        return false
+    } else if op=="home" {select_to(mut s.d,visual_begin(s.visual,line),extend)}
+    else if op=="end" {select_to(mut s.d,visual_end(s.visual,line),extend)}
+    else if op=="up" || op=="down" {
+        let x=visual_x(s,win,line,pos)
+        let next=if op=="up" {
+            if index>0 {visual_hit(s,win,s.visual.lines[index-1],x)} else {visual_begin(s.visual,line)}
+        } else {
+            if index+1<s.visual.lines.len() {visual_hit(s,win,s.visual.lines[index+1],x)} else {visual_end(s.visual,line)}
+        }
+        select_to(mut s.d,next,extend)
+    } else if op=="left" || op=="right" {
+        if selected && !extend {return false}
+        let next=visual_step(s.visual,s.d.doc.text(),pos,op=="right")
+        select_to(mut s.d,next,extend)
+    } else if (op=="insert" || op=="space" || op=="tab" || op=="paste") && !selected {
+        if pos<visual_begin(s.visual,line) {
+            select_to(mut s.d,visual_begin(s.visual,line),false)
+        }
+        return false
+    } else if (op=="back" || op=="delete") && !selected {
+        let back=op=="back"
+        let text=s.d.doc.text()
+        if back && pos==visual_begin(s.visual,line) && pos>line.start {
+            let prefix=text[line.start..pos]
+            // Remove the block marker only. A heading can itself begin
+            // with a link or strong text whose opening marker must stay.
+            let stop=if line.task!=std.u64.MAX {s.offsets[line.task]+6-line.start}
+                else if line.bullet {2u64}
+                else if prefix.starts_with("#") {(prefix.find(" ") ?? 0)+1}
+                else if prefix.starts_with("> ") {2u64}
+                else if prefix.starts_with(">") {1u64} else {0u64}
+            if stop>0 {
+                s.d.sel=ui.doc.Selection {anchor:line.start,caret:std.num.min(stop+line.start,pos)}
+                insert(mut s.d,"")
+                return true
+            }
+            // A leading inline marker has no preceding visible character.
+            // Join with the previous paragraph, keeping that marker intact.
+            if line.start==0 {return true}
+            select_to(mut s.d,line.start,false)
+            return false
+        }
+        // Backspace just after a closing delimiter should remove a
+        // visible grapheme. Delete just before an opener is symmetric.
+        if back {
+            let j=line.last
+            while j>line.first {
+                j-=1
+                let part=s.visual.spans[j]
+                if pos>part.start {
+                    if pos>part.end {select_to(mut s.d,part.end,false)}
+                    break
+                }
+            }
+        } else {
+            for j in line.first..line.last {
+                let part=s.visual.spans[j]
+                if pos<part.end {
+                    if pos<part.start {select_to(mut s.d,part.start,false)}
+                    break
+                }
+            }
+            if pos==visual_end(s.visual,line) {select_to(mut s.d,line.end,false)}
+        }
+        return false
+    } else {return false}
+    true
+}

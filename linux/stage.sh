@@ -15,38 +15,45 @@ cmp blood/package.lock "$root/fetch/package.lock"
 
 rm -f "$workspace"/app/*.blood
 cp "$@" linux/*.blood "$workspace/app/"
+cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
 cd "$workspace"
 cat > app/package.blood <<'END'
 Package {
     name: "fullbleed"
     entry: "fullbleed.main"
-    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }]
+    ffi: .Some { value: Ffi {
+        symbols: ["fb_rx_*", "fb_syntax"]
+        linux: Link { c_sources: ["tables.c"], libs: ["lzma"] }
+    }}
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
 }
 END
 cat > workspace.blood <<'END'
 Workspace {
     toolchain: "0.0.23"
-    members: ["pkg/abi","pkg/yaml","pkg/ui/authority","pkg/ui/doc",
+    members: ["pkg/abi","pkg/yaml","pkg/regex","pkg/ui/authority","pkg/ui/doc",
         "pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/ui","app"]
 }
 END
 
-# Re-stage on a lock change so deleted files cannot survive an upgrade.
-if ! cmp -s ../fetch/package.lock staged.lock; then
+# Re-stage when either the package list or the lock changes.
+if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock staged.lock; then
     rm -rf pkg
     awk -F'"' '/hash: "blake3:/ {sub(/^blake3:/,"",$2); hash=$2} /path: "pkg\// {print hash,$2}' ../fetch/package.lock |
     while read -r hash dir; do
         case "$dir" in
-            pkg/abi|pkg/yaml|pkg/ui|pkg/ui/authority|pkg/ui/doc|pkg/ui/handoff|pkg/ui/render_plan|pkg/ui/tokens) ;;
+            pkg/abi|pkg/yaml|pkg/regex|pkg/ui|pkg/ui/authority|pkg/ui/doc|pkg/ui/handoff|pkg/ui/render_plan|pkg/ui/tokens) ;;
             *) continue ;;
         esac
         mkdir -p "$dir"
         cp -R "$cache/$hash/." "$dir/"
     done
-    # Only FullBleed's tests are in scope. The upstream UI tests depend
+    # Only FullBleed's tests are in scope. Some upstream tests depend
     # on an extra 'verify' package outside the application's lockfile.
-    sed -i '/test_deps: .*"verify"/d' pkg/ui/package.blood
+    sed -i '/test_deps: .*"verify"/d' pkg/ui/package.blood pkg/regex/package.blood
     rm -f pkg/ui/slab_motion_tests.blood pkg/ui/phase0_contract_tests.blood
+    rm -f pkg/regex/fast_lit_tests.blood pkg/regex/regex_teddy_tests.blood
     cp ../fetch/package.lock staged.lock
+    cp workspace.blood staged.workspace
 fi

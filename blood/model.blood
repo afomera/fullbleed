@@ -22,9 +22,6 @@ priv struct Preferences {
     tabs:bool=false
 }
 
-@derive(std.Json)
-priv struct FileEntry { path:str, depth:u64, kind:str="", folder:bool=false, expanded:bool=false, symbol:str="doc.text", tint:str="", reveal:bool=false }
-
 priv struct Event {
     skip_alignment:bool=false
     roots:Vec<str> =[]

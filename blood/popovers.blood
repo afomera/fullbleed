@@ -1,22 +1,5 @@
 namespace fullbleed
 
-// The overlay layer is composited above native editor surfaces. Both the
-// main and detached scenes use the same layout and pointer routing.
-@derive(std.Json)
-priv struct Popover {
-    kind:str=""
-    x:f32=0.0
-    y:f32=0.0
-    detached:bool=false
-    query:str=""
-    index:u64=0
-    cols:u64=0
-    rows:u64=0
-    path:str=""
-    style:FolderStyle=FolderStyle {}
-    root:bool=false
-}
-
 priv fn popover_frame(p:Popover,w:f32,h:f32) -> ui.Rect {
     let folder=p.kind=="folder"
     let width=if folder {291.0f32} else {230.0f32}
@@ -69,32 +52,6 @@ priv fn render_quick(mut v:ui.View<Action>,p:Popover,t:Theme) {
                 v.describe(if on {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},item[0])
                 icon(mut v,"icon",item[1],9.0,6.5,16.0,if on {t.accent} else {t.muted})
                 label(mut v,"name",item[0],35.0,0.0,180.0,29.0,13.0,t.ink,ui.FACE_REGULAR)
-            }
-        }
-    }
-}
-
-priv fn render_folder_options(mut v:ui.View<Action>,p:Popover,t:Theme) {
-    label(mut v,"color","Color",14.0,9.0,160.0,18.0,12.0,t.muted,ui.FACE_SEMIBOLD)
-    label(mut v,"icon","Icon",14.0,65.0,160.0,18.0,12.0,t.muted,ui.FACE_SEMIBOLD)
-    let tint=if p.style.tint.is_empty() {t.ink} else {p.style.tint.clone()}
-    for item in folder_choices(p.style,p.root) {
-        let dot=item.tag>=0 && item.icon.is_empty()
-        let bg=if dot && !item.color.is_empty() {color(item.color)} else if item.selected {color(t.selected)} else {color(t.panel)}
-        let st=v.style(ui.Style {radius:if dot {11.0} else {6.0},bg:.Some(bg),border_w:if dot {1.0} else {0.0},
-            border:.Some(if item.color.is_empty() {color(t.line)} else {bg}),hover_bg:if dot {.None} else {.Some(color(t.hover))}})
-        v.stack("choice-${item.tag}",at(item.x.to_f32(),item.y.to_f32(),item.w.to_f32(),item.h.to_f32())) {mut v =>
-            v.stack("target",ui.Box {style:st,h:.Fill}) {mut v =>
-                v.on_click(Action {op:"folderChoice",index:(item.tag+2).to_u64()})
-                v.describe(if item.selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},if item.title.is_empty() {item.icon} else {item.title})
-                if !item.icon.is_empty() {icon(mut v,"symbol",item.icon,10.0,8.0,18.0,tint)}
-                else if dot {
-                    if item.selected {icon(mut v,"check","checkmark",4.0,4.0,13.0,if item.color.is_empty() {t.ink} else {"#ffffff"})}
-                } else {
-                    let w=item.w.to_f32()
-                    let width=v.measure_text(item.title,ui.Font.sized(12.0,ui.FACE_MEDIUM))
-                    label(mut v,"title",item.title,(w-width)*0.5,0.0,w,28.0,12.0,t.ink,ui.FACE_MEDIUM)
-                }
             }
         }
     }

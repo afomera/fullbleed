@@ -138,12 +138,14 @@ site-deploy:
 	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
 
 # Linux uses the shared Markdown engine and pkg/ui with its own window host.
-LINUX_SHARED := widgets markdown_model markdown html blocks properties emoji diagrams \
+LINUX_SHARED := widgets sidebar location_model settingsnav settings_widgets grammar highlight language_catalog \
+	markdown_model markdown html blocks properties emoji diagrams \
 	architecture architecture_blocks architecture_layout charts math math_grid \
 	plan_gantt plan_git planning relations svg
 
 .PHONY: linux-stage linux linux-test linux-smoke linux-docker
-linux-stage:
+# The container receives the host-generated grammar tables read-only.
+linux-stage: $(if $(wildcard syntax/compile.py),$(GRAMMAR))
 	sh linux/stage.sh $(addprefix blood/,$(addsuffix .blood,$(LINUX_SHARED)))
 
 linux: linux-stage
@@ -155,7 +157,7 @@ linux-test: linux-stage
 linux-smoke: linux
 	sh linux/smoke.sh
 
-linux-docker:
+linux-docker: $(GRAMMAR)
 	docker build -t fullbleed-linux:dev -f linux/Dockerfile linux
 	mkdir -p .build/linux
 	docker run --rm -v "$(CURDIR)/Makefile:/work/Makefile:ro" \

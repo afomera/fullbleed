@@ -36,7 +36,7 @@ priv fn fragment(mut v:ui.View<Action>,text:str,font:ui.Font,room:f32,empty:bool
 }
 
 priv fn checkbox(mut v:ui.View<Action>,t:Theme,checked:bool,index:u64) {
-    let box=v.style(ui.Style {border_w:1.5,radius:4.0,border:.Some(color(if checked {t.accent} else {"#767380"})),
+    let box=v.style(ui.Style {border_w:1.5,radius:4.0,border:.Some(color(if checked {t.accent} else {t.muted})),
         bg:if checked {.Some(color(t.accent))} else {.None}})
     v.stack("task$index",ui.Box {w:fixed(16.0),h:fixed(16.0),style:box}) {mut v =>
         v.on_click(Action {op:"task",index})
@@ -86,9 +86,9 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32) 
                     }
                 } else if r.marked || r.strike || key || mono {
                     let bg=v.style(ui.Style {radius:if key {5.0} else {1.0},
-                        bg:if r.marked {.Some(color("#605048"))} else if key {.Some(color(t.hover))}
+                        bg:if r.marked {.Some(color(marked_bg(t)))} else if key {.Some(color(t.hover))}
                             else if mono {.Some(color(t.code))} else {.None},
-                        border_w:if key {1.0} else {0.0},border:.Some(color("#565460"))})
+                        border_w:if key {1.0} else {0.0},border:.Some(color(t.line))})
                     v.stack("part$part",ui.Box {style:bg,w:fixed(width),h:fixed(22.0)}) {mut v =>
                         v.row("center",ui.Box {h:.Fill,align:.Center,pad:ui.Insets {left:pad*0.5}}) {mut v =>
                             v.text("value",span,st)
@@ -171,23 +171,28 @@ priv fn diagram(mut v:ui.View<Action>,nodes:Vec<Vertex>,t:Theme,w:f32) {
     }
 }
 
-priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32) {
+priv fn language_badge(mut v:ui.View<Action>,key:str,t:Theme,x:f32,y:f32,span:f32,lang:str,diagram:bool,run:u64) {
+    let btn=v.style(ui.Style {radius:5.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.hover))})
+    v.stack(key,at(x,y,span,25.0)) {mut v =>
+        v.stack("shape",ui.Box {h:.Fill,style:btn}) {mut v =>
+            v.on_click(Action {op:"languages",index:run,anchor:v.scope_id()})
+            if diagram {icon(mut v,"logo","mermaid",3.0,4.0,16.0,"#ff4379")}
+            else {fill(mut v,"dot",8.0,8.5,8.0,8.0,t.accent,4.0)}
+            label(mut v,"lang",lang,23.0,0.0,span-43.0,25.0,13.0,t.ink,ui.FACE_BOLD)
+            if span>54.0 {label(mut v,"arrow","⌄",span-17.0,-2.0,15.0,25.0,13.0,t.muted,ui.FACE_REGULAR)}
+        }
+    }
+}
+
+priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,syntax:LinuxSyntax) {
     let r=p.runs[card.end-1]
-    let lang=if card.diagram {"Mermaid"} else if r.arg=="text" {"Plain Text"}
-        else if r.arg=="blood" {"Blood"} else {r.arg.clone()}
+    let lang=syntax_title(syntax,r.arg)
     let bg=v.style(ui.Style {radius:11.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.code))})
-    let btn=v.style(ui.Style {radius:5.0,border_w:1.0,border:.Some(color("#46444e")),bg:.Some(color(t.hover))})
-    let cap=v.style(ui.Style {bg:.Some(color("#292830")),radius:10.0})
+    let cap=v.style(ui.Style {bg:.Some(color(if t.dark {"#292830"} else {t.panel})),radius:10.0})
     v.col("card",ui.Box {style:bg}) {mut v =>
         v.stack("header",ui.Box {h:fixed(39.0),style:cap}) {mut v =>
-            let span=std.num.min(w-101.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+36.0)
-            v.stack("badge",at(10.0,7.0,span,25.0)) {mut v =>
-                v.stack("shape",ui.Box {h:.Fill,style:btn}) {mut v =>
-                    if card.diagram {icon(mut v,"logo","mermaid",3.0,4.0,16.0,"#ff4379")}
-                    else {fill(mut v,"dot",8.0,8.5,8.0,8.0,t.accent,4.0)}
-                    label(mut v,"lang",lang,23.0,0.0,span-26.0,25.0,13.0,t.ink,ui.FACE_BOLD)
-                }
-            }
+            let span=std.num.max(0.0f32,std.num.min(w-101.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+48.0))
+            language_badge(mut v,"badge",t,10.0,7.0,span,lang,card.diagram,card.first)
             v.stack("copy",at(w-78.0,4.0,73.0,31.0)) {mut v =>
                 v.row("target",ui.Box {h:.Fill}) {mut v =>
                     v.on_click(Action {op:"copyCode",text:r.text.clone()})
@@ -203,18 +208,29 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32) {
         } else {
             v.col("code",ui.Box {pad:ui.Insets.all(14.0)}) {mut v =>
                 let lines=r.text.split("\n")
+                let block=syntax_block(syntax,card.end-1)
+                let start=0u64
+                let cell=v.measure_text("M",ui.Font.sized(14.0,ui.FACE_MONO))
+                let inset=if syntax.code_numbers {card.gutter.to_f32()+5.0} else {0.0f32}
                 for i in 0..lines.len() {
                     v.stack("row$i",ui.Box {h:fixed(22.0)}) {mut v =>
-                        label(mut v,"no","${i+1}",0.0,0.0,28.0,22.0,12.0,t.muted,ui.FACE_MONO)
-                        label(mut v,"code",lines[i],32.0,0.0,w-60.0,22.0,14.0,t.ink,ui.FACE_MONO)
+                        if syntax.code_numbers {
+                            label(mut v,"no","${i+1}",0.0,0.0,inset-4.0,22.0,12.0,t.muted,ui.FACE_MONO)
+                        }
+                        if block is .Some(j) {
+                            paint_tokens(mut v,syntax.blocks[j],t,start,start+lines[i].len(),inset,0.0,cell,w-28.0-inset)
+                        } else {
+                            label(mut v,"code",lines[i],inset,0.0,w-28.0-inset,22.0,14.0,t.ink,ui.FACE_MONO)
+                        }
                     }
+                    start+=lines[i].len()+1
                 }
             }
         }
     }
 }
 
-priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32) {
+priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSyntax) {
     let paper=v.style(ui.Style {bg:.Some(color(t.paper))})
     let w=std.num.max(80.0f32,width-60.0)
     v.scroll("preview",ui.Box {h:.Fill,style:paper}) {mut v =>
@@ -224,7 +240,7 @@ priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32) {
                 if card.first<i {continue}
                 prose(mut v,page,t,i,card.first,w)
                 v.col("block${card.first}",ui.Box {pad:ui.Insets {top:if card.code {5.0} else {14.0},bottom:4.0}}) {mut v =>
-                    if card.code {code_card(mut v,page,t,card,w)}
+                    if card.code {code_card(mut v,page,t,card,w,syntax)}
                     else {
                         let tint=tone_color(card.tone,t)
                         let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(tint),0.028)),

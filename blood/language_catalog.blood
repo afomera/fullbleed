@@ -1,0 +1,91 @@
+namespace fullbleed
+
+// A catalog row is the display name, preferred insertion key, then the
+// grammar aliases. Keep the original first alias for the language badge.
+priv fn language_rows(catalog:std.json.Value) -> Vec<Vec<str>> {
+    let rows:Vec<Vec<str>> = []
+    for i in 0..catalog.len() {
+        let entry=catalog.at(i) ?? continue
+        let raw=entry.at(0) ?? continue
+        let title=raw.as_str() ?? continue
+        let name=match title {
+            "jcl"=>"JCL","jsonnet"=>"Jsonnet","Separated Values"=>"CSV",
+            "Tab Separated Values"=>"TSV","TypeScriptReact"=>"TSX","HTTP Request and Response"=>"HTTP",
+            "Bourne Again Shell (bash)"=>"Bash","Java Server Page (JSP)"=>"JSP",
+            _=>title.clone()
+        }
+        let aliases=entry.at(1) ?? continue
+        let row:Vec<str> =[name.clone(),""]
+        for j in 0..aliases.len() {
+            let alias=aliases.at(j) ?? continue
+            row.push(alias.as_str() ?? continue)
+        }
+        if row.len()==2 {row.push(std.text.ascii_lower_str(name))}
+        row[1]=match name {
+            "Ruby"=>"ruby","Python"=>"python","JavaScript"=>"javascript",
+            "TypeScript"=>"typescript","Plain Text"=>"text",_=>row[2].clone()
+        }
+        rows.push(move row)
+    }
+    move rows
+}
+
+priv fn language_matches(rows:Vec<Vec<str>>,q:str) -> Vec<u64> {
+    let query=std.text.ascii_lower_str(q)
+    let exact:Vec<u64> = []
+    let partial:Vec<u64> = []
+    for i in 0..rows.len() {
+        let hit=false
+        for token in rows[i] {
+            let name=std.text.ascii_lower_str(token)
+            if name==query {exact.push(i);hit=false;break}
+            if name.contains(query) {hit=true}
+        }
+        if hit {partial.push(i)}
+    }
+    for i in partial {exact.push(i)}
+    move exact
+}
+
+priv fn language_titles(rows:Vec<Vec<str>>) -> std.json.Value {
+    let names=Map.new<str,str>()
+    for row in rows {
+        if row.is_empty() {continue}
+        for i in 1..row.len() {
+            let alias=std.text.ascii_lower_str(row[i])
+            if !names.contains(alias) {names.insert(move alias,row[0].clone())}
+        }
+        names.insert(std.text.ascii_lower_str(row[0]),row[0].clone())
+    }
+    for pair in [["text","Plain Text"],["plaintext","Plain Text"],["csharp","C#"],["fsharp","F#"],
+        ["objc","Objective-C"],["jsx","JSX"],["mdx","MDX"],["sh","Shell"],["gql","GraphQL"],
+        ["svg","SVG"],["jsonc","JSONC"],["json5","JSON5"],["ndjson","NDJSON"],["http","HTTP"],
+        ["xml","XML"],["js","JavaScript"],["ts","TypeScript"],["vue","Vue"],["proto","Protocol Buffers"],
+        ["gdscript","GDScript"],["gd","GDScript"],["m","Objective-C"]] {
+        names.insert(pair[0].clone(),pair[1].clone())
+    }
+    let catalog=std.json.object()
+    for key in names.keys_view() {
+        catalog.push(key.clone(),.Str {value:names.get(key) ?? continue})
+    }
+    catalog.finish()
+}
+
+test "an exact grammar alias wins over a partial language name" {
+    let results=language_matches([["JSON","json"],["JavaScript","javascript","js"]],"JS")
+    assert results.len()==2 && results[0]==1 && results[1]==0
+}
+
+priv fn language_move(count:u64,selected:u64,down:bool) -> u64 {
+    if selected>=count {return 0}
+    if down {return std.num.min(count-1,selected+1)}
+    if selected==0 {0} else {selected-1}
+}
+
+test "language navigation clamps instead of wrapping and recovers after a filter" {
+    assert language_move(0,0,true)==0
+    assert language_move(7,6,true)==6
+    assert language_move(7,0,false)==0
+    assert language_move(7,2,false)==1
+    assert language_move(1,2,true)==0
+}

@@ -1,0 +1,109 @@
+namespace fullbleed
+
+priv struct LanguageMenu {
+    open:bool=false
+    run:u64=0
+    selected:u64=0
+    filter:str=""
+    x:f32=0.0
+    y:f32=0.0
+}
+
+priv fn language_field() -> ui.Id {
+    ui.key("main").child("languages").child("position").child("picker").child("search")
+}
+
+priv fn set_language(mut s:Linux,run:u64,key:str) {
+    if run>=s.page.runs.len() || s.page.runs[run].kind!="language" {return}
+    let end=if run+1<s.offsets.len() {s.offsets[run+1]} else {s.d.doc.len()}
+    let row=s.d.doc.text()[s.offsets[run]..end]
+    let mark=fence_mark(row.trim())
+    if mark.is_empty() {return}
+    let a=(row.find(mark) ?? return)+mark.len()
+    while a<row.len() && (row.byte(a)==32 || row.byte(a)==9) {a+=1}
+    let b=a
+    while b<row.len() && row.byte(b)>32 {b+=1}
+    s.d.sel=ui.doc.Selection {anchor:s.offsets[run]+a,caret:s.offsets[run]+b}
+    insert(mut s.d,key)
+}
+
+test "choosing a language preserves Unicode, fence length, metadata and undo" {
+    provide {SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let text="🩸\n ~~~~js title\nlet a = 1;\n ~~~~"
+        let s=Linux {d:draft("test.md",text.clone(),false),palette:move t}
+        refresh(mut s,1000.0,500.0,false)
+        assert s.page.layout.cards.len()==1
+        assert syntax_title(s.syntax,"jS")=="JavaScript"
+        set_language(mut s,s.page.layout.cards[0].first,"ruby")
+        assert s.d.doc.text()=="🩸\n ~~~~ruby title\nlet a = 1;\n ~~~~"
+        apply_edit(mut s.d,.Undo)
+        assert s.d.doc.text()==text
+    }
+}
+
+priv fn language_action(mut s:Linux,a:Action,scene:ui.Scene<Action>) -> bool {
+    if a.op=="languages" && !s.confirm {
+        let frame=scene.rect_of(a.anchor) ?? return true
+        s.syntax.menu=LanguageMenu {open:true,run:a.index,x:frame.x,y:frame.y}
+        return true
+    }
+    if !s.syntax.menu.open {return false}
+    if a.op=="languageMove" {s.syntax.menu.selected=a.index;return true}
+    let run=s.syntax.menu.run
+    s.syntax.menu=LanguageMenu {}
+    if a.op=="pickLanguage" && a.index<s.syntax.rows.len() {
+        let key=s.syntax.rows[a.index][1].clone()
+        set_language(mut s,run,key)
+    }
+    a.op!="quit"
+}
+
+priv fn language_panel(mut v:ui.View<Action>,syntax:LinuxSyntax,t:Theme,w:f32,h:f32) {
+    let m=syntax.menu
+    let results=language_matches(syntax.rows,m.filter)
+    let count=results.len()
+    let above=m.y-14.0
+    let below=h-m.y-39.0
+    let shown=std.num.min(std.num.clamp(count,1u64,8u64),(std.num.max(26.0f32,std.num.max(above,below)-52.0)/26.0).to_u64())
+    let height=52.0+shown.to_f32()*26.0
+    let x=std.num.clamp(m.x,8.0f32,std.num.max(8.0f32,w-268.0))
+    // Stay anchored above or below the trigger while the filter changes.
+    let origin=if below>=260.0 || below>=above {m.y+30.0} else {m.y-height-5.0}
+    let y=std.num.clamp(origin,8.0f32,std.num.max(8.0f32,h-height-8.0))
+    let layer=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("languages",ui.Box {h:.Fill,style:layer}) {mut v =>
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(Action {op:"hide"})
+        v.decorative()
+        v.stack("position",at(x,y,260.0,height)) {mut v =>
+            let style=v.style(ui.Style {radius:11.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.bar)),
+                pad:ui.Insets.all(8.0),shadow_blur:18.0,shadow_alpha:0.28,shadow_dy:6.0,clip_children:true})
+            v.col("picker",ui.Box {style,h:.Fill,gap:6.0}) {mut v =>
+                let field=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:6.0,pad:ui.Insets.all(6.0)})
+                v.field("search","Filter languages",m.filter,ui.FieldSpec {style:field,h:fixed(30.0)},
+                    |move value| Action {op:"filterLanguage",text:move value})
+                if count==0 {
+                    label(mut v,"empty","No matching languages",10.0,0.0,220.0,26.0,13.0,t.muted,ui.FACE_MEDIUM)
+                    return
+                }
+                let active=std.num.min(m.selected,count-1)
+                v.key(.Enter,ui.Mods {},Action {op:"pickLanguage",index:results[active]})
+                v.key(.Up,ui.Mods {},Action {op:"languageMove",index:language_move(count,active,false)})
+                v.key(.Down,ui.Mods {},Action {op:"languageMove",index:language_move(count,active,true)})
+                let first=if active>=shown {active-shown+1} else {0}
+                v.scroll("list$first-${m.filter}",ui.Box.fill()) {mut v =>
+                    for i in first..count {
+                        let row=syntax.rows[results[i]]
+                        let st=v.style(ui.Style {radius:6.0,bg:if i==active {.Some(color(t.selected))} else {.None},hover_bg:.Some(color(t.hover))})
+                        v.stack("row$i",ui.Box {h:fixed(26.0),style:st}) {mut v =>
+                            v.on_click(Action {op:"pickLanguage",index:results[i]})
+                            label(mut v,"name",row[0],8.0,0.0,157.0,26.0,13.0,t.ink,ui.FACE_MEDIUM)
+                            label(mut v,"key",row[1],170.0,0.0,60.0,26.0,11.0,t.muted,ui.FACE_MONO)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

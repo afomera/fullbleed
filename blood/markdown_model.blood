@@ -140,3 +140,160 @@ priv fn byte_at_unit(s:str,offset:u64) -> u64 {
     }
     if n==offset {i} else {s.len()+1}
 }
+
+@derive(std.Json)
+priv struct Change {
+    start:u64
+    length:u64
+    text:str
+    caret:u64
+    selected:u64=0
+}
+
+priv fn list_marker(op:str,number:u64) -> str {
+    if op=="number" {return "$number. "}
+    if op=="heading" {return "## "}
+    if op=="task" {return "- [ ] "}
+    if op=="list" {return "- "}
+    if op=="quote" {return "> "}
+    ""
+}
+
+priv fn toggle_lines(source:str,a:u64,b:u64,op:str) -> Change {
+    let left=a
+    while left>0 && source.byte(left-1)!=10 {left-=1}
+    let right=b
+    if b>a && source.byte(b-1)==10 {right-=1}
+    else {while right<source.len() && source.byte(right)!=10 {right+=1}}
+    let lines=source[left..right].clone().split("\n")
+    let remove=true
+    for i in 0..lines.len() {
+        if !lines[i].starts_with(list_marker(op,i+1)) {remove=false;break}
+    }
+    let text=""
+    for i in 0..lines.len() {
+        if i>0 {text.push("\n")}
+        let mark=list_marker(op,i+1)
+        if remove {text.push(lines[i][mark.len()..lines[i].len()])}
+        else {text.push(mark);text.push(lines[i])}
+    }
+    let start=units(source[0..left])
+    let skip=if remove {0u64} else {list_marker(op,1).len()}
+    Change {start,length:units(source[left..right]),caret:start+skip,selected:units(text)-skip,text:move text}
+}
+
+priv fn table_text(cols:u64,rows:u64) -> str {
+    let s="|"
+    for x in 1..cols+1 {s.push(" Column $x |")}
+    s.push("\n|")
+    for _i in 0..cols {s.push(" --- |")}
+    for _y in 0..rows {
+        s.push("\n|")
+        for _x in 0..cols {s.push("   |")}
+    }
+    move s
+}
+
+priv fn markdown_format(source:str,start:u64,length:u64,op:str,language:str,quick:bool,cols:u64,rows:u64) -> Option<Change> {
+    let a=byte_at_unit(source,start)
+    if a>source.len() {return .None}
+    let b=a+byte_at_unit(source[a..source.len()],length)
+    if b>source.len() {return .None}
+    let chosen=if quick {""} else {source[a..b].clone()}
+    let left=""
+    let right=""
+    let value=chosen.clone()
+    let block=false
+    let marker=list_marker(op,1)
+    if !marker.is_empty() {
+        if !quick {return .Some(toggle_lines(source,a,b,op))}
+        value=marker.clone()
+    } else if op=="table" && quick {
+        if cols<1 || rows<1 || cols>24 || rows>100 {return .None}
+        return .Some(Change {start,length,text:table_text(cols,rows),caret:start+2,selected:8})
+    } else if op=="table" {
+        block=true
+        value="| Column | Value |\n| --- | --- |\n| Item | 1 |"
+    } else if op=="diagram" || op=="fence" {
+        block=true
+        if op=="diagram" {
+            left="```mermaid\n"
+            value="flowchart LR\n    A(Start) --> B(Finish)"
+        } else {
+            left="```$language\n"
+            if value.is_empty() {value="code"}
+        }
+        right="\n```"
+    } else if op.starts_with("callout:") {
+        block=true
+        left="> [!${op[8..op.len()]}]\n> "
+        value=if quick {""} else if chosen.is_empty() {"Add your text here"} else {chosen.replace("\n","\n> ")}
+    } else {
+        let pair=match op {
+            "bold"=>["**","bold","**"],
+            "italic"=>["*","italic","*"],
+            "strike"=>["~~","removed","~~"],
+            "highlight"=>["==","marked text","=="],
+            "link"=>["[","title","](https://)"],
+            "image"=>["![","description","](image.png)"],
+            "math"=>["$$","x^2","$$"],
+            "code"=>["`","code","`"],
+            _=>return .None
+        }
+        left=pair[0].clone()
+        right=pair[2].clone()
+        if value.is_empty() {value=pair[1].clone()}
+    }
+    if block && !quick {
+        if a>0 && source.byte(a-1)!=10 {left="\n\n$left"}
+        right.push(if b<source.len() {"\n\n"} else {"\n"})
+    }
+    if !quick && !left.is_empty() && source[0..a].ends_with(left) && source[b..source.len()].starts_with(right) {
+        let pos=start-units(left)
+        return .Some(Change {start:pos,length:length+units(left)+units(right),text:chosen.clone(),caret:pos,selected:length})
+    }
+    let text="$left$value$right"
+    let select=!quick || op=="fence"
+    .Some(Change {start,length,caret:start+if select {units(left)} else {units(text)},
+        selected:if select {units(value)} else {0},text:move text})
+}
+
+// Only handle Return and potential fence keystrokes here. Normal typing,
+// marked text and undo grouping stay with the editor.
+priv fn markdown_input(row:str,input:str,pos:u64,trailing:bool) -> Option<Change> {
+    let indent:u64=0
+    while indent<row.len() && (row.byte(indent)==32 || row.byte(indent)==9) {indent+=1}
+    let content=row[indent..row.len()].clone()
+    if input!="\n" {
+        if input.is_empty() || content.len()+input.len()!=3 || "$content$input"!="```" {return .None}
+        let extra=if trailing {"\n"} else {""}
+        return .Some(Change {start:pos,length:0,text:"$input\n\n${row[0..indent]}```\n$extra",caret:pos+input.len()})
+    }
+    let next=""
+    let width=2u64
+    if content.starts_with("- ") || content.starts_with("* ") || content.starts_with("+ ") {
+        if task_marker(content).is_some() {
+            width=6
+            next="${content[0..2]}[ ] "
+        } else {next=content[0..2].clone()}
+    } else if content.starts_with("> ") {
+        next="> "
+    } else {
+        let i=0u64
+        while i<content.len() && i<9 && content.byte(i)>=48 && content.byte(i)<=57 {i+=1}
+        if i==0 || i+2>content.len() {return .None}
+        if (content.byte(i)!=46 && content.byte(i)!=41) || content.byte(i+1)!=32 {return .None}
+        let suffix=content[i..i+2]
+        let number=std.num.parse_u64(content[0..i]) ?? return .None
+        next="${number+1}$suffix"
+        while next.len()<i+2 {next="0$next"}
+        width=i+2
+    }
+    if !trailing && content[width..content.len()].trim().is_empty() {
+        let n=units(row)
+        if n>pos {return .None}
+        return .Some(Change {start:pos-n,length:n,text:"",caret:pos-n})
+    }
+    let text="\n${row[0..indent]}$next"
+    .Some(Change {start:pos,length:0,caret:pos+units(text),text:move text})
+}

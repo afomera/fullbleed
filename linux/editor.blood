@@ -149,3 +149,42 @@ test "Linux source wraps without splitting Unicode and preserves blank lines" {
     assert rows[2].start==rows[2].end && rows[3].line==3
     assert offset(text,rows[0],3)==5 && column(text,rows[0],5)==3
 }
+
+// Adapt the shared Mac continuation/fence planner to ui.doc's UTF-8 bytes.
+// Give it coordinates relative to this line so typing never has to scan
+// all the UTF-16 units before the current paragraph.
+priv fn linux_markdown_key(mut s:Linux,a:Action) -> bool {
+    let key=if a.op=="enter" {"\n"} else {a.text.clone()}
+    if key!="\n" && key!="`" && key!="``" && key!="```" {return false}
+    let pos=s.d.sel.caret
+    if pos!=s.d.sel.anchor {return false}
+    let row=row_at(s.rows,pos)
+    while !s.rows[row].first {row-=1}
+    let start=s.rows[row].start
+    let i=0u64
+    for card in s.page.layout.cards {
+        if !card.code {continue}
+        let header=s.offsets[card.first]
+        if start<header {break}
+        if start==header && key=="\n" && s.offsets[card.end-1]>header {
+            let body=s.offsets[card.end-1]
+            if body<s.d.doc.len() && s.d.doc.text().byte(body)==10 {
+                select_to(mut s.d,body,false)
+                return true
+            }
+        }
+        i=card.end
+        if i<s.page.runs.len() && s.page.runs[i].kind=="hide" {i+=1}
+        if i==s.offsets.len() || start<s.offsets[i] {return false}
+    }
+    let line=s.d.doc.text()[start..pos].clone()
+    let at=units(line)
+    let trailing=pos<s.d.doc.len() && s.d.doc.text().byte(pos)!=10
+    let change=markdown_input(line,key,at,trailing) ?? return false
+    let begin=start+byte_at_unit(line,change.start)
+    let end=start+byte_at_unit(line,change.start+change.length)
+    s.d.sel=ui.doc.Selection {anchor:begin,caret:end}
+    insert(mut s.d,change.text)
+    select_to(mut s.d,begin+byte_at_unit(change.text,change.caret-change.start),false)
+    true
+}

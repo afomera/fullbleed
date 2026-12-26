@@ -1,0 +1,132 @@
+namespace fullbleed
+
+priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<SettingRow> {
+    let p=settings.prefs
+    if page=="General" {
+        return [
+            SettingRow {kind:"section",title:"Documents"},
+            SettingRow {kind:"segments",key:"initial",title:if narrow {"Start in"} else {"Open documents in"},
+                options:["Edit","Split","Preview"],width:249,value:if p.initial=="read" {2} else if p.initial=="split" {1} else {0}},
+            SettingRow {kind:"segments",key:"editor",title:if narrow {"Editor"} else {"Default editor"},
+                options:["Source","Visual"],width:166,value:if p.editor=="visual" {1} else {0}},
+            SettingRow {kind:"note",title:"Empty documents always open in your default editor."},
+            SettingRow {kind:"section",title:"Status bar"},
+            setting_switch("stats","Show document statistics",p.stats)
+        ]
+    }
+    if page=="Editor" {
+        return [
+            SettingRow {kind:"section",title:"Writing"},
+            setting_switch("numbers","Show line numbers in Source",p.numbers),
+            setting_switch("current","Highlight the current line",p.current),
+            SettingRow {kind:"section",title:"Code blocks"},
+            setting_switch("code_numbers","Show line numbers in code blocks",p.code_numbers)
+        ]
+    }
+    if page=="Panes" {
+        return [
+            SettingRow {kind:"section",title:"Split view"},
+            SettingRow {kind:"segments",key:"reverse",title:"Preview position",width:166,
+                options:["Left","Right"],value:if p.reverse {0} else {1}},
+            SettingRow {kind:"ratio",key:"ratio",title:"Editor width",label:"Balance",minimum:30,maximum:70,reset:50,value:p.ratio},
+            SettingRow {kind:"note",title:"Drag the divider to resize your panes. Double-click to balance them."}
+        ]
+    }
+    if page=="Shortcuts" {return binding_rows(settings)}
+    []
+}
+
+priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32) {
+    if item.kind=="bind" || item.kind=="reset" {
+        label(mut v,"label",item.title,15.0,0.0,w-190.0,h,13.0,t.ink,ui.FACE_REGULAR)
+        settings_button(mut v,t,"key",item.label,w-166.0,9.0,151.0,item.enabled,Action {op:item.kind.clone(),text:item.key.clone()})
+        return
+    }
+    if item.kind=="switch" {settings_toggle(mut v,t,item,w);return}
+    if item.kind=="ratio" {settings_ratio(mut v,t,item,w);return}
+    let width=std.num.min(item.width.to_f32(),w-if w<450.0 {105.0} else {180.0})
+    let x=w-15.0-width
+    label(mut v,"label",item.title,15.0,0.0,x-20.0,h,13.0,t.ink,ui.FACE_REGULAR)
+    if item.kind=="segments" {settings_segments(mut v,t,item,x,width)}
+}
+
+priv fn linux_appearance(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,columns:u64) {
+    let card=(w+10.0)/columns.to_f32()-10.0
+    let rows=(s.settings.library.len()+columns-1)/columns
+    label(mut v,"title","Theme library",3.0,0.0,w-110.0,32.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    settings_button(mut v,t,"reload","Reload",w-84.0,2.0,84.0,true,Action {op:"reloadThemes"})
+    for r in 0..rows {
+        v.stack("row$r",at(0.0,42.0+108.0*r.to_f32(),w,98.0)) {mut v =>
+            for j in 0..columns {
+                let i=r*columns+j
+                if i>=s.settings.library.len() {break}
+                let theme=s.settings.library[i]
+                appearance_card(mut v,t,"card$i",theme.name,theme,theme,(card+10.0)*j.to_f32(),card,t.name==theme.name,i)
+            }
+        }
+    }
+    let y=48.0+108.0*rows.to_f32()
+    label(mut v,"previewTitle","Preview",3.0,y,w-6.0,32.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+    let st=v.style(ui.Style {bg:.Some(color(t.panel)),border_w:1.0,border:.Some(color(t.line)),radius:11.0})
+    v.stack("sample",at(0.0,y+32.0,w,128.0)) {mut v =>
+        v.stack("inset",ui.Box {style:st,h:.Fill,pad:ui.Insets.all(12.0)}) {mut v => appearance_sample(mut v,t,w-24.0)}
+    }
+    if s.settings.dir!="" {
+        let path=std.path.join(s.settings.dir,"themes")
+        label(mut v,"help","Add FullBleed theme files here, then reload.",3.0,y+170.0,w-6.0,20.0,12.0,t.muted,ui.FACE_REGULAR)
+        label(mut v,"path",path,3.0,y+192.0,w-6.0,20.0,12.0,t.ink,ui.FACE_MONO)
+    }
+}
+
+priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
+    let w=v.width()
+    let h=v.height()
+    let side=settings_side(w)
+    let area=w-side
+    let width=form_width(w)
+    let left=(area-width)*0.5
+    let t=s.palette
+    let page=s.settings.nav.page
+    let rows=linux_settings_rows(page,s.settings,width<450.0)
+    let height:f32=16.0
+    for row in rows {height+=setting_height(row,width)}
+    let columns:u64=if width>560.0 && s.settings.library.len()>2 {3} else {2}
+    if page=="Appearance" {height=275.0+108.0*((s.settings.library.len()+columns-1)/columns).to_f32()}
+    let bg=v.style(ui.Style {bg:.Some(color(t.paper))})
+    v.stack("settings",ui.Box {h:.Fill,style:bg}) {mut v =>
+        if s.settings.recording!="" {
+            v.key(.Escape,ui.Mods {},Action {op:"bind"})
+            capture_shortcut(mut v)
+        } else {
+            v.key(.Escape,ui.Mods {},Action {op:"settings"})
+            settings_shortcuts(mut v,s)
+        }
+        settings_sidebar(mut v,s.settings.nav,t,side,h)
+        settings_button(mut v,t,"close","Back to Editor",12.0,13.0,side-24.0,true,Action {op:"settings"})
+        for i in 0..2 {
+            let enabled=if i==0 {s.settings.nav.back} else {s.settings.nav.forward}
+            let op=if i==0 {"back"} else {"forward"}
+            v.stack(op,at(side+14.0+i.to_f32()*32.0,12.0,30.0,30.0)) {mut v =>
+                let st=v.style(ui.Style {radius:7.0,hover_bg:if enabled {.Some(color(t.hover))} else {.None}})
+                v.stack("body",ui.Box {style:st,h:.Fill}) {mut v =>
+                    if enabled {v.on_click(Action {op:op.clone()})}
+                    icon(mut v,"chevron",if i==0 {"chevron.left"} else {"chevron.right"},7.0,7.0,16.0,if enabled {t.ink} else {t.line})
+                }
+            }
+        }
+        label(mut v,"title",page,side+88.0,0.0,area-105.0,54.0,17.0,t.ink,ui.FACE_BOLD)
+        if s.settings.warning!="" {
+            label(mut v,"warning",s.settings.warning,10.0,h-42.0,side-16.0,32.0,12.0,t.accent,ui.FACE_MEDIUM)
+        }
+        v.stack("detail",at(side,53.0,area,h-53.0)) {mut v =>
+            v.scroll(page,ui.Box.fill()) {mut v =>
+                v.stack("content",ui.Box.fixed(area,std.num.max(h-53.0,height+30.0))) {mut v =>
+                    v.stack("form",at(left,5.0,width,height)) {mut v =>
+                        if page=="Appearance" {linux_appearance(mut v,s,t,width,columns)}
+                        else {settings_form(mut v,rows,t,width)}
+                    }
+                }
+            }
+        }
+    }
+}

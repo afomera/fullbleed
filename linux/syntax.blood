@@ -1,0 +1,181 @@
+namespace fullbleed
+
+// Reuse the macOS Blood grammar engine and convert its UTF-16 spans once,
+// at document changes. Scrolling and resizing never invoke a grammar.
+priv extern service SyntaxHost {
+    fn syntax(tag:[u8],body:[u8]) -> u64 = "fb_syntax"
+    fn read(raw:u64,mut target:[u8]) -> u64 = "fb_rx_read"
+}
+
+priv struct SyntaxRange {start:u64,end:u64,tone:str}
+
+priv struct SyntaxBlock {
+    run:u64
+    at:u64
+    tag:str
+    text:str
+    ranges:Vec<SyntaxRange> = []
+}
+
+priv struct LinuxSyntax {
+    menu:LanguageMenu=LanguageMenu {}
+    blocks:Vec<SyntaxBlock> = []
+    rows:Vec<Vec<str>> = []
+    titles:std.json.Value=std.json.Value.Null
+    code_numbers:bool=true
+}
+
+priv fn syntax_data(tag:str,body:str) -> std.json.Value needs {SyntaxHost} {
+    let ptr=SyntaxHost.syntax(tag,body)
+    if ptr==0 {return .Null}
+    let bytes:Vec<u8> = []
+    let size=SyntaxHost.read(ptr,mut bytes)
+    if size==0 {return .Null}
+    bytes=Vec.filled(size,0)
+    if SyntaxHost.read(ptr,mut bytes)!=size {return .Null}
+    let value=std.text.from_utf8_slice(bytes) ?? return .Null
+    std.json.decode<std.json.Value>(value) ?? std.json.Value.Null
+}
+
+priv fn syntax_tokens(tag:str,text:str) -> Vec<SyntaxRange> needs {SyntaxHost} {
+    let ranges:Vec<SyntaxRange> = []
+    if tag.starts_with(":") || text.is_empty() || text.len()>250000 {return []}
+    let data=syntax_data(tag,text)
+    let offset=0u64
+    let cursor=0u64
+    for i in 0..data.len() {
+        let token=data.at(i) ?? continue
+        let a=token.at(0) ?? continue
+        let b=token.at(1) ?? continue
+        let c=token.at(2) ?? continue
+        let start=a.as_u64() ?? continue
+        let length=b.as_u64() ?? continue
+        let tone=c.as_str() ?? continue
+        if start<offset || length==0 {continue}
+        let lo=cursor+byte_at_unit(text[cursor..text.len()],start-offset)
+        if lo>text.len() {break}
+        let hi=lo+byte_at_unit(text[lo..text.len()],length)
+        if hi>text.len() {break}
+        ranges.push(SyntaxRange {start:lo,end:hi,tone})
+        cursor=hi
+        offset=start+length
+    }
+    move ranges
+}
+
+priv fn refresh_syntax(mut syntax:LinuxSyntax,page:Page,doc:ui.doc.Document,offsets:Vec<u64>) needs {SyntaxHost} {
+    let source=doc.text()
+    let prev=std.mem.take(mut syntax.blocks)
+    for i in 0..page.runs.len() {
+        let r=page.runs[i]
+        let tag=match r.kind {
+            "diagram"=>"mermaid"
+            "code"=>r.arg.clone()
+            "html"|"details"|"detailsEnd"=>"html"
+            "yaml"=>"yaml"
+            _=>continue
+        }
+        if syntax.rows.is_empty() && (r.kind=="diagram" || r.kind=="code") {
+            syntax.rows=language_rows(syntax_data(":languages",""))
+            syntax.titles=language_titles(syntax.rows)
+        }
+        let at=offsets[i]
+        let end=if i+1<offsets.len() {offsets[i+1]} else {source.len()}
+        if end<=at || end-at>250000 {continue}
+        let text=source[at..end]
+        let j=syntax.blocks.len()
+        let ranges=if j<prev.len() && prev[j].tag==tag && prev[j].text==text {std.mem.take(mut prev[j].ranges)}
+            else {syntax_tokens(tag,text)}
+        syntax.blocks.push(SyntaxBlock {run:i,at,tag,text:text.clone(),ranges:move ranges})
+    }
+}
+
+priv fn syntax_block(syntax:LinuxSyntax,i:u64) -> Option<u64> {
+    let lo=0u64
+    let hi=syntax.blocks.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        let key=syntax.blocks[mid].run
+        if key==i {return .Some(mid)}
+        if key<i {lo=mid+1} else {hi=mid}
+    }
+    .None
+}
+
+// Return gaps too, so an uncoloured space never disappears or moves.
+priv fn token_at(block:SyntaxBlock,pos:u64) -> SyntaxRange {
+    let lo=0u64
+    let hi=block.ranges.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if block.ranges[mid].end<=pos {lo=mid+1} else {hi=mid}
+    }
+    if lo==block.ranges.len() {return SyntaxRange {start:pos,end:block.text.len(),tone:"ink"}}
+    let token=block.ranges[lo]
+    if token.start>pos {return SyntaxRange {start:pos,end:token.start,tone:"ink"}}
+    SyntaxRange {start:pos,end:token.end,tone:token.tone.clone()}
+}
+
+priv fn syntax_range(s:Linux,i:u64,pos:u64) -> SyntaxRange {
+    let j=syntax_block(s.syntax,i) ?? {
+        let end=if i+1<s.offsets.len() {s.offsets[i+1]} else {s.d.doc.len()}
+        return SyntaxRange {start:pos,end,tone:"ink"}
+    }
+    let at=s.syntax.blocks[j].at
+    let token=token_at(s.syntax.blocks[j],pos-at)
+    token.start+=at
+    token.end+=at
+    move token
+}
+
+priv fn paint_source_tokens(mut v:ui.View<Action>,s:Linux,i:u64,row:Row,a:u64,b:u64,y:f32,cell:f32) -> bool {
+    let j=syntax_block(s.syntax,i) ?? return false
+    let block=s.syntax.blocks[j]
+    let x=source_inset(s)+cell*column(s.d.doc.text(),row,a).to_f32()
+    paint_tokens(mut v,block,s.palette,a-block.at,b-block.at,x,y,cell,100000.0)
+    true
+}
+
+priv fn paint_tokens(mut v:ui.View<Action>,block:SyntaxBlock,t:Theme,start:u64,end:u64,x:f32,y:f32,cell:f32,w:f32) {
+    let pos=start
+    let left=x
+    let diff=block.tag=="diff" || block.tag=="patch" || block.tag=="git-diff"
+    while pos<end && left<x+w {
+        let token=token_at(block,pos)
+        let hi=std.num.min(end,token.end)
+        if hi<=pos {break}
+        let value=block.text[pos..hi].clone().replace("\t","    ")
+        let row=Row {start:pos,end:hi,line:0,first:false}
+        let span=cell*column(block.text,row,hi).to_f32()
+        let ink=tone_color(token.tone,t)
+        let key=block.at+pos
+        if diff && (token.tone=="accent" || token.tone=="green") {
+            let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(ink),0.05))})
+            v.stack("diff$key",at(left,y,std.num.min(span,x+w-left),22.0)) {mut v =>
+                v.rect("bg",ui.Box {style:st,h:.Fill})
+            }
+        }
+        label(mut v,"token$key",value,left,y,std.num.min(span+3.0,x+w-left),22.0,14.0,ink,ui.FACE_MONO)
+        left+=span
+        pos=hi
+    }
+}
+
+test "Linux maps grammar tokens after emoji and falls back to plain text" {
+    provide {SyntaxHost} {
+        let rows=language_rows(syntax_data(":languages",""))
+        assert rows.len()==206
+        let tokens=syntax_tokens("js","let a = '😀'; const b = 1;")
+        let after=false
+        for token in tokens {if token.start==16 && token.end==21 {after=true}}
+        assert after
+        assert syntax_tokens("unknown-language","let x = 5").is_empty()
+        assert !syntax_tokens("blood","pub fn greet() {}").is_empty()
+        assert !syntax_tokens("diff","+added\n-removed").is_empty()
+    }
+}
+
+priv fn syntax_title(syntax:LinuxSyntax,key:str) -> str {
+    let value=syntax.titles.get(std.text.ascii_lower_str(key)) ?? return key.clone()
+    value.as_str() ?? key.clone()
+}

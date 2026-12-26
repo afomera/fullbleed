@@ -1,24 +1,15 @@
 namespace fullbleed
 
 priv fn content_top(s:Linux) -> f32 {if s.tool=="" {55.0} else {100.0}}
-priv fn panel_width(s:Linux,w:f32) -> f32 {
-    if s.panel=="" {0.0} else {std.num.min(222.0f32,w*0.27)}
+priv fn sidebar_size(s:Linux,w:f32) -> f32 {
+    if !s.sidebar {return 0.0}
+    std.num.clamp(s.library.width.to_f32(),184.0,std.num.max(184.0f32,w-440.0-if s.outline {184.0} else {0.0}))
 }
-
-priv fn siblings(path:str) -> Vec<str> needs {std.sys.Fs} {
-    let parent=path[0..path.len()-file_name(path).len()]
-    let dir=if parent=="" {"."} else {parent.clone()}
-    let files:Vec<str> =[]
-    let entries=std.sys.Fs.list(dir) ?? return []
-    for entry in entries {
-        let lower=std.text.ascii_lower_str(entry.name)
-        if entry.kind==.File && !lower.starts_with(".") && (lower.ends_with(".md") ||
-            lower.ends_with(".mdown") || lower.ends_with(".markdown") || lower.ends_with(".mkd")) {
-            files.push(std.path.join(dir,entry.name))
-        }
-    }
-    move files
+priv fn outline_size(s:Linux,w:f32) -> f32 {
+    if !s.outline || w-sidebar_size(s,w)<540.0 {return 0.0}
+    std.num.clamp(s.library.right.to_f32(),184.0,std.num.max(184.0f32,w-sidebar_size(s,w)-440.0))
 }
+priv fn panel_width(s:Linux,w:f32) -> f32 {sidebar_size(s,w)+outline_size(s,w)}
 
 priv fn open_note(mut s:Linux,path:str,win:ui.Window) needs {std.sys.Fs,ui.WindowHost} {
     if s.d.dirty {s.d.status="Save changes before opening another file";return}
@@ -27,7 +18,10 @@ priv fn open_note(mut s:Linux,path:str,win:ui.Window) needs {std.sys.Fs,ui.Windo
     s.d=move next
     s.rows=[]
     s.top=0
-    s.panel=""
+    s.editor=s.settings.prefs.editor.clone()
+    s.mode=initial_mode(s.settings.prefs,s.d.doc.len())
+    s.visual=VisualState {}
+    record_note(mut s)
     s.tool=""
     s.query=""
     let _=win.set_title("FullBleed • ${file_name(path)}")
@@ -44,10 +38,12 @@ priv fn find_next(mut s:Linux) {
 priv fn format_selection(mut d:Draft,mark:str) {
     let start=std.num.min(d.sel.anchor,d.sel.caret)
     let end=std.num.max(d.sel.anchor,d.sel.caret)
-    let content=d.doc.text()[start..end].clone()
-    let suffix=if mark.ends_with(" ") {""} else {mark.clone()}
-    insert(mut d,"$mark$content$suffix")
-    if start==end {select_to(mut d,start+mark.len(),false)}
+    let plan=markdown_format(d.doc.text(),units(d.doc.text()[0..start]),units(d.doc.text()[start..end]),mark,"",false,0,0) ?? return
+    let a=byte_at_unit(d.doc.text(),plan.start)
+    let b=byte_at_unit(d.doc.text(),plan.start+plan.length)
+    d.sel=ui.doc.Selection {anchor:a,caret:b}
+    insert(mut d,plan.text)
+    d.sel=ui.doc.Selection {anchor:byte_at_unit(d.doc.text(),plan.caret),caret:byte_at_unit(d.doc.text(),plan.caret+plan.selected)}
 }
 
 priv fn toggle_task(mut s:Linux,run:u64) {

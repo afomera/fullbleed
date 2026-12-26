@@ -1,27 +1,5 @@
 namespace fullbleed
 
-// Buttons use the whole assigned box for mouse, keyboard and accessibility.
-priv fn settings_button(mut v:ui.View<Action>,t:Theme,key:str,title:str,x:f32,y:f32,w:f32,enabled:bool,a:Action) {
-    v.stack(key,at(x,y,w,28.0)) {mut v =>
-        let main=a.op=="appearance:save" || a.op=="appearance:done"
-        let bg=if main {t.button} else {t.paper}
-        let ink=if main {t.buttonText} else {t.ink}
-        let style=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),
-            pad:ui.Insets {top:6.0,bottom:6.0},color:.Some(color(ink)),radius:7.0,border_w:1.0,border:.Some(color(if main {bg} else {t.line})),
-            bg:.Some(color(bg)),hover_bg:.Some(color(if main {t.accent} else {t.hover})),
-            pressed_bg:.Some(color(if main {t.button} else {t.selected})),
-            opacity:if enabled {1.0} else {0.5},focus_for:v.scope_id().child("action")})
-        if enabled {v.button_box("action",title,.Fill,.Fill,style,a.clone())}
-        else {
-            v.row("disabled",ui.Box {style:style,h:.Fill,align:.Center}) {mut v =>
-                v.describe(ui.DISABLED,"")
-                let text=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),color:.Some(color(ink))})
-                v.text_box("label",title,.Fill,.Hug,text)
-            }
-        }
-    }
-}
-
 // The trigger's own id survives scrolling and resizing. Its presented rect
 // lets the root overlay escape the scroll view without guessing an offset.
 priv fn settings_menu(mut v:ui.View<Action>,t:Theme,key:str,options:Vec<str>,selected:u64,x:f32,y:f32,w:f32,a:Action) {

@@ -1,101 +1,9 @@
 namespace fullbleed
 
-// Keep the scroll extent and grouped cards on the same vertical grid.
-priv fn setting_height(item:SettingRow,w:f32) -> f32 {
-    if item.kind=="section" {return 32.0}
-    if item.kind=="note" {
-        let columns=std.num.max(1u64,((w-16.0)/6.5).to_u64())
-        return 20.0+17.0*((units(item.title)+columns-1)/columns).to_f32()
-    }
-    if item.kind=="default" {return 62.0}
-    if item.kind=="switch" {return 42.0}
-    46.0
-}
-
 priv fn settings_page_height(s:State,w:f32) -> f32 {
     let height:f32=16.0
     for item in settings_rows(s.nav.page,settings_context(s)) {height+=setting_height(item,w)}
     height
-}
-
-priv fn setting_note(mut v:ui.View<Action>,t:Theme,item:SettingRow,w:f32) {
-    let font=ui.Font.sized(12.0,ui.FACE_REGULAR)
-    let line=""
-    let y:f32=8.0
-    for word in item.title.split(" ") {
-        let next=if line.is_empty() {word.clone()} else {"$line $word"}
-        if v.measure_text(next,font)>w-8.0 && !line.is_empty() {
-            label(mut v,"line-${y.to_u64()}",line,4.0,y,w-8.0,17.0,12.0,t.muted,ui.FACE_REGULAR)
-            y+=17.0
-            line=word.clone()
-        } else {line=move next}
-    }
-    if !line.is_empty() {label(mut v,"last",line,4.0,y,w-8.0,17.0,12.0,t.muted,ui.FACE_REGULAR)}
-}
-
-// The entire row is one keyboard and VoiceOver target. The thumb and track
-// have stable identities and never intercept the click.
-priv fn settings_toggle(mut v:ui.View<Action>,t:Theme,item:SettingRow,w:f32) {
-    let on=item.value!=0
-    let owner=v.scope_id().child("action")
-    let button=v.style(ui.Style {font:ui.Font.sized(13.0,ui.FACE_REGULAR),color:.Some(color(t.ink)),
-        pad:ui.Insets {left:15.0,right:65.0,top:13.0},
-        bg:.Some(ui.Color.clear()),hover_bg:.Some(ui.Color.clear()),pressed_bg:.Some(ui.Color.clear())})
-    v.button_box("action",item.title,.Fill,.Fill,button,Action {op:"setting",text:item.key.clone(),index:if on {0} else {1}})
-    v.describe_switch(on)
-    v.stack("switch",at(w-51.0,10.0,36.0,22.0)) {mut v =>
-        v.decorative()
-        let track=v.style(ui.Style {corners:.Capsule,focus_for:owner,bg:.Some(if on {color(t.button)} else {color(t.muted).with_alpha(0.5)})})
-        v.rect("track",ui.Box {style:track,h:.Fill})
-        let knob=v.style(ui.Style {corners:.Capsule,bg:.Some(color(if on {t.buttonText} else {"#ffffff"})),transition:.Curve(ui.motion.SNAP.enter)})
-        v.stack("thumb",at(if on {16.0} else {2.0},2.0,18.0,18.0)) {mut v =>
-            v.rect("knob",ui.Box {style:knob,h:.Fill})
-        }
-    }
-}
-
-priv fn settings_segments(mut v:ui.View<Action>,t:Theme,item:SettingRow,x:f32,width:f32) {
-    let slot=(width-4.0)/item.options.len().to_f32()
-    fill(mut v,"track",x,7.0,width,32.0,t.hover,9.0)
-    for i in 0..item.options.len() {
-        let active=i==item.value
-        let ink=if active {t.ink} else {t.muted}
-        let symbol=i<item.icons.len()
-        v.stack("segment-$i",at(x+2.0+i.to_f32()*slot,9.0,slot,28.0)) {mut v =>
-            let owner=v.scope_id().child("action")
-            let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),
-                color:.Some(color(ink)),pad:ui.Insets {top:6.0,bottom:6.0,left:if symbol {18.0} else {0.0}},
-                bg:.Some(if active {color(t.paper)} else {ui.Color.clear()}),hover_bg:.Some(color(t.selected)),
-                pressed_bg:.Some(color(t.line)),focus_for:owner,radius:7.0})
-            if item.enabled {
-                v.button_box("action",item.options[i],.Fill,.Fill,st,Action {op:"setting",text:item.key.clone(),index:i})
-                v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},item.title)
-            } else {
-                let measured=v.measure_text(item.options[i],ui.Font.sized(12.0,ui.FACE_MEDIUM))
-                label(mut v,"disabled",item.options[i],(slot-measured)/2.0,0.0,measured+2.0,28.0,12.0,t.muted,ui.FACE_MEDIUM)
-            }
-            if symbol {
-                let measured=v.measure_text(item.options[i],ui.Font.sized(12.0,ui.FACE_MEDIUM))
-                v.stack("decoration",ui.Box {h:.Fill}) {mut v =>
-                    v.decorative()
-                    icon(mut v,"glyph",item.icons[i],(slot-measured-20.0)*0.5,6.5,15.0,ink)
-                }
-            }
-        }
-    }
-}
-
-priv fn settings_ratio(mut v:ui.View<Action>,t:Theme,item:SettingRow,w:f32) {
-    label(mut v,"label",item.title,15.0,0.0,113.0,46.0,13.0,t.ink,ui.FACE_REGULAR)
-    let size=std.num.max(48.0f32,w-273.0)
-    let spec=ui.kit.SliderSpec {min:item.minimum.to_f32(),max:item.maximum.to_f32(),step:1.0,width:size}
-    v.stack("range",at(126.0,11.0,size,24.0)) {mut v =>
-        ui.kit.slider(mut v,"ratio",item.title,item.value.to_f32(),spec,if t.dark {.Dark} else {.Light},
-            |value| Action {op:"setting",text:"ratio",index:value.to_u64()})
-    }
-    label(mut v,"percent","${item.value}%",w-138.0,0.0,40.0,46.0,12.5,t.muted,ui.FACE_MEDIUM)
-    settings_button(mut v,t,"balance",item.label,w-95.0,9.0,80.0,item.value!=item.reset,
-        Action {op:"setting",text:item.key.clone(),index:item.reset})
 }
 
 priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32) {
@@ -117,26 +25,5 @@ priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32
 }
 
 priv fn settings_page(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
-    let rows=settings_rows(s.nav.page,settings_context(s))
-    let y:f32=0.0
-    for i in 0..rows.len() {
-        let row=rows[i]
-        let h=setting_height(row,w)
-        if row.kind=="section" {
-            label(mut v,"title-$i",row.title,3.0,y,w-6.0,h,13.5,t.ink,ui.FACE_SEMIBOLD)
-            let height:f32=0.0
-            for j in i+1..rows.len() {
-                if rows[j].kind=="note" || rows[j].kind=="section" {break}
-                height+=setting_height(rows[j],w)
-            }
-            let group=v.style(ui.Style {bg:.Some(color(t.panel)),border:.Some(color(t.line)),border_w:1.0,radius:11.0})
-            v.stack("group-$i",at(0.0,y+h,w,height)) {mut v => v.rect("card",ui.Box {style:group,h:.Fill})}
-        } else if row.kind=="note" {
-            v.stack("note-$i",at(0.0,y,w,h)) {mut v => setting_note(mut v,t,row,w)}
-        } else {
-            if i>0 && rows[i-1].kind!="section" {fill(mut v,"line-$i",15.0,y,w-30.0,1.0,t.line,0.0)}
-            v.stack(row.key,at(0.0,y,w,h)) {mut v => settings_field(mut v,row,t,w,h)}
-        }
-        y+=h
-    }
+    settings_form(mut v,settings_rows(s.nav.page,settings_context(s)),t,w)
 }

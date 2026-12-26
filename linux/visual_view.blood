@@ -1,0 +1,138 @@
+namespace fullbleed
+
+priv fn visual_px(mut v:ui.View<Action>,s:Linux,part:VisualSpan,pos:u64) -> f32 {
+    if pos<=part.start {return part.x}
+    if pos>=part.end {return part.x+part.width}
+    part.x+v.measure_text(s.d.doc.text()[part.start..pos],ui.Font.sized(part.size,part.face))
+}
+
+priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,active:bool) {
+    let line=s.visual.lines[i]
+    let h=line.height
+    let a=std.num.min(s.d.sel.anchor,s.d.sel.caret)
+    let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
+    let caret=line.x
+    let focused=active || (a<b && b>line.start && a<line.end)
+    if line.quote {
+        let begin=i==0 || !s.visual.lines[i-1].quote
+        let end=i+1==s.visual.lines.len() || !s.visual.lines[i+1].quote
+        let extra:f32=if end {6.0} else {0.0}
+        fill(mut v,"quote$i",24.0,y,w-48.0,h+extra,t.panel,if begin || end {9.0} else {0.0})
+        if begin && !end {fill(mut v,"square$i",24.0,y+h-10.0,w-48.0,10.0,t.panel,0.0)}
+        if end && !begin {fill(mut v,"square$i",24.0,y,w-48.0,10.0,t.panel,0.0)}
+        if line.alert!=std.u64.MAX {
+            let alert=s.page.runs[line.alert]
+            let tint=tone_color(alert.tone,t)
+            if alert.arg=="TIP" {icon(mut v,"bulb$i","lightbulb",37.0,y+10.0,16.0,tint)}
+            else {fill(mut v,"alert$i",41.0,y+14.0,8.0,8.0,tint,4.0)}
+            if !focused {
+                label(mut v,"alertLabel$i",alert.text,line.x,y,w-line.x-30.0,h,15.0,tint,ui.FACE_USER+1u8)
+                return
+            }
+        } else {fill(mut v,"bar$i",44.0,y+1.0,2.0,h-2.0,t.muted,1.0)}
+    }
+    if line.code {
+        let opening=line.language!=std.u64.MAX
+        let bg=if opening {t.panel} else {t.code}
+        fill(mut v,"code$i",24.0,y,w-48.0,h,bg,if line.header {9.0} else {0.0})
+        if line.header {
+            fill(mut v,"flat$i",24.0,if opening {y+h-10.0} else {y},w-48.0,10.0,bg,0.0)
+            if opening {
+                fill(mut v,"rule$i",24.0,y+h-1.0,w-48.0,1.0,t.line,0.0)
+                if !focused {
+                    let tag=s.page.runs[line.language].arg
+                    let lang=syntax_title(s.syntax,tag)
+                    let span=std.num.max(0.0f32,std.num.min(w-150.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+48.0))
+                    language_badge(mut v,"badge$i",t,34.0,y+7.0,span,lang,tag=="mermaid",line.language)
+                    icon(mut v,"copy$i","copy",w-99.0,y+12.0,16.0,t.muted)
+                    label(mut v,"copyText$i","Copy",w-77.0,y,50.0,h,12.0,t.muted,ui.FACE_MEDIUM)
+                }
+            }
+            if !focused {return}
+        }
+        if s.visual.numbers && line.number>0 {
+            label(mut v,"number$i","${line.number}",36.0,y,29.0,h,12.0,t.muted,ui.FACE_MONO)
+        }
+    }
+    if line.task!=std.u64.MAX {
+        let checked=s.page.runs[line.task].arg=="yes"
+        let x=line.x-26.0
+        let top=y+(h-16.0)*0.5
+        fill(mut v,"box$i",x,top,16.0,16.0,if checked {t.accent} else {t.muted},4.0)
+        if checked {icon(mut v,"check$i","check",x,top,16.0,t.buttonText)}
+        else {fill(mut v,"center$i",x+1.5,top+1.5,13.0,13.0,t.paper,3.0)}
+    } else if line.bullet {fill(mut v,"bullet$i",line.x-20.0,y+h*0.5-2.5,5.0,5.0,t.muted,2.5)}
+    for j in line.first..line.last {
+        let part=s.visual.spans[j]
+        let r=s.page.runs[part.run]
+        let k=r.kind
+        let code=k=="code" || k=="diagram"
+        let ink=if code {tone_color(syntax_range(s,part.run,part.start).tone,t)}
+            else if r.italic {t.violet.clone()} else {run_ink(r,t)}
+        let x=part.x
+        if r.marked || k=="inline" || k=="keycap" {
+            fill(mut v,"mark$j",x,y+3.0,part.width,h-6.0,if r.marked {marked_bg(t)} else {t.hover.clone()},3.0)
+        }
+        if a<b && b>part.start && a<part.end {
+            let from=visual_px(mut v,s,part,a)
+            let to=visual_px(mut v,s,part,b)
+            fill(mut v,"selected$j",from,y+1.0,to-from,h-2.0,t.selected,0.0)
+        }
+        if active && a==b && b>=part.start {caret=visual_px(mut v,s,part,b)}
+        let st=v.style(ui.Style {font:ui.Font.sized(part.size,part.face),color:.Some(color(ink))})
+        v.stack("span$j",at(x,y,part.width+6.0,h)) {mut v =>
+            v.row("baseline",ui.Box {h:.Fill,align:.Center}) {mut v =>
+                v.text("text",s.d.doc.text()[part.start..part.end],st)
+            }
+        }
+        if r.strike {fill(mut v,"strike$j",x,y+h*0.52,part.width,1.25,t.muted,0.0)}
+        if k=="link" {fill(mut v,"link$j",x,y+h-5.0,part.width,1.0,ink,0.0)}
+    }
+    if active && a==b && s.tool!="open" && s.tool!="find" && s.tool!="folder" {
+        fill(mut v,"caret",caret,y+2.0,1.65,h-4.0,t.accent,0.8)
+    }
+}
+
+priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
+    let bg=v.style(ui.Style {bg:.Some(color(t.paper)),clip_children:true})
+    let area=v.open_stack("source",ui.Box {w:fixed(w),h:.Fill,style:bg})
+    let active=visual_at(s.visual,s.d.sel.caret)
+    let scroll=s.visual.scroll
+    for i in 0..s.visual.lines.len() {
+        let line=s.visual.lines[i]
+        let y=line.y-scroll
+        if y+line.height<=0.0 {continue}
+        if y>=h {break}
+        visual_row(mut v,s,t,i,y,w,active==i)
+    }
+    if s.visual.total>h {
+        let thumb=std.num.max(22.0f32,h*h/s.visual.total)
+        fill(mut v,"scrollbar",w-7.0,(h-thumb)*scroll/(s.visual.total-h),4.0,thumb,t.muted,2.0)
+    }
+    v.end(move area)
+    v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+        if e.kind is .Key {key:k,repeat:_} {return key_action(k,e.mods)}
+        if e.kind is .Text {text:value} {return .Send(Action {op:"insert",text:value.clone()})}
+        if e.kind is .Wheel {dx:_,dy:dy,precise:_} {
+            return .Send(Action {op:if dy>0.0 {"scrollDown"} else {"scrollUp"},index:std.num.max(1u64,(if dy<0.0 {0.0-dy} else {dy}).to_u64())})
+        }
+        if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"release"})}
+        let press=e.kind is .Down {button:.Left,clicks:_}
+        if (press || (s.dragging && e.kind is .Move)) && !s.visual.lines.is_empty() {
+            let i=0u64
+            while i+1<s.visual.lines.len() && s.visual.lines[i+1].y<=e.y+scroll {i+=1}
+            let line=s.visual.lines[i]
+            if press && line.language!=std.u64.MAX && i!=active && e.x>w-104.0 && e.x<w-28.0 {
+                let run=std.num.min(line.language+2,s.page.runs.len()-1)
+                return .Send(Action {op:"copyCode",text:s.page.runs[run].text.clone()})
+            }
+            if press && line.task!=std.u64.MAX && e.x>line.x-29.0 && e.x<line.x-6.0 {
+                return .Send(Action {op:"task",index:line.task})
+            }
+            let op=if e.kind is .Down {button:.Left,clicks:2} {"visualWord"}
+                else if press && !e.mods.shift {"visualPlace"} else {"visualExtend"}
+            return .Send(Action {op,index:i,target:std.num.max(0.0f32,e.x).to_u64()})
+        }
+        .Pass
+    })
+}

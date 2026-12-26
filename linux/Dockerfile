@@ -17,5 +17,6 @@ RUN set -eux; case "$TARGETARCH" in \
     echo "$gpu_sha  /tmp/wgpu.zip" | sha256sum -c -; \
     unzip -q /tmp/wgpu.zip 'include/*' 'lib/libwgpu_native.so' -d /usr/local; ldconfig; \
     rm /tmp/blood.tar.gz /tmp/wgpu.zip
+RUN apt-get update && apt-get install -y --no-install-recommends liblzma-dev && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/blood:$PATH
 WORKDIR /work

@@ -5,29 +5,6 @@ priv fn settings_context(s:State) -> SettingsContext {
         agent:s.access,markdown:s.handler>0,own:s.handler==2,appearance:s.appearance.clone()}
 }
 
-priv fn settings_sidebar(mut v:ui.View<Action>,s:State,t:Theme,w:f32,h:f32) {
-    fill(mut v,"side",0.0,0.0,w,h,t.panel,0.0)
-    fill(mut v,"divider",w-1.0,0.0,1.0,h,t.line,0.0)
-    let y:f32=55.0
-    let categories=settings_categories()
-    for c in categories {
-        let active=c.title==s.nav.page
-        v.stack(c.title,at(9.0,y,w-18.0,36.0)) {mut v =>
-            let st=v.style(ui.Style {radius:8.0,pad:ui.Insets {left:39.0,top:10.0,bottom:10.0},font:ui.Font.sized(13.0,if active {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR}),
-                color:.Some(color(if active {t.buttonText} else {t.ink})),focus_for:v.scope_id().child("page"),
-                bg:.Some(color(if active {t.button} else {t.panel})),hover_bg:if active {.None} else {.Some(color(t.hover))}})
-            v.button_box("page",c.title,.Fill,.Fill,st,Action {op:"select",text:c.title.clone()})
-            v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
-            fill(mut v,"tile",8.0,7.0,22.0,22.0,c.tint,5.5)
-            icon(mut v,"symbol",c.symbol,10.0,9.0,18.0,"#ffffff")
-        }
-        y+=38.0
-    }
-}
-
-priv fn settings_side(w:f32) -> f32 {std.num.clamp(w*0.255,176.0,228.0)}
-priv fn form_width(w:f32) -> f32 {std.num.min(740.0f32,w-settings_side(w)-44.0)}
-
 priv fn render_settings(s:State,mut v:ui.View<Action>) {
     let w=v.width()
     let h=v.height()
@@ -40,7 +17,7 @@ priv fn render_settings(s:State,mut v:ui.View<Action>) {
     let height=if page=="Appearance" {appearance_height(s,width)} else if page=="Shortcuts" {shortcuts_height(s,width)} else {settings_page_height(s,width)}
     let bg=v.style(ui.Style {bg:.Some(color(t.paper))})
     v.stack("settings",ui.Box {h:.Fill,style:bg}) {mut v =>
-        settings_sidebar(mut v,s,t,side,h)
+        settings_sidebar(mut v,s.nav,t,side,h)
         for i in 0..2 {
             let enabled=if i==0 {s.nav.back} else {s.nav.forward}
             let op=if i==0 {"back"} else {"forward"}

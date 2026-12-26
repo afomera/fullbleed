@@ -1,0 +1,51 @@
+namespace fullbleed
+
+test "Linux typing continues checked tasks, closes empty lists and places a language caret between fences" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("note.md","🩸\n  * [X] café",false),palette:move t}
+    select_to(mut s.d,s.d.doc.len(),false)
+    s.rows=wrap_source(s.d.doc.text(),5)
+    assert linux_markdown_key(mut s,Action {op:"enter"})
+    assert s.d.doc.text()=="🩸\n  * [X] café\n  * [ ] "
+    assert s.d.sel.caret==s.d.doc.len()
+    s.rows=wrap_source(s.d.doc.text(),5)
+    assert linux_markdown_key(mut s,Action {op:"enter"})
+    assert s.d.doc.text()=="🩸\n  * [X] café\n"
+    insert(mut s.d,"``")
+    s.rows=wrap_source(s.d.doc.text(),5)
+    assert linux_markdown_key(mut s,Action {op:"insert",text:"`"})
+    insert(mut s.d,"js")
+    assert s.d.doc.text().ends_with("```js\n\n```\n")
+    s.rows=wrap_source(s.d.doc.text(),10)
+    s.page=presented_page(s.d.doc.to_str(),s.d.doc.rev(),false,[])
+    let at=0u64
+    for run in s.page.runs {
+        s.offsets.push(at)
+        at+=byte_at_unit(s.d.doc.text()[at..s.d.doc.len()],run.n)
+    }
+    assert linux_markdown_key(mut s,Action {op:"enter"})
+    insert(mut s.d,"x")
+    assert s.d.doc.text().ends_with("```js\nx\n```\n")
+    apply_edit(mut s.d,.Undo)
+    assert s.d.doc.text().ends_with("```js\n\n```\n")
+}
+
+test "Linux Visual arrow motion skips formatting and respects Unicode" {
+    let text="# **🩸** ok"
+    let view=VisualState {}
+    view.spans.push(VisualSpan {run:2,start:4,end:8,x:24.0,width:30.0,size:33.0,face:ui.FACE_BOLD})
+    view.spans.push(VisualSpan {run:4,start:10,end:13,x:54.0,width:36.0,size:33.0,face:ui.FACE_BOLD})
+    view.lines.push(VisualLine {start:0,end:13,x:24.0,y:20.0,height:44.0,first:0,last:2})
+    assert visual_begin(view,view.lines[0])==4
+    assert visual_step(view,text,4,true)==8
+    assert visual_step(view,text,8,true)==11
+    assert visual_step(view,text,11,false)==10
+    assert visual_step(view,text,10,false)==4
+    let word=visual_word(view,view.lines[0],text,12)
+    assert text[word.anchor..word.caret]=="ok"
+    let last=view.lines[0]
+    last.last=1
+    last.end=10
+    assert visual_return(view,last,8)==10
+    assert visual_return(view,last,4)==4
+}

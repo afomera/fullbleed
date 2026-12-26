@@ -1,0 +1,216 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct StyledFolder {path:str,style:FolderStyle}
+
+@derive(std.Json)
+priv struct Library {
+    locations:Locations=Locations {}
+    recent:Vec<str> =[]
+    styles:Vec<StyledFolder> =[]
+    width:u64=240
+    right:u64=220
+}
+
+priv fn restore_library(dir:str) -> Library needs {std.sys.Fs} {
+    if dir.is_empty() {return Library {}}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow("$dir/locations.json",1048576) ?? return Library {}
+    std.json.decode<Library>(bytes.to_str() ?? "") ?? Library {}
+}
+
+priv fn store_library(mut s:Linux) needs {std.sys.Fs} {
+    let dir=s.settings.dir
+    if dir.is_empty() {return}
+    std.sys.Fs.make_dir_all(dir) ?? {s.d.status="Could not create settings directory";return}
+    std.sys.Fs.write_atomic("$dir/locations.json",std.json.encode(s.library)) ?? {s.d.status="Could not save locations";return}
+}
+
+priv fn record_note(mut s:Linux) needs {std.sys.Fs} {
+    if s.d.fresh || !s.d.path.starts_with("/") {return}
+    let _=forget_path(mut s.library.recent,s.d.path)
+    let next:Vec<str> =[s.d.path.clone()]
+    for path in s.library.recent {
+        if next.len()==6 {break}
+        next.push(path.clone())
+    }
+    s.library.recent=move next
+    store_library(mut s)
+}
+
+priv fn folder_style(lib:Library,path:str) -> FolderStyle {
+    for item in lib.styles {if item.path==path {return item.style.clone()}}
+    FolderStyle {}
+}
+
+priv fn file_kind(name:str) -> str {
+    let pieces=std.text.ascii_lower_str(name).split(".")
+    let ext=pieces[pieces.len()-1]
+    match ext {
+        "jpg"|"jpeg"|"png"|"webp"|"gif"|"bmp"|"avif"|"heic"=>"image",
+        "mp4"|"webm"|"mov"=>"movie",
+        "wav"|"mp3"|"m4a"|"ogg"=>"audio",
+        "rs"|"rb"|"php"|"py"|"js"|"ts"|"css"|"html"|"svg"|"c"|"h"|"blood"|"go"|"sh"=>"source",
+        _=>""
+    }
+}
+
+// Only visit expanded directories. Symlinks and special devices are never
+// opened as documents or followed recursively.
+priv fn collect_folder(mut rows:Vec<FileEntry>,lib:Library,path:str,depth:u64) needs {std.sys.Fs} {
+    let style=folder_style(lib,path)
+    let open=lib.locations.expanded.contains(path) && depth<64
+    let start=rows.len()
+    rows.push(FileEntry {path:path.clone(),depth,folder:true,expanded:open,symbol:style.symbol.clone(),tint:style.tint.clone()})
+    if !open {return}
+    let entries=std.sys.Fs.list(path) ?? {rows[start].symbol="exclamationmark.triangle";return}
+    let dirs:Vec<str> =[]
+    let files:Vec<str> =[]
+    for e in entries {
+        if e.name.starts_with(".") {continue}
+        if e.kind==.Dir {dirs.push(e.name.clone())}
+        else if e.kind==.File {files.push(e.name.clone())}
+    }
+    dirs.sort_by_key(|name| std.text.ascii_lower_str(name))
+    files.sort_by_key(|name| std.text.ascii_lower_str(name))
+    for name in dirs {collect_folder(mut rows,lib,std.path.join(path,name),depth+1)}
+    for name in files {rows.push(FileEntry {path:std.path.join(path,name),depth:depth+1,kind:file_kind(name)})}
+}
+
+priv fn rebuild_library(mut s:Linux) needs {std.sys.Fs} {
+    let rows:Vec<FileEntry> =[]
+    for path in s.library.locations.roots {collect_folder(mut rows,s.library,path,0)}
+    classify_entries(mut rows)
+    s.entries=move rows
+}
+
+priv fn expand_path(s:Linux,path:str) -> str {
+    if path.starts_with("~/") && !s.home.is_empty() {return std.path.join(s.home,path[2..path.len()].clone())}
+    if path.starts_with("/") {return path.clone()}
+    std.path.join(s.cwd,path)
+}
+
+priv fn add_location(mut s:Linux,path:str) needs {std.sys.Fs} {
+    if path.is_empty() {return}
+    let root=std.path.normalize(expand_path(s,path))
+    let _=std.sys.Fs.list(root) ?? {s.d.status="Could not read folder";return}
+    let _=change_locations(mut s.library.locations,"pinFolder",root)
+    s.sidebar=true
+    s.tool=""
+    s.query=""
+    s.d.status=""
+    rebuild_library(mut s)
+    store_library(mut s)
+}
+
+priv fn library_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,ui.WindowHost} {
+    if s.popup.kind=="folder" {
+        if a.op=="folderChoice" {
+            let path=s.popup.path.clone()
+            if a.index==0 && s.popup.root {
+                let _=change_locations(mut s.library.locations,"unpinFolder",path)
+                s.popup=Popover {}
+            } else {
+                folder_style_edit(mut s.popup.style,a.index.to_i64()-2)
+                for i in 0..s.library.styles.len() {
+                    if s.library.styles[i].path==path {let _=s.library.styles.try_remove(i);break}
+                }
+                if !s.popup.style.symbol.is_empty() || !s.popup.style.tint.is_empty() {
+                    s.library.styles.push(StyledFolder {path:path.clone(),style:s.popup.style.clone()})
+                }
+            }
+            rebuild_library(mut s)
+            store_library(mut s)
+        } else if a.op=="hide" || a.op=="hidePopover" || a.op=="quit" {s.popup=Popover {}}
+        return true
+    }
+    if a.op=="sidebar" {
+        s.sidebar=!s.sidebar
+        if s.sidebar {rebuild_library(mut s)}
+    } else if a.op=="outline" {s.outline=!s.outline}
+    else if a.op=="openFolder" {
+        s.sidebar=true
+        s.tool="folder"
+        s.query=std.path.parent(s.d.path) ?? s.cwd.clone()
+    } else if a.op=="refreshFolder" {rebuild_library(mut s)}
+    else if a.op=="recent" {
+        if a.index<s.library.recent.len() {
+            let path=s.library.recent[a.index].clone()
+            open_note(mut s,path,win)
+        }
+    } else if a.op=="fileEntry" || a.op=="styleFolder" {
+        if a.index>=s.entries.len() {return true}
+        let row=s.entries[a.index].clone()
+        if row.folder && a.op=="styleFolder" {
+            s.popup=Popover {kind:"folder",root:row.depth==0,path:row.path.clone(),style:folder_style(s.library,row.path),
+                y:85.0+31.0*a.index.to_f32()}
+        } else if row.folder {
+            let _=change_locations(mut s.library.locations,"toggleFolder",row.path)
+            rebuild_library(mut s)
+            store_library(mut s)
+        } else if row.reveal {s.d.status="This file is not editable"}
+        else {open_note(mut s,row.path,win)}
+    } else if a.op=="startSide" {s.resizing_side=a.index}
+    else if a.op=="dragSide" {
+        if s.resizing_side==1 {s.library.width=a.index}
+        if s.resizing_side==2 {s.library.right=a.index}
+    } else if a.op=="finishSide" {
+        if s.resizing_side!=0 {s.resizing_side=0;store_library(mut s)}
+    } else {return false}
+    true
+}
+
+test "Linux locations list folders first, inherit icon colors and keep files on removal" {
+    provide {std.sys.MemFs} {
+        std.sys.Fs.make_dir_all("/books/Notes") ?? {assert false;return}
+        for file in ["/books/Notes/Z.md","/books/Notes/a.txt","/books/picture.png","/books/.hidden"] {
+            std.sys.write_text(file,"test") ?? {assert false;return}
+        }
+        let lib=Library {}
+        assert change_locations(mut lib.locations,"pinFolder","/books")
+        assert change_locations(mut lib.locations,"toggleFolder","/books/Notes")
+        lib.styles.push(StyledFolder {path:"/books/Notes",style:FolderStyle {symbol:"star",tint:"#9762dc"}})
+        let rows:Vec<FileEntry> =[]
+        collect_folder(mut rows,lib,"/books",0)
+        classify_entries(mut rows)
+        assert rows.len()==5 && rows[0].symbol=="bookmark" && rows[1].symbol=="star"
+        assert rows[2].path=="/books/Notes/a.txt" && rows[3].tint=="#9762dc"
+        assert rows[4].symbol=="photo" && rows[4].reveal && rows[4].tint==""
+        assert change_locations(mut lib.locations,"unpinFolder","/books")
+        assert (std.sys.Fs.read_text("/books/Notes/Z.md") ?? "")=="test"
+    }
+}
+
+priv fn resize_edge(mut v:ui.View<Action>,s:Linux,n:u64,x:f32,h:f32,available:f32) {
+    let total=v.width()
+    let st=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("sideEdge$n",at(x-4.0,55.0,8.0,h-55.0)) {mut v =>
+        v.rect("drag",ui.Box {style:st,h:.Fill})
+        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+            if e.kind is .Down {button:.Left,clicks:_} {return .Send(Action {op:"startSide",index:n})}
+            if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"finishSide"})}
+            if e.kind is .Move && s.resizing_side==n {
+                let width=if n==1 {e.rect.x+e.x} else {total-e.rect.x-e.x}
+                return .Send(Action {op:"dragSide",index:std.num.clamp(width,184.0,std.num.max(184.0f32,available-440.0)).to_u64()})
+            }
+            .Pass
+        })
+    }
+}
+
+priv fn style_panel(mut v:ui.View<Action>,s:Linux,t:Theme,side:f32,w:f32,h:f32) {
+    let x=std.num.min(side+5.0,w-296.0)
+    let y=std.num.clamp(s.popup.y,3.0,std.num.max(3.0f32,h-317.0))
+    let layer=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("overlay",ui.Box {style:layer,h:.Fill}) {mut v =>
+        v.rect("outside",ui.Box.fill())
+        v.on_click(Action {op:"hidePopover"})
+        v.key(.Escape,ui.Mods {},Action {op:"hidePopover"})
+        v.stack("anchor",at(x,y,291.0,312.0)) {mut v =>
+            let panel=v.style(ui.Style {blocks_input:true,bg:.Some(color(t.panel)),border:.Some(color(t.line)),
+                border_w:1.0,radius:11.0,shadow_blur:14.0,shadow_dy:5.0,shadow_alpha:0.2})
+            v.stack("panel",ui.Box {style:panel,h:.Fill}) {mut v =>
+                render_folder_options(mut v,s.popup,t)
+            }
+        }
+    }
+}

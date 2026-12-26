@@ -11,26 +11,6 @@ priv struct SettingsContext {
     own:bool=false
 }
 
-priv struct SettingRow {
-    kind:str
-    title:str=""
-    key:str=""
-    help:str=""
-    label:str=""
-    options:Vec<str> =[]
-    icons:Vec<str> =[]
-    width:u64=0
-    value:u64=0
-    enabled:bool=true
-    minimum:u64=0
-    maximum:u64=0
-    reset:u64=0
-}
-
-priv fn setting_switch(key:str,title:str,on:bool) -> SettingRow {
-    SettingRow {kind:"switch",key:key.clone(),title:title.clone(),value:if on {1} else {0}}
-}
-
 priv fn settings_rows(page:str,c:SettingsContext) -> Vec<SettingRow> {
     let p=c.prefs
     if page=="General" {

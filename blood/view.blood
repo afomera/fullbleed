@@ -72,8 +72,8 @@ priv fn render(s:State,mut v:ui.View<Action>) {
     let st=v.style(ui.Style {bg:.Some(color(t.bar))})
     v.stack("main",ui.Box {h:.Fill,style:st}) {mut v =>
         toolbar(mut v,s,t,w)
-        if side>0.0 {sidebar(mut v,s,t,side,h)}
-        if right>0.0 {outline_panel(mut v,s,t,end,right,h)}
+        if side>0.0 {sidebar(mut v,s.entries,s.recent,s.doc.path,t,side,h)}
+        if right>0.0 {outline_panel(mut v,s.doc.headings,current_heading(s.doc),t,end,right,h)}
         if bar>55.0 {format_bar(mut v,s,t,side,end)}
         if tabbed(s) {tab_strip(mut v,s,t,end-side,side,bar)}
         v.stack("document",at(side,top,end-side,h-top-stats_height(s))) {mut v =>

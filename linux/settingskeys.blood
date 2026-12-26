@@ -1,0 +1,110 @@
+namespace fullbleed
+
+// Persist only overrides. An uppercase letter denotes Ctrl+Shift, lowercase
+// denotes Ctrl. Keep standard clipboard and history chords in the editor.
+priv struct LinuxCommand {op:str,title:str,chord:str}
+
+priv fn default_commands() -> Vec<LinuxCommand> {
+    [
+        LinuxCommand {op:"settings",title:"Settings",chord:","},
+        LinuxCommand {op:"open",title:"Open file",chord:"o"},
+        LinuxCommand {op:"openFolder",title:"Open folder",chord:"O"},
+        LinuxCommand {op:"save",title:"Save",chord:"s"},
+        LinuxCommand {op:"quit",title:"Quit",chord:"q"},
+        LinuxCommand {op:"find",title:"Find",chord:"f"},
+        LinuxCommand {op:"write",title:"Source",chord:"1"},
+        LinuxCommand {op:"split",title:"Split",chord:"2"},
+        LinuxCommand {op:"read",title:"Preview",chord:"3"},
+        LinuxCommand {op:"visual",title:"Visual",chord:"4"}
+    ]
+}
+
+priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,"}
+
+priv fn commands(p:LinuxPreferences) -> Vec<LinuxCommand> {
+    let list=default_commands()
+    for c in mut list {
+        for item in p.bindings {
+            if item.starts_with("${c.op}=") {c.chord=item[c.op.len()+1..item.len()].clone();break}
+        }
+    }
+    move list
+}
+
+priv fn shortcut_error(list:Vec<LinuxCommand>) -> str {
+    for i in 0..list.len() {
+        let chord=list[i].chord
+        if chord.len()!=1 || !allowed_chords().contains(chord) {return "Invalid shortcut"}
+        if "acvxyzZ".contains(chord) {return "Reserved for editing"}
+        for j in 0..i {if list[j].chord==chord {return "Already assigned"}}
+    }
+    ""
+}
+
+priv fn rebind(mut p:LinuxPreferences,op:str,chord:str) -> str {
+    let list=commands(p)
+    for c in mut list {if c.op==op {c.chord=chord.clone()}}
+    let error=shortcut_error(list)
+    if error!="" {return move error}
+    let defaults=default_commands()
+    p.bindings=[]
+    for i in 0..list.len() {
+        let c=list[i]
+        if c.chord!=defaults[i].chord {p.bindings.push("${c.op}=${c.chord}")}
+    }
+    ""
+}
+
+priv fn shortcut_key(mut v:ui.View<Action>,chord:str,a:Action) {
+    let key=std.text.ascii_lower_str(chord)
+    v.key(.Char {ch:key.byte(0).to_u32()},ui.Mods {cmd:true,shift:key!=chord},a.clone())
+}
+
+priv fn settings_shortcuts(mut v:ui.View<Action>,s:Linux) {
+    for c in commands(s.settings.prefs) {
+        if s.settings.open && c.op!="settings" {continue}
+        shortcut_key(mut v,c.chord,Action {op:c.op.clone()})
+    }
+}
+
+priv fn capture_shortcut(mut v:ui.View<Action>) {
+    for ch in allowed_chords().chars() {
+        let key=std.text.from_scalar(ch)
+        shortcut_key(mut v,key,Action {op:"assign",text:key.clone()})
+    }
+}
+
+priv fn display_chord(chord:str) -> str {
+    let shifted=chord!=std.text.ascii_lower_str(chord)
+    let key=std.text.from_scalar(std.text.upper_char(std.text.decode_char(chord,0).c))
+    if shifted {"Ctrl + Shift + $key"} else {"Ctrl + $key"}
+}
+
+priv fn binding_rows(settings:LinuxSettings) -> Vec<SettingRow> {
+    let rows:Vec<SettingRow> =[
+        SettingRow {kind:"section",title:"Commands"},
+        SettingRow {kind:"reset",key:"resetKeys",title:"Custom shortcuts",label:"Restore Defaults",enabled:!settings.prefs.bindings.is_empty()},
+        SettingRow {kind:"note",title:"Select a shortcut, then press Ctrl with a letter or digit. Add Shift for letters. Escape cancels."}
+    ]
+    for c in commands(settings.prefs) {
+        if c.op=="settings" {rows.push(SettingRow {kind:"section",title:"FullBleed"})}
+        if c.op=="write" {rows.push(SettingRow {kind:"section",title:"View"})}
+        rows.push(SettingRow {kind:"bind",title:c.title.clone(),key:c.op.clone(),
+            label:if settings.recording==c.op {"Press Ctrl + …"} else {display_chord(c.chord)}})
+    }
+    move rows
+}
+
+test "Linux shortcuts preserve editing keys, reject duplicate chords and permit reassignment" {
+    let p=LinuxPreferences {}
+    assert shortcut_error(commands(p))==""
+    assert rebind(mut p,"save","c")=="Reserved for editing"
+    assert rebind(mut p,"save","o")=="Already assigned"
+    assert rebind(mut p,"save","S")==""
+    assert display_chord(commands(p)[3].chord)=="Ctrl + Shift + S"
+    assert rebind(mut p,"open","s")==""
+    assert rebind(mut p,"save","s")=="Already assigned"
+    assert p.bindings.len()==2
+    assert rebind(mut p,"open","o")=="" && rebind(mut p,"save","s")==""
+    assert p.bindings.is_empty()
+}

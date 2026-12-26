@@ -1,0 +1,241 @@
+namespace fullbleed
+
+// Shared pkg/ui controls. Each platform supplies its available rows and routes actions.
+priv fn settings_sidebar(mut v:ui.View<Action>,nav:SettingsNavigationState,t:Theme,w:f32,h:f32) {
+    fill(mut v,"side",0.0,0.0,w,h,t.panel,0.0)
+    fill(mut v,"divider",w-1.0,0.0,1.0,h,t.line,0.0)
+    let y:f32=55.0
+    let categories=settings_categories()
+    for c in categories {
+        let active=c.title==nav.page
+        v.stack(c.title,at(9.0,y,w-18.0,36.0)) {mut v =>
+            let st=v.style(ui.Style {radius:8.0,pad:ui.Insets {left:39.0,top:10.0,bottom:10.0},font:ui.Font.sized(13.0,if active {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR}),
+                color:.Some(color(if active {t.buttonText} else {t.ink})),focus_for:v.scope_id().child("page"),
+                bg:.Some(color(if active {t.button} else {t.panel})),hover_bg:if active {.None} else {.Some(color(t.hover))}})
+            v.button_box("page",c.title,.Fill,.Fill,st,Action {op:"select",text:c.title.clone()})
+            v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
+            fill(mut v,"tile",8.0,7.0,22.0,22.0,c.tint,5.5)
+            icon(mut v,"symbol",c.symbol,10.0,9.0,18.0,"#ffffff")
+        }
+        y+=38.0
+    }
+}
+
+priv fn settings_side(w:f32) -> f32 {std.num.clamp(w*0.255,176.0,228.0)}
+priv fn form_width(w:f32) -> f32 {std.num.min(740.0f32,w-settings_side(w)-44.0)}
+
+priv struct SettingRow {
+    kind:str
+    title:str=""
+    key:str=""
+    help:str=""
+    label:str=""
+    options:Vec<str> =[]
+    icons:Vec<str> =[]
+    width:u64=0
+    value:u64=0
+    enabled:bool=true
+    minimum:u64=0
+    maximum:u64=0
+    reset:u64=0
+}
+
+priv fn setting_switch(key:str,title:str,on:bool) -> SettingRow {
+    SettingRow {kind:"switch",key:key.clone(),title:title.clone(),value:if on {1} else {0}}
+}
+
+// Buttons use the whole assigned box for mouse, keyboard and accessibility.
+priv fn settings_button(mut v:ui.View<Action>,t:Theme,key:str,title:str,x:f32,y:f32,w:f32,enabled:bool,a:Action) {
+    v.stack(key,at(x,y,w,28.0)) {mut v =>
+        let main=a.op=="appearance:save" || a.op=="appearance:done"
+        let bg=if main {t.button} else {t.paper}
+        let ink=if main {t.buttonText} else {t.ink}
+        let style=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),
+            pad:ui.Insets {top:6.0,bottom:6.0},color:.Some(color(ink)),radius:7.0,border_w:1.0,border:.Some(color(if main {bg} else {t.line})),
+            bg:.Some(color(bg)),hover_bg:.Some(color(if main {t.accent} else {t.hover})),
+            pressed_bg:.Some(color(if main {t.button} else {t.selected})),
+            opacity:if enabled {1.0} else {0.5},focus_for:v.scope_id().child("action")})
+        if enabled {v.button_box("action",title,.Fill,.Fill,style,a.clone())}
+        else {
+            v.row("disabled",ui.Box {style:style,h:.Fill,align:.Center}) {mut v =>
+                v.describe(ui.DISABLED,"")
+                let text=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),color:.Some(color(ink))})
+                v.text_box("label",title,.Fill,.Hug,text)
+            }
+        }
+    }
+}
+
+// Keep the scroll extent and grouped cards on the same vertical grid.
+priv fn setting_height(item:SettingRow,w:f32) -> f32 {
+    if item.kind=="section" {return 32.0}
+    if item.kind=="note" {
+        let columns=std.num.max(1u64,((w-16.0)/6.5).to_u64())
+        return 20.0+17.0*((units(item.title)+columns-1)/columns).to_f32()
+    }
+    if item.kind=="default" {return 62.0}
+    if item.kind=="switch" {return 42.0}
+    46.0
+}
+
+priv fn setting_note(mut v:ui.View<Action>,t:Theme,item:SettingRow,w:f32) {
+    let font=ui.Font.sized(12.0,ui.FACE_REGULAR)
+    let line=""
+    let y:f32=8.0
+    for word in item.title.split(" ") {
+        let next=if line.is_empty() {word.clone()} else {"$line $word"}
+        if v.measure_text(next,font)>w-8.0 && !line.is_empty() {
+            label(mut v,"line-${y.to_u64()}",line,4.0,y,w-8.0,17.0,12.0,t.muted,ui.FACE_REGULAR)
+            y+=17.0
+            line=word.clone()
+        } else {line=move next}
+    }
+    if !line.is_empty() {label(mut v,"last",line,4.0,y,w-8.0,17.0,12.0,t.muted,ui.FACE_REGULAR)}
+}
+
+// The entire row is one keyboard and VoiceOver target. The thumb and track
+// have stable identities and never intercept the click.
+priv fn settings_toggle(mut v:ui.View<Action>,t:Theme,item:SettingRow,w:f32) {
+    let on=item.value!=0
+    let owner=v.scope_id().child("action")
+    let button=v.style(ui.Style {font:ui.Font.sized(13.0,ui.FACE_REGULAR),color:.Some(color(t.ink)),
+        pad:ui.Insets {left:15.0,right:65.0,top:13.0},
+        bg:.Some(ui.Color.clear()),hover_bg:.Some(ui.Color.clear()),pressed_bg:.Some(ui.Color.clear())})
+    v.button_box("action",item.title,.Fill,.Fill,button,Action {op:"setting",text:item.key.clone(),index:if on {0} else {1}})
+    v.describe_switch(on)
+    v.stack("switch",at(w-51.0,10.0,36.0,22.0)) {mut v =>
+        v.decorative()
+        let track=v.style(ui.Style {corners:.Capsule,focus_for:owner,bg:.Some(if on {color(t.button)} else {color(t.muted).with_alpha(0.5)})})
+        v.rect("track",ui.Box {style:track,h:.Fill})
+        let knob=v.style(ui.Style {corners:.Capsule,bg:.Some(color(if on {t.buttonText} else {"#ffffff"})),transition:.Curve(ui.motion.SNAP.enter)})
+        v.stack("thumb",at(if on {16.0} else {2.0},2.0,18.0,18.0)) {mut v =>
+            v.rect("knob",ui.Box {style:knob,h:.Fill})
+        }
+    }
+}
+
+priv fn settings_segments(mut v:ui.View<Action>,t:Theme,item:SettingRow,x:f32,width:f32) {
+    let slot=(width-4.0)/item.options.len().to_f32()
+    fill(mut v,"track",x,7.0,width,32.0,t.hover,9.0)
+    for i in 0..item.options.len() {
+        let active=i==item.value
+        let ink=if active {t.ink} else {t.muted}
+        let symbol=i<item.icons.len()
+        v.stack("segment-$i",at(x+2.0+i.to_f32()*slot,9.0,slot,28.0)) {mut v =>
+            let owner=v.scope_id().child("action")
+            let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),
+                color:.Some(color(ink)),pad:ui.Insets {top:6.0,bottom:6.0,left:if symbol {18.0} else {0.0}},
+                bg:.Some(if active {color(t.paper)} else {ui.Color.clear()}),hover_bg:.Some(color(t.selected)),
+                pressed_bg:.Some(color(t.line)),focus_for:owner,radius:7.0})
+            if item.enabled {
+                v.button_box("action",item.options[i],.Fill,.Fill,st,Action {op:"setting",text:item.key.clone(),index:i})
+                v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},item.title)
+            } else {
+                let measured=v.measure_text(item.options[i],ui.Font.sized(12.0,ui.FACE_MEDIUM))
+                label(mut v,"disabled",item.options[i],(slot-measured)/2.0,0.0,measured+2.0,28.0,12.0,t.muted,ui.FACE_MEDIUM)
+            }
+            if symbol {
+                let measured=v.measure_text(item.options[i],ui.Font.sized(12.0,ui.FACE_MEDIUM))
+                v.stack("decoration",ui.Box {h:.Fill}) {mut v =>
+                    v.decorative()
+                    icon(mut v,"glyph",item.icons[i],(slot-measured-20.0)*0.5,6.5,15.0,ink)
+                }
+            }
+        }
+    }
+}
+
+priv fn settings_ratio(mut v:ui.View<Action>,t:Theme,item:SettingRow,w:f32) {
+    label(mut v,"label",item.title,15.0,0.0,113.0,46.0,13.0,t.ink,ui.FACE_REGULAR)
+    let size=std.num.max(48.0f32,w-273.0)
+    let spec=ui.kit.SliderSpec {min:item.minimum.to_f32(),max:item.maximum.to_f32(),step:1.0,width:size}
+    v.stack("range",at(126.0,11.0,size,24.0)) {mut v =>
+        ui.kit.slider(mut v,"ratio",item.title,item.value.to_f32(),spec,if t.dark {.Dark} else {.Light},
+            |value| Action {op:"setting",text:"ratio",index:value.to_u64()})
+    }
+    label(mut v,"percent","${item.value}%",w-138.0,0.0,40.0,46.0,12.5,t.muted,ui.FACE_MEDIUM)
+    settings_button(mut v,t,"balance",item.label,w-95.0,9.0,80.0,item.value!=item.reset,
+        Action {op:"setting",text:item.key.clone(),index:item.reset})
+}
+
+priv fn settings_form(mut v:ui.View<Action>,rows:Vec<SettingRow>,t:Theme,w:f32) {
+    let y:f32=0.0
+    for i in 0..rows.len() {
+        let row=rows[i]
+        let h=setting_height(row,w)
+        if row.kind=="section" {
+            label(mut v,"title-$i",row.title,3.0,y,w-6.0,h,13.5,t.ink,ui.FACE_SEMIBOLD)
+            let height:f32=0.0
+            for j in i+1..rows.len() {
+                if rows[j].kind=="note" || rows[j].kind=="section" {break}
+                height+=setting_height(rows[j],w)
+            }
+            let group=v.style(ui.Style {bg:.Some(color(t.panel)),border:.Some(color(t.line)),border_w:1.0,radius:11.0})
+            v.stack("group-$i",at(0.0,y+h,w,height)) {mut v => v.rect("card",ui.Box {style:group,h:.Fill})}
+        } else if row.kind=="note" {
+            v.stack("note-$i",at(0.0,y,w,h)) {mut v => setting_note(mut v,t,row,w)}
+        } else {
+            if i>0 && rows[i-1].kind!="section" {fill(mut v,"line-$i",15.0,y,w-30.0,1.0,t.line,0.0)}
+            v.stack(row.key,at(0.0,y,w,h)) {mut v => settings_field(mut v,row,t,w,h)}
+        }
+        y+=h
+    }
+}
+
+priv fn appearance_card(mut v:ui.View<Action>,t:Theme,key:str,title:str,day:Theme,night:Theme,x:f32,w:f32,selected:bool,index:u64) {
+    v.stack(key,at(x,0.0,w,98.0)) {mut v =>
+        let st=v.style(ui.Style {radius:10.0,bg:.Some(color(t.panel)),hover_bg:.Some(color(t.hover)),
+            border_w:if selected {2.0} else {1.0},border:.Some(color(if selected {t.accent} else {t.line})),
+            hover_border:.Some(color(t.accent)),color:.Some(color(t.ink)),pad:ui.Insets {top:74.0,bottom:8.0},
+            font:ui.Font.aligned(12.0,if selected {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR},.Center)})
+        v.button_box("action",title,.Fill,.Fill,st,Action {op:"appearance:choose",index})
+        v.describe(if selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"Appearance")
+        v.stack("sample",ui.Box {h:.Fill}) {mut v =>
+            v.decorative()
+            let half=(w-12.0)*0.5
+            for j in 0..2 {
+                let a=if j==0 {day.clone()} else {night.clone()}
+                let dx=6.0+j.to_f32()*half
+                fill(mut v,"bg-$j",dx,6.0,half,60.0,if j==0 {a.editor} else {a.paper},4.0)
+                fill(mut v,"top-$j",dx,6.0,half,13.0,a.bar,3.0)
+                fill(mut v,"line-$j",dx,18.0,half,1.0,a.line,0.0)
+                let ink=[a.accent,a.violet,a.blue,a.green]
+                let fractions=[0.74f32,0.55f32,0.92f32,0.63f32]
+                for k in 0..4 {
+                    let c=if j==0 || k==0 {ink[k]} else {a.muted}
+                    fill(mut v,"text-$j-$k",dx+6.0,25.0+9.0*k.to_f32(),(half-12.0)*fractions[k],if k==0 {4.0} else {3.0},c,1.5)
+                }
+            }
+            let lights=["#ff6058","#ffbd44","#28c840"]
+            for i in 0..3 {fill(mut v,"light-$i",11.0+6.0*i.to_f32(),10.0,4.0,4.0,lights[i],2.0)}
+            fill(mut v,"rule",w/2.0,19.0,1.0,47.0,day.line,0.0)
+        }
+    }
+}
+
+priv fn appearance_sample(mut v:ui.View<Action>,a:Theme,w:f32) {
+    let mid=w*0.5
+    fill(mut v,"editor",0.0,0.0,mid,104.0,a.editor,6.0)
+    fill(mut v,"page",mid,0.0,mid,104.0,a.paper,6.0)
+    fill(mut v,"header",0.0,0.0,w,28.0,a.bar,5.0)
+    fill(mut v,"rule",0.0,27.0,w,1.0,a.line,0.0)
+    fill(mut v,"divider",mid,28.0,1.0,76.0,a.line,0.0)
+    label(mut v,"file","Field Notes.md",12.0,0.0,mid-20.0,28.0,12.0,a.muted,ui.FACE_MEDIUM)
+    fill(mut v,"editButton",w-62.0,4.0,49.0,20.0,a.button,5.0)
+    label(mut v,"edit","Edit",w-48.0,4.0,34.0,20.0,12.0,a.buttonText,ui.FACE_MEDIUM)
+    fill(mut v,"row",0.0,34.0,mid,22.0,a.selected,0.0)
+    label(mut v,"title","# Morning light",12.0,34.0,mid-24.0,22.0,13.0,a.accent,ui.FACE_MEDIUM)
+    let words=["const ","sky = ","'rose'","paint","(sky, ","42",")"]
+    let inks=[a.violet.clone(),a.ink.clone(),a.green.clone(),a.blue.clone(),a.ink.clone(),a.gold.clone(),a.ink.clone()]
+    let x:f32=12.0
+    for j in 0..words.len() {
+        if j==3 {x=12.0}
+        let width=v.measure_text(words[j],ui.Font.sized(12.0,ui.FACE_MEDIUM))
+        label(mut v,"token-$j",words[j],x,if j<3 {59.0} else {78.0},width+5.0,20.0,12.0,inks[j],ui.FACE_MEDIUM)
+        x+=width
+    }
+    let heading_size:f32=if mid<174.0 {15.0} else {18.0}
+    label(mut v,"heading","Morning light",mid+14.0,33.0,mid-26.0,30.0,heading_size,a.ink,ui.FACE_BOLD)
+    fill(mut v,"snippet",mid+14.0,66.0,mid-28.0,28.0,a.code,5.0)
+    label(mut v,"example","paint(sky, 42)",mid+23.0,66.0,mid-44.0,28.0,12.0,a.ink,ui.FACE_MEDIUM)
+}
