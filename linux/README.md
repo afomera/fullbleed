@@ -30,6 +30,8 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 - Start a line with `/` in Source or Visual. Try `/note`, `/code`, `/table` or `/frontmatter`. Choose table dimensions with the pointer or arrow keys and Return. **Settings → Editor** lets you turn slash commands off.
 - Use **Ctrl+B** for bold, **Ctrl+I** for italics, **Ctrl+Shift+X** for strikethrough, **Ctrl+K** for links and **Ctrl+Shift+L** to wrap a selection in a code block with a searchable language picker.
 - Edit formatted text in Visual. Lists and tasks continue on Return. Toggle a checkbox to change the source. Use **Aa** for common Markdown formatting. The download-shaped button saves the file.
+- Double-click a word to select it. Use **Ctrl+Left/Right** to move by word, **Ctrl+Home/End** to jump to the document edges and **Page Up/Down** to move by a screen. Hold **Shift** to extend the selection.
+- Turn off wrapping in **Settings → Editor** to scroll horizontally in Source using Shift and the mouse wheel.
 - In Visual or Preview, click a code block's language button and type to filter the list. Selecting a language changes the opening fence. Highlighting uses the same Blood grammar engine and 206-language catalog as macOS. Blocks over 250,000 bytes skip highlighting.
 - In Visual, click a table cell to edit it. Use Tab and Shift+Tab to move between cells and Return for a line break. Typing a pipe escapes it. Missing cells in short rows get their delimiters on the first edit. **Ctrl+Shift+M** aligns the pipes in the current table. Enable automatic alignment in **Settings → Editor** to do this when leaving an edited table.
 - Use `/properties` to add or jump to YAML frontmatter. Expand **Properties** in Visual or Preview to inspect nested fields. Choose **Edit YAML** in Visual, then **Done** when you finish.
@@ -76,6 +78,8 @@ make linux-smoke
 ```
 
 The smoke test launches a disposable document on a private Xvfb display with isolated settings. It exercises the start screen, folder customization, Settings, Visual heading edits, source editing, Find, formatting shortcuts, task toggling, undo, saving, tab reopening, resizing, an external edit and CLI/MCP access to an unsaved draft. When Zenity is available it also tests cancelling Open and saving a copy through the GTK dialog. Screenshots land in `.build/linux/`.
+
+The smoke suite also opens disposable copies of every Markdown file in `examples/` and a Unicode document with CRLF endings. It switches views, appends text via the CLI, saves using the keyboard, undoes and saves again. Both saves are compared byte for byte. Run `sh linux/roundtrip.sh` to repeat just this check against an existing build.
 
 With Docker, run `make linux-docker` from macOS or Linux to build and run both checks in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
 

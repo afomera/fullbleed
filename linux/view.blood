@@ -72,7 +72,9 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         if press || (s.dragging && e.kind is .Move) {
             let row=std.num.min(s.rows.len()-1,top+(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64())
             let col=(std.num.max(0.0f32,e.x-source_inset(s))/std.num.max(cell,1.0f32)+0.5).to_u64()
-            return .Send(Action {op:if press && !e.mods.shift {"place"} else {"extend"},index:row,target:col})
+            let op=if e.kind is .Down {button:.Left,clicks:2} {"sourceWord"}
+                else if press && !e.mods.shift {"place"} else {"extend"}
+            return .Send(Action {op,index:row,target:col})
         }
         .Pass
     })

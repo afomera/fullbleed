@@ -15,23 +15,28 @@ priv fn visual_return(layout:VisualState,line:VisualLine,pos:u64) -> u64 {
     if pos==visual_end(layout,line) {line.end} else {pos}
 }
 
-priv fn visual_word_byte(c:u8) -> bool {
-    c>=128 || c==95 || c>=48 && c<=57 || c>=65 && c<=90 || c>=97 && c<=122
-}
-
 // Stay inside the span, so replacing a selected link label or emphasized
 // word keeps its syntax. Walk by graphemes to retain combining characters.
 priv fn visual_word(layout:VisualState,line:VisualLine,text:str,pos:u64) -> ui.doc.Selection {
     for i in line.first..line.last {
         let part=layout.spans[i]
         if pos<part.start || pos>part.end {continue}
-        let left=pos
-        let right=pos
-        while left>part.start && visual_word_byte(text.byte(left-1)) {left=text.prev_grapheme(left)}
-        while right<part.end && visual_word_byte(text.byte(right)) {right=text.next_grapheme(right)}
-        if left<right {return ui.doc.Selection {anchor:left,caret:right}}
+        let selection=editor_word(text,pos,part.start,part.end)
+        if selection.anchor<selection.caret {return selection}
     }
     ui.doc.Selection {anchor:pos,caret:pos}
+}
+
+priv fn visual_word_edge(layout:VisualState,text:str,pos:u64,right:bool) -> u64 {
+    let line=layout.lines[visual_at(layout,pos)]
+    if line.picture==std.u64.MAX {
+        for i in line.first..line.last {
+            let part=layout.spans[if right {i} else {line.last-1-(i-line.first)}]
+            if right && pos>=part.end || !right && pos<=part.start {continue}
+            return word_edge(text,pos,part.start,part.end,right,true)
+        }
+    }
+    visual_step(layout,text,pos,right)
 }
 
 priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui.WindowHost} {
@@ -164,6 +169,20 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         let next=visual_return(s.visual,line,pos)
         select_to(mut s.d,next,false)
         return false
+    } else if op=="docStart" || op=="docEnd" {
+        let lines=s.visual.lines
+        let next=if op=="docStart" {visual_begin(s.visual,lines[0])} else {visual_end(s.visual,lines[lines.len()-1])}
+        select_to(mut s.d,next,extend)
+    } else if op=="wordLeft" || op=="wordRight" {
+        let next=visual_word_edge(s.visual,s.d.doc.text(),pos,op=="wordRight")
+        select_to(mut s.d,next,extend)
+    } else if op=="pageUp" || op=="pageDown" {
+        let x=visual_x(s,win,line,pos)
+        let distance=std.num.max(line.height,s.visual.height-40.0)
+        let y=if op=="pageUp" {line.y-distance} else {line.y+distance}
+        let next=visual_target(s,x,y)
+        s.visual.virtual_cell=s.visual.lines[next].cell
+        select_to(mut s.d,visual_hit(s,win,s.visual.lines[next],x),extend)
     } else if op=="home" {select_to(mut s.d,visual_begin(s.visual,line),extend)}
     else if op=="end" {select_to(mut s.d,visual_end(s.visual,line),extend)}
     else if op=="up" || op=="down" {

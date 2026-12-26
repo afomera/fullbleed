@@ -41,6 +41,9 @@ test "Linux Visual arrow motion skips formatting and respects Unicode" {
     assert visual_step(view,text,8,true)==11
     assert visual_step(view,text,11,false)==10
     assert visual_step(view,text,10,false)==4
+    assert visual_word_edge(view,text,8,true)==13
+    assert visual_word_edge(view,text,13,false)==11
+    assert visual_word_edge(view,text,10,false)==4
     let word=visual_word(view,view.lines[0],text,12)
     assert text[word.anchor..word.caret]=="ok"
     let last=view.lines[0]

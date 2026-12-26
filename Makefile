@@ -167,13 +167,14 @@ linux-test: linux-stage
 
 linux-smoke: linux
 	sh linux/smoke.sh
+	sh linux/roundtrip.sh
 
 linux-docker: $(GRAMMAR)
 	docker build -t fullbleed-linux:dev -f linux/Dockerfile linux
 	mkdir -p .build/linux
 	docker run --rm -v "$(CURDIR)/Makefile:/work/Makefile:ro" \
 		-v "$(CURDIR)/blood:/work/blood:ro" -v "$(CURDIR)/linux:/work/linux:ro" \
-		-v "$(CURDIR)/icons:/work/icons:ro" \
+		-v "$(CURDIR)/icons:/work/icons:ro" -v "$(CURDIR)/examples:/work/examples:ro" \
 		-v "$(CURDIR)/themes:/work/themes:ro" -v "$(CURDIR)/site/themes:/work/site/themes:ro" \
 		-v "$(CURDIR)/site/assets/app.png:/work/site/assets/app.png:ro" -v "$(CURDIR)/.build/linux:/work/.build/linux" \
 		fullbleed-linux:dev make linux-test linux-smoke

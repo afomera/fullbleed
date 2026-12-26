@@ -46,6 +46,7 @@ priv struct Linux {
     words:u64=0
     top:u64=0
     cols:u64=0
+    page_rows:u64=1
     row_limit:u64=0
     longest:u64=0
     dragging:bool=false
@@ -83,6 +84,7 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
         s.words=word_count(s.d.doc.text())
     }
     let count=capacity(if s.detached=="write" {s.pane_h} else {source_height(s,h-content_top(s)-42.0)})
+    s.page_rows=std.num.max(1u64,count-1)
     if reveal {
         let i=row_at(s.rows,s.d.sel.caret)
         if s.top>i {s.top=i}
@@ -220,11 +222,16 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     else if op=="scrollUp" {s.top-=std.num.min(s.top,a.index)}
     else if op=="scrollRight" {s.d.source_left+=std.num.min(s.longest,a.index)}
     else if op=="scrollLeft" {s.d.source_left-=std.num.min(s.d.source_left,a.index)}
-    else if op=="place" || op=="extend" {
+    else if op=="place" || op=="extend" || op=="sourceWord" {
         let r=source_view_row(s,s.rows[std.num.min(a.index,s.rows.len()-1)])
         let pos=offset(s.d.doc.text(),r,a.target)
-        select_to(mut s.d,pos,op=="extend")
-        s.dragging=true
+        if op=="sourceWord" {
+            s.d.sel=editor_word(s.d.doc.text(),pos,0,s.d.doc.len())
+            s.dragging=false
+        } else {
+            select_to(mut s.d,pos,op=="extend")
+            s.dragging=true
+        }
     } else if op=="release" {s.dragging=false}
     else if (op=="enter" || op=="insert") && linux_markdown_key(mut s,a) {return true}
     else if op=="insert" {insert(mut s.d,a.text)}
@@ -241,7 +248,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         let start=std.num.min(s.d.sel.anchor,s.d.sel.caret)
         let end=std.num.max(s.d.sel.anchor,s.d.sel.caret)
         if start<end && win.clipboard_write(s.d.doc.text()[start..end]) && op=="cut" {insert(mut s.d,"")}
-    } else {navigate(mut s.d,s.rows,op,a.index!=0)}
+    } else {navigate(mut s.d,s.rows,op,a.index!=0,s.page_rows)}
     if op=="write" || op=="visual" || op=="edit" || op=="flipEditor" || op=="split" || op=="read" {
         s.settings.prefs.initial=if s.mode=="visual" {"write"} else {s.mode.clone()}
         s.settings.prefs.editor=s.editor.clone()

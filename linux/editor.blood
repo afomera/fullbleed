@@ -115,11 +115,37 @@ priv fn select_to(mut d:Draft,pos:u64,extend:bool) {
     if !extend {d.sel.anchor=pos}
 }
 
-priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool) {
+// Bound a word jump to a visible span in Visual and to the document in
+// Source. Never split a grapheme (including a combining mark or ZWJ).
+priv fn word_edge(text:str,pos:u64,start:u64,end:u64,right:bool,skip:bool) -> u64 {
+    let at=std.num.clamp(pos,start,end)
+    if right {
+        while skip && at<end && !editor_word_byte(text.byte(at)) {at=text.next_grapheme(at)}
+        while at<end && editor_word_byte(text.byte(at)) {at=text.next_grapheme(at)}
+    } else {
+        while skip && at>start && !editor_word_byte(text.byte(at-1)) {at=text.prev_grapheme(at)}
+        while at>start && editor_word_byte(text.byte(at-1)) {at=text.prev_grapheme(at)}
+    }
+    at
+}
+
+priv fn editor_word_byte(c:u8) -> bool {
+    c>=128 || c==95 || c>=48 && c<=57 || c>=65 && c<=90 || c>=97 && c<=122
+}
+
+priv fn editor_word(text:str,pos:u64,start:u64,end:u64) -> ui.doc.Selection {
+    ui.doc.Selection {anchor:word_edge(text,pos,start,end,false,false),caret:word_edge(text,pos,start,end,true,false)}
+}
+
+priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool,page:u64) {
     let pos=d.sel.caret
     let i=row_at(rows,pos)
     let row=rows[i]
-    if op=="left" {
+    if op=="docStart" {pos=0}
+    else if op=="docEnd" {pos=d.doc.len()}
+    else if op=="wordLeft" || op=="wordRight" {
+        pos=word_edge(d.doc.text(),pos,0,d.doc.len(),op=="wordRight",true)
+    } else if op=="left" {
         if !extend && d.sel.anchor!=pos {pos=std.num.min(d.sel.anchor,pos)}
         else if pos>0 {pos=d.doc.text().prev_grapheme(pos)}
     } else if op=="right" {
@@ -129,6 +155,8 @@ priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool) {
     else if op=="end" {pos=row.end}
     else {
         let col=column(d.doc.text(),row,pos)
+        if op=="pageUp" {pos=if page>i {0} else {offset(d.doc.text(),rows[i-page],col)}}
+        if op=="pageDown" {pos=if i+page>=rows.len() {d.doc.len()} else {offset(d.doc.text(),rows[i+page],col)}}
         if op=="up" {pos=if i==0 {0} else {offset(d.doc.text(),rows[i-1],col)}}
         if op=="down" {pos=if i+1==rows.len() {d.doc.len()} else {offset(d.doc.text(),rows[i+1],col)}}
     }
@@ -145,7 +173,14 @@ priv fn key_action(key:ui.KeyIn,mods:ui.Mods) -> ui.Reply<Action> {
                 else if c=='v' {"paste"} else {return .Pass}
             return .Send(Action {op})
         }
-        return .Pass
+        let jump=match key {
+            .Left => "wordLeft"
+            .Right => "wordRight"
+            .Home => "docStart"
+            .End => "docEnd"
+            _ => return .Pass
+        }
+        return .Send(Action {op:jump,index:if mods.shift {1} else {0}})
     }
     let op=match key {
         .Enter => "enter"
@@ -159,6 +194,8 @@ priv fn key_action(key:ui.KeyIn,mods:ui.Mods) -> ui.Reply<Action> {
         .Right => "right"
         .Home => "home"
         .End => "end"
+        .PageUp => "pageUp"
+        .PageDown => "pageDown"
         _ => return .Pass
     }
     .Send(Action {op,index:if mods.shift {1} else {0}})
@@ -250,4 +287,24 @@ test "Linux Source keeps wrapping enabled by default and reveals a long line car
         refresh(mut s,320.0,400.0,false)
         assert s.rows.len()>2 && s.d.doc.text()==text && !s.d.dirty
     }
+}
+
+test "Word selection, page jumps and document bounds use grapheme positions" {
+    let d=draft("nav.md","café now\nsecond\nthird",false)
+    let rows=wrap_source(d.doc.text(),32)
+    let word=editor_word(d.doc.text(),3,0,d.doc.len())
+    assert word.anchor==0 && word.caret==5
+    navigate(mut d,rows,"wordRight",true,2)
+    assert d.sel.anchor==0 && d.sel.caret==5
+    navigate(mut d,rows,"wordRight",false,2)
+    assert d.sel.caret==9
+    navigate(mut d,rows,"wordLeft",false,2)
+    assert d.sel.caret==6
+    navigate(mut d,rows,"docStart",false,2)
+    navigate(mut d,rows,"pageDown",true,2)
+    assert d.sel.anchor==0 && d.sel.caret==17
+    navigate(mut d,rows,"docEnd",false,2)
+    assert d.sel.caret==d.doc.len()
+    navigate(mut d,rows,"pageUp",false,3)
+    assert d.sel.caret==0
 }
