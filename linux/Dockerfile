@@ -21,5 +21,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends liblzma-dev && 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libcurl4-openssl-dev libgdk-pixbuf-2.0-dev webp-pixbuf-loader librsvg2-common zenity dbus-x11 weasyprint \
     && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgtk-4-1 wayland-protocols libwayland-bin libatk-bridge2.0-dev at-spi2-core python3-pyatspi \
+    weston gir1.2-gtk-4.0 x11-xserver-utils fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/blood:$PATH
 WORKDIR /work

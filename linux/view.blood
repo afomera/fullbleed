@@ -40,7 +40,9 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             fill(mut v,"sel$i",source_inset(s)+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
         }
         source_spans(mut v,s,t,r,y,cell)
-        if active && a==b && b>=r.start && b<=r.end && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && s.tool!="export" && s.tool!="print" && !s.syntax.menu.open {
+        if active && !s.composition.text.is_empty() {
+            composition_mark(mut v,s.composition,t,source_inset(s)+cell*column(text,r,s.d.sel.caret).to_f32(),y,w)
+        } else if active && a==b && b>=r.start && b<=r.end && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && s.tool!="export" && s.tool!="print" && !s.syntax.menu.open {
             fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
@@ -57,6 +59,8 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     v.end(move area)
     v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
         if e.kind is .Key {key:k,repeat:_} {return key_action(k,e.mods)}
+        if e.kind is .Composing {text:value,caret:at} {return .Send(Action {op:"preedit",text:value.clone(),index:at})}
+        if e.kind is .Blur && !s.composition.text.is_empty() {return .Send(Action {op:"preedit"})}
         if e.kind is .Text {text:value} {return .Send(Action {op:"insert",text:value.clone()})}
         if e.kind is .Wheel {dx:dx,dy:dy,precise:_} {
             if !s.settings.prefs.wrap && (dx!=0.0 || e.mods.shift) {
@@ -121,7 +125,6 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
 priv fn draw(s:Linux,mut v:ui.View<Action>) {
     if !s.theme_link.items.is_empty() {draw_theme_link(s,mut v);return}
     let t=s.palette
-    if s.settings.open {draw_settings(s,mut v);return}
     let w=v.width()
     let h=v.height()
     if s.starting {

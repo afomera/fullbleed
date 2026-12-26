@@ -12,7 +12,8 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"save",title:"Save",chord:"s"},
         LinuxCommand {op:"saveAs",title:"Save as…",chord:"S"},
         LinuxCommand {op:"export",title:"Export HTML…",chord:"E"},
-        LinuxCommand {op:"print",title:"Save as PDF…",chord:"p"},
+        LinuxCommand {op:"print",title:"Print…",chord:"p"},
+        LinuxCommand {op:"savePDF",title:"Save as PDF…",chord:"Y"},
         LinuxCommand {op:"new",title:"New document",chord:"n"},
         LinuxCommand {op:"newTab",title:"New tab",chord:"t"},
         LinuxCommand {op:"close",title:"Close tab",chord:"w"},
@@ -48,9 +49,28 @@ priv fn allowed_chords() -> str {"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRST
 
 priv fn commands(p:LinuxPreferences) -> Vec<LinuxCommand> {
     let list=default_commands()
-    for c in mut list {
+    if p.bindings.is_empty() {return move list}
+    let used="acvxyzZ"
+    let pdf=list.len()
+    for i in 0..list.len() {
+        let prefix="${list[i].op}="
+        let custom=false
         for item in p.bindings {
-            if item.starts_with("${c.op}=") {c.chord=item[c.op.len()+1..item.len()].clone();break}
+            if item.starts_with(prefix) {
+                list[i].chord=item[prefix.len()..item.len()].clone()
+                custom=true
+                break
+            }
+        }
+        if list[i].op=="savePDF" && !custom {pdf=i}
+        else {used.push(list[i].chord)}
+    }
+    // An existing user may already have assigned Ctrl+Shift+Y. Give the new
+    // PDF action a free chord so loading preferences preserves their bindings.
+    if pdf<list.len() && used.contains(list[pdf].chord) {
+        for ch in allowed_chords().chars() {
+            let key=std.text.from_scalar(ch)
+            if !used.contains(key) {list[pdf].chord=key.clone();break}
         }
     }
     move list
@@ -86,12 +106,11 @@ priv fn shortcut_key(mut v:ui.View<Action>,chord:str,a:Action) {
 }
 
 priv fn settings_shortcuts(mut v:ui.View<Action>,s:Linux) {
-    if !s.settings.open && !s.starting {
+    if !s.starting {
         v.key(.Tab,ui.Mods {cmd:true},Action {op:"nextTab"})
         v.key(.Tab,ui.Mods {cmd:true,shift:true},Action {op:"prevTab"})
     }
     for c in commands(s.settings.prefs) {
-        if s.settings.open && c.op!="settings" {continue}
         if s.starting && c.op!="settings" && c.op!="open" && c.op!="openFolder" && c.op!="new" && c.op!="newTab" && c.op!="quit" {continue}
         let action=if c.op.starts_with("mark:") {Action {op:"mark",text:c.op[5..c.op.len()].clone()}} else {Action {op:c.op.clone()}}
         shortcut_key(mut v,c.chord,action)
@@ -156,4 +175,13 @@ test "Linux shortcut search filters commands independent of case" {
     assert rows[rows.len()-1].key=="formatTable"
     let empty=binding_rows(LinuxSettings {filter:"no-such-command"})
     assert empty[empty.len()-1].title=="No matching commands."
+}
+
+test "Print and PDF export coexist with redo and older shortcut overrides" {
+    assert key_action(.Char {ch:'y'},ui.Mods {cmd:true,shift:true}) is .Pass
+    let p=LinuxPreferences {bindings:["save=Y"]}
+    assert shortcut_error(commands(p))==""
+    assert commands(p)[3].chord=="Y"
+    assert rebind(mut p,"savePDF","Y")=="Already assigned"
+    assert rebind(mut p,"savePDF","y")=="Reserved for editing"
 }

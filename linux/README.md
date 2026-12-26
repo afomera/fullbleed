@@ -6,7 +6,9 @@ This is a development build. Use a copy of your notes while testing.
 
 Install Blood 0.0.23, Git, Cargo and Python 3 with lzma support on the build host. The build generates grammar tables and packs the language icons. The editor, CLI and MCP server run from the same Blood executable.
 
-For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, liblzma, GdkPixbuf, GLib/GIO and libcurl. Install the SVG and WebP pixbuf loaders for diagrams, equations and WebP images. On Debian these are `librsvg2-common` and `webp-pixbuf-loader`. Install `libglib2.0-bin` for desktop links and file associations, and optionally `weasyprint` for PDF export. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver. Run these commands from the repository root.
+For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, liblzma, GdkPixbuf, GLib/GIO, libcurl, ATK and its AT-SPI bridge. The build uses `wayland-scanner` and `wayland-protocols` to generate the text input bindings. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver.
+
+On Debian, install `librsvg2-common` and `webp-pixbuf-loader` for diagrams, equations and WebP images, `libglib2.0-bin` for desktop links and file associations, and `fonts-noto-cjk` for Chinese, Japanese and Korean glyphs. PDF export and printing require WeasyPrint. The native print dialog also requires GTK 4.14 or newer. Run these commands from the repository root.
 
 ```sh
 make linux
@@ -47,15 +49,21 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 
 - **Ctrl+Shift+R** swaps panes. **Ctrl+Shift+P** opens Preview in a separate window and **Ctrl+Shift+W** detaches the editor. Close the second window or use **Ctrl+Shift+D** to dock again. Synchronized scrolling follows the relative position in both panes.
 - **Ctrl+=**, **Ctrl+-** and **Ctrl+0** enlarge, shrink and reset both windows’ content. Zoom ranges from 80% to 150% and persists across launches.
-- **Ctrl+Shift+E** exports HTML. **Ctrl+P** saves a PDF through WeasyPrint. Open that file in your PDF viewer to print it. Export uses the current document and cached images. Unavailable images fall back to their descriptions or links.
+- **Ctrl+P** opens the GTK print dialog. **Ctrl+Shift+Y** saves a PDF directly and also works on older GTK installations. **Ctrl+Shift+E** exports HTML. All three use the current draft, including unsaved edits, and cached images. Unavailable images fall back to their descriptions or links.
 
 ## Settings
 
-Press **Ctrl+,** or click **Settings** under Locations. Choose the initial view and editor, toggle statistics and line numbers, adjust wrapping and pane layout or rebind shortcuts. Use **Ctrl+F** in **Shortcuts** to filter commands. Press Escape to return to the editor.
+Press **Ctrl+,** or click **Settings** under Locations to open a separate, resizable window. You can keep editing and see changes in both panes while Settings is open. Use **Ctrl+1** through **Ctrl+5** in Settings to switch sections. Choose the initial view and editor, toggle statistics and line numbers, adjust wrapping and pane layout or rebind shortcuts. Use **Ctrl+F** in **Shortcuts** to filter commands. **Ctrl+W** in Settings closes just that window.
 
 **Appearance** includes Light, Dark and 48 gallery themes. Choose **System** to pair any light and dark themes. FullBleed follows the desktop appearance through the settings portal with a GSettings fallback. Theme links from the gallery ask before applying a theme or family. To build your own, choose a theme and adjust the swatches or hex values. Check the live preview and **Check contrast** for the 34 solid-color pairs. Name and save a new copy to keep the original.
 
 Preferences, saved locations, folder styles and Recents live in `$XDG_CONFIG_HOME/fullbleed` (normally `~/.config/fullbleed`). To add a theme, put a FullBleed theme JSON file in the `themes` subdirectory, then click **Reload** in Appearance.
+
+## Input and accessibility
+
+On Wayland, compositors supporting `text-input-v3` can display their input method candidates at the caret. In Source and Visual, composing text is underlined and stays outside the draft until committed. Undo removes a committed phrase in one step. Surrounding-text reconversion is not supported. On X11, dead keys and Compose sequences work, but there is no direct IBus or Fcitx integration.
+
+With desktop accessibility enabled, AT-SPI clients can read the active document as Markdown in any view, follow text and selection changes, move the caret in the editor, and invoke actions for navigation, Find and Settings. Settings exposes section names, values and toggle actions. Individual rendered elements and controls do not yet have a full accessibility tree.
 
 ## CLI and MCP
 
@@ -75,13 +83,16 @@ Run `fullbleed mcp` for a read-only stdio server. Editing requires both `fullble
 ```sh
 make linux-test
 make linux-smoke
+make linux-desktop-smoke
 ```
 
 The smoke test launches a disposable document on a private Xvfb display with isolated settings. It exercises the start screen, folder customization, Settings, Visual heading edits, source editing, Find, formatting shortcuts, task toggling, undo, saving, tab reopening, resizing, an external edit and CLI/MCP access to an unsaved draft. When Zenity is available it also tests cancelling Open and saving a copy through the GTK dialog. Screenshots land in `.build/linux/`.
 
 The smoke suite also opens disposable copies of every Markdown file in `examples/` and a Unicode document with CRLF endings. It switches views, appends text via the CLI, saves using the keyboard, undoes and saves again. Both saves are compared byte for byte. Run `sh linux/roundtrip.sh` to repeat just this check against an existing build.
 
-With Docker, run `make linux-docker` from macOS or Linux to build and run both checks in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
+The desktop suite checks GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks. To also test Japanese composition in headless Sway, install Sway and wtype, then run `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` as a non-root user.
+
+With Docker, run `make linux-docker` from macOS or Linux to build and run all three targets in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
 
 ## Scope
 
@@ -89,6 +100,6 @@ The Linux window uses Blood’s `pkg/ui` and `ui.doc` undo history. It shares th
 
 Images use GdkPixbuf for static PNG, JPEG, GIF, BMP and WebP frames, subject to installed loaders. The native adapter runs downloads and decoding on workers. Blood manages image state and rendering. The current limits are 24 MiB per input, 80 sources and 96 MiB of decoded image data per active document.
 
-The desktop supplies window controls. Settings open inside the main window. Linux uses a PDF export workflow instead of the macOS print sheet. Automated window tests cover X11. Wayland startup and rendering have been smoke-tested under Weston. Native file drops on Wayland, input methods, assistive technology, font metrics across desktops, hardware GPU drivers and large-document performance still need broader testing.
+The desktop supplies window controls. Wayland compositors without server-side decorations may show an undecorated window. Physical printers, screen-reader workflows, hardware GPU drivers and large-document performance still need broader testing.
 
 Blood 0.0.23 rejects the Linux UI backend's ELF assembly when compiled as an external dependency. `stage.sh` assembles a local workspace under `.build/linux/native` from packages verified against `blood/package.lock`. It applies the Linux input and zoom patch only to this staged copy and omits upstream tests requiring the separate verify package. The original sources and the global package cache stay unchanged.

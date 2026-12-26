@@ -54,6 +54,7 @@ priv fn take_live(mut s:Linux) -> LinuxTab {
 }
 
 priv fn set_live(mut s:Linux,move tab:LinuxTab) {
+    s.composition=Composition {}
     s.tabs.id=tab.id
     s.d=move tab.d
     s.mode=move tab.mode

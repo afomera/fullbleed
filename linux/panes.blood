@@ -23,7 +23,7 @@ priv fn source_height(s:Linux,h:f32) -> f32 {
 // Mirror the scroll target (not the animated position), and remember the
 // resulting pair to keep rounding in the source's row grid from feeding back.
 priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
-    if (s.panes.jump==std.u64.MAX && (!s.settings.prefs.sync || (s.mode!="split" && s.detached.is_empty()))) || s.settings.open || s.confirm {
+    if (s.panes.jump==std.u64.MAX && (!s.settings.prefs.sync || (s.mode!="split" && s.detached.is_empty()))) || s.confirm {
         s.panes.tracking=false
         return
     }
@@ -58,7 +58,7 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
 }
 
 priv fn pane_pointer(s:Linux,scene:ui.Scene<Action>,mut win:ui.Window) needs {ui.WindowHost} {
-    if s.mode!="split" || s.settings.open {return}
+    if s.mode!="split" {return}
     let id=scene.hovered()
     if s.resizing || id==ui.key("main").child("divider").child("handle") {
         let _=win.set_cursor(if s.settings.prefs.vertical {.ResizeNS} else {.ResizeEW})

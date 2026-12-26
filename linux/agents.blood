@@ -115,7 +115,7 @@ priv fn linux_agent_request(mut s:Linux,req:std.json.Value) -> str needs {std.sy
         }
         return std.json.encode(AgentReply {active:s.tabs.id+1,tabs:move tabs})
     }
-    if s.confirm || s.settings.open || s.syntax.menu.open || !s.popup.kind.is_empty() || s.tool!="" {
+    if s.confirm || s.syntax.menu.open || !s.popup.kind.is_empty() || s.tool!="" {
         return problem("Editor busy. Try again.")
     }
     if op=="new" {new_note(mut s,!s.starting);s.starting=false}

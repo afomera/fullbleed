@@ -32,6 +32,8 @@ priv struct LinuxSettings {
     gallery_offset:u64=0
     dir:str=""
     open:bool=false
+    raise_window:bool=false
+    pending:Vec<Action> =[]
     nav:SettingsNavigationState=SettingsNavigationState {}
     prefs:LinuxPreferences=LinuxPreferences {}
     library:Vec<Theme> =[]
@@ -140,12 +142,17 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
         if old!=s.settings.prefs.scale {save_settings(mut s)}
         return true
     }
-    if a.op=="settings" {
+    if a.op=="settings" && s.settings.open {
+        s.settings.raise_window=true
+        return true
+    }
+    if a.op=="settings" || a.op=="closeSettings" {
         s.settings.filter=""
         s.settings.focus_filter=false
         s.settings.recording=""
         s.settings.warning=""
-        if !s.confirm {s.settings.open=!s.settings.open}
+        s.settings.open=a.op=="settings" && !s.confirm
+        s.settings.raise_window=false
         s.resizing=false
         s.dragging=false
         return true
@@ -155,7 +162,6 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
     if a.op=="filterCommands" {s.settings.filter=a.text.clone();return true}
     if a.op=="focusCommands" {s.settings.focus_filter=true;return true}
     if linux_theme_action(mut s,a) {return true}
-    if a.op=="quit" {s.settings.open=false;s.settings.recording="";return true}
     if a.op=="select" || a.op=="back" || a.op=="forward" {
         s.settings.filter=""
         s.settings.focus_filter=false

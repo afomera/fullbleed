@@ -81,7 +81,7 @@ priv fn format_current_table(mut s:Linux) {
 }
 
 priv fn format_on_exit(mut s:Linux,op:str,previous:u64) -> bool {
-    if !s.settings.prefs.align_tables || s.tabs.switched || s.settings.open || s.confirm {return false}
+    if !s.settings.prefs.align_tables || s.tabs.switched || s.confirm {return false}
     if s.mode=="read" && s.detached!="write" {return false}
     let changed=s.d.doc.rev()!=previous
     let line=s.rows[row_at(s.rows,s.d.sel.caret)].line

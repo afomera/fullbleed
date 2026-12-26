@@ -15,7 +15,7 @@ cmp blood/package.lock "$root/fetch/package.lock"
 
 rm -f "$workspace"/app/*.blood
 cp "$@" linux/*.blood "$workspace/app/"
-cp linux/images.c linux/appearance.c "$workspace/app/"
+cp linux/images.c linux/appearance.c linux/print.c linux/accessibility.c "$workspace/app/"
 cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
 python3 linux/badges.py > "$workspace/app/badge_art.blood"
@@ -25,7 +25,7 @@ python3 linux/badges.py > "$workspace/app/badge_art.blood"
     printf '"}\n'
 } > "$workspace/app/launch_art.blood"
 cd "$workspace"
-pixbuf=$(pkg-config --cflags-only-I gdk-pixbuf-2.0 gio-2.0)
+pixbuf=$(pkg-config --cflags-only-I gdk-pixbuf-2.0 gio-2.0 atk atk-bridge-2.0)
 includes=$(printf '%s\n' "$pixbuf" | awk '{ for(i=1;i<=NF;i++) printf "\"%s\",", $i }')
 cat > app/package.blood <<END
 Package {
@@ -34,9 +34,9 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["fb_rx_*", "fb_syntax", "fb_picture_*", "fb_desktop_*"]
         linux: Link {
-            c_sources: ["tables.c","images.c","appearance.c"]
+            c_sources: ["tables.c","images.c","appearance.c","print.c","accessibility.c"]
             c_flags: [$includes]
-            libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0"]
+            libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
         }
     }}
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
@@ -73,3 +73,4 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
 fi
+sh ../../../linux/ime.sh

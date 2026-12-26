@@ -1,0 +1,88 @@
+namespace fullbleed
+
+// Settings owns its focus and input queue. In particular "back" is history
+// here and Backspace in the document, even when both windows are visible.
+priv fn queue_preferences(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if a.op=="appearance:name" || a.op=="appearance:hex" {linux_edit_theme(mut s,a)}
+    else {s.settings.pending.push(move a)}
+    move cmds
+}
+
+priv fn preference_event(mut s:Linux,a:Action,win:ui.Window) needs {ui.WindowHost,std.sys.Fs,std.sys.Process,std.sys.Clock} {
+    let op=a.op
+    if op=="quit" || op=="setting" && a.text=="separate" {
+        s.pending.push(a.clone())
+        return
+    }
+    if op=="copyAgent" && s.settings.open {copy_linux_agent(mut s,a.index,win);return}
+    if s.settings.open && op=="browseThemes" {
+        if !desktop_open("https://fullbleed.app/themes/") {s.settings.warning="No web browser available"}
+        return
+    }
+    if s.settings.open && s.settings.confirm_default && op=="useDefault" {
+        s.settings.confirm_default=false
+        let cmd=std.sys.command("gio")
+        std.sys.arg(mut cmd,"mime")
+        std.sys.arg(mut cmd,"text/markdown")
+        std.sys.arg(mut cmd,"fullbleed.desktop")
+        s.settings.warning="Install the desktop launcher first"
+        if (try std.sys.Process.run_status(cmd)).ok() is .Some(result) {
+            if result.status is .Code {code:0} {s.settings.warning="Default editor updated"}
+        }
+        return
+    }
+    let _=settings_action(mut s,a)
+}
+
+priv fn preferences_frame(mut s:Linux,mut win:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {ui.WindowHost} {
+    if !s.settings.open {
+        if win.is_open() {win.close()}
+        return
+    }
+    if !win.is_open() {
+        win=ui.Window.open(940.0,690.0,"FullBleed Settings",if s.palette.dark {.Dark} else {.Light},
+            .Standard {min_w_pt:700.0,min_h_pt:360.0})
+        if !win.is_open() {
+            s.settings.open=false
+            s.d.status="Unable to open Settings"
+            return
+        }
+        scene=ui.Scene.new<Action>(940.0,690.0)
+        let _=win.font(ui.FACE_USER,"Inter",ui.FACE_REGULAR)
+        let _=win.font(ui.FACE_USER+1u8,"Inter",ui.FACE_BOLD)
+    } else if s.settings.raise_window {
+        win.set_visible(false)
+        win.set_visible(true)
+    }
+    s.settings.raise_window=false
+    if redraw {scene.invalidate()}
+    let kind=scene.step_host_with(s,mut win,draw_settings)
+    if s.settings.focus_filter {
+        scene.input_with(mut s,.Focus {id:ui.key("settings").child("search").child("filter")},draw_settings,queue_preferences)
+        s.settings.focus_filter=false
+    }
+    let active=scene.wants_frame()
+    if !(kind is .Idle) || win.has_pending_submit() || (!active && (win.core.last_present_flags & 1u64)!=0) {
+        let _=win.present(mut scene,kind,active)
+    }
+    if !win.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},draw_settings,queue_preferences) {
+        s.settings.pending.push(Action {op:"closeSettings"})
+    }
+}
+
+test "Settings navigation and close leave document and detached pane intact" {
+    provide {std.sys.MemFs} {
+        let palette=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("example.md","changed",false),palette:move palette,detached:"read"}
+        insert(mut s.d,"a")
+        let _=settings_action(mut s,Action {op:"settings"})
+        let _=settings_action(mut s,Action {op:"select",text:"Editor"})
+        let _=settings_action(mut s,Action {op:"select",text:"Appearance"})
+        let _=settings_action(mut s,Action {op:"back"})
+        assert s.settings.nav.page=="Editor"
+        let _=settings_action(mut s,Action {op:"settings"})
+        assert s.settings.open && s.settings.raise_window
+        let _=settings_action(mut s,Action {op:"closeSettings"})
+        assert !s.settings.open && s.detached=="read" && s.d.dirty && s.d.doc.text()=="achanged"
+    }
+}

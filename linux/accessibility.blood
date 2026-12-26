@@ -1,0 +1,117 @@
+namespace fullbleed
+
+// Only the active draft is published. The bridge has no file, save or
+// arbitrary-edit API. Selection and actions go through the normal UI queue.
+priv extern service DesktopAccess {
+    fn enabled() -> u64 = "fb_desktop_access_enabled"
+    fn focused(handle:u64) -> u64 = "fb_desktop_access_focus"
+    fn update(body:[u8],title:[u8],labels:[u8],tab:u64,rev:u64,anchor:u64,caret:u64,writing:u64,mut reply:[u64]) -> u64 = "fb_desktop_access_update"
+}
+
+priv struct AccessActions {
+    names:str=""
+    items:Vec<Action> =[]
+}
+
+priv fn access_button(mut list:AccessActions,title:str,move command:Action) {
+    if !list.items.is_empty() {list.names.push("\n")}
+    list.names.push(title)
+    list.items.push(move command)
+}
+
+priv fn access_settings(s:Linux,mut list:AccessActions) -> str {
+    let page=s.settings.nav.page
+    let summary="$page settings\n"
+    for c in settings_categories() {
+        access_button(mut list,"Show ${c.title}",Action {op:"select",text:c.title.clone()})
+    }
+    access_button(mut list,"Close settings",Action {op:"closeSettings"})
+    if page=="Appearance" {summary.push("Active theme: ${s.palette.name}\n")}
+    for row in linux_settings_rows(page,s.settings,false,s.detached,s.starting) {
+        summary.push(row.title)
+        if row.kind=="switch" {
+            summary.push(if row.value==1 {" on"} else {" off"})
+            access_button(mut list,"Toggle ${row.title}",Action {op:"setting",text:row.key.clone(),index:if row.value==1 {0} else {1}})
+        } else if row.kind=="segments" && row.value<row.options.len() {
+            summary.push(" ${row.options[row.value]}")
+        } else if row.kind=="zoom" || row.kind=="ratio" {
+            summary.push(" ${row.value}%")
+        } else if row.kind=="bind" {summary.push(" ${row.label}")}
+        summary.push("\n")
+    }
+    move summary
+}
+
+priv fn access_selection(mut d:Draft,a:u64,b:u64) {
+    let text=d.doc.text()
+    if a>text.len() || b>text.len() {return}
+    let start=ui.doc.boundary(text,std.num.min(a,b),.Before)
+    let end=if a==b {start} else {ui.doc.boundary(text,std.num.max(a,b),.After)}
+    d.sel=if a<=b {ui.doc.Selection {anchor:start,caret:end}} else {ui.doc.Selection {anchor:end,caret:start}}
+}
+
+priv fn access_focus(win:ui.Window) -> bool needs {DesktopAccess} {
+    win.core.host_handle()!=0 && DesktopAccess.focused(win.core.host_handle())==1
+}
+
+priv fn accessibility_tick(mut s:Linux,win:ui.Window,pane:ui.Window,preferences:ui.Window) needs {DesktopAccess} {
+    if DesktopAccess.enabled()==0 {return}
+    let settings=s.settings.open && access_focus(preferences)
+    let active:u64=if settings || access_focus(win) || access_focus(pane) {2} else {0}
+    let list=AccessActions {}
+    let reply:Vec<u64> =[0,0]
+    let modal=s.confirm || !s.theme_link.items.is_empty()
+    let summary=""
+    let title="FullBleed"
+    let doc=!s.starting && !settings && !modal
+    let editing=doc && (s.mode!="read" || s.detached=="write") && !s.syntax.menu.open && s.tool=="" && s.popup.kind==""
+    if modal {
+        summary=if s.confirm {"Unsaved changes"} else {"Review theme"}
+    } else if settings {
+        title="${s.settings.nav.page} settings"
+        summary=access_settings(s,mut list)
+    } else {
+        if s.starting {
+            summary="New document, open a file or open a folder."
+            access_button(mut list,"New document",Action {op:"new"})
+            access_button(mut list,"Open file",Action {op:"open"})
+            access_button(mut list,"Open folder",Action {op:"openFolder"})
+        } else {
+            let mode=if s.mode=="visual" {"Visual"} else if s.mode=="read" {"Preview"} else if s.mode=="split" {"Split"} else {"Source"}
+            title="${file_name(s.d.path)} · $mode · Markdown source"
+            access_button(mut list,"Source",Action {op:"write"})
+            access_button(mut list,"Visual",Action {op:"visual"})
+            access_button(mut list,"Split",Action {op:"split"})
+            access_button(mut list,"Preview",Action {op:"read"})
+            access_button(mut list,"Find",Action {op:"find"})
+            if !s.tabs.others.is_empty() {
+                access_button(mut list,"Next tab",Action {op:"nextTab"})
+                access_button(mut list,"Previous tab",Action {op:"prevTab"})
+            }
+        }
+        access_button(mut list,"Settings",Action {op:"settings"})
+    }
+    let command=if doc {
+        DesktopAccess.update(s.d.doc.text(),title,list.names,s.tabs.id+1,s.d.doc.rev(),s.d.sel.anchor,s.d.sel.caret,if editing {active+1} else {active},mut reply)
+    } else {DesktopAccess.update(summary,title,list.names,0,0,0,0,active,mut reply)}
+    if command==0 || !s.pending.is_empty() {return}
+    if command==1 {
+        if editing {
+            access_selection(mut s.d,reply[0],reply[1])
+            s.pending.push(Action {op:"accessMove"})
+        }
+    } else if command-2<list.items.len() {
+        let action=list.items[command-2].clone()
+        if settings {s.settings.pending.push(move action)} else {s.pending.push(move action)}
+    }
+}
+
+test "Assistive navigation preserves grapheme boundaries and the original text" {
+    let d=draft("test.md","a🩸e\u{301}z",false)
+    access_selection(mut d,6,1)
+    assert d.sel.anchor==8 && d.sel.caret==1
+    access_selection(mut d,6,6)
+    assert d.sel.anchor==5 && d.sel.caret==5
+    access_selection(mut d,20,2)
+    assert d.sel.caret==5 && !d.dirty
+}

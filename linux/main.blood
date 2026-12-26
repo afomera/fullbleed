@@ -1,6 +1,7 @@
 namespace fullbleed
 
 priv struct Linux {
+    composition:Composition=Composition {}
     note:NoteTip=NoteTip {}
     theme_link:ThemeLink=ThemeLink {}
     copied_until:u64=0
@@ -104,7 +105,6 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
 }
 
 priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
-    if a.op=="appearance:name" || a.op=="appearance:hex" {linux_edit_theme(mut s,a);return move cmds}
     if a.op=="find:query" || a.op=="find:replacement" {linux_find_input(mut s,a)}
     if a.op=="filterLanguage" {s.syntax.menu.filter=move a.text;s.syntax.menu.selected=0;return move cmds}
     if a.op=="query" {s.query=move a.text;return move cmds}
@@ -112,7 +112,8 @@ priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Ac
     move cmds
 }
 
-priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process,PictureHost,std.sys.Clock} {
+priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process,PictureHost,PrintDialog,std.sys.Clock} {
+    if composition_action(mut s,a) {return true}
     if !s.theme_link.items.is_empty() {return theme_link_action(mut s,a)}
     s.note=NoteTip {}
     if a.op=="noteTip" {
@@ -120,23 +121,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         return true
     }
     let op=a.op
-    if op=="copyAgent" && s.settings.open {copy_linux_agent(mut s,a.index,win);return true}
-    if s.settings.open && op=="browseThemes" {
-        if !desktop_open("https://fullbleed.app/themes/") {s.settings.warning="No web browser available"}
-        return true
-    }
-    if s.settings.open && s.settings.confirm_default && op=="useDefault" {
-        s.settings.confirm_default=false
-        let cmd=std.sys.command("gio")
-        std.sys.arg(mut cmd,"mime")
-        std.sys.arg(mut cmd,"text/markdown")
-        std.sys.arg(mut cmd,"fullbleed.desktop")
-        s.settings.warning="Install the desktop launcher first"
-        if (try std.sys.Process.run_status(cmd)).ok() is .Some(result) {
-            if result.status is .Code {code:0} {s.settings.warning="Default editor updated"}
-        }
-        return true
-    }
+    if op=="accessMove" {return true}
     if op!="paneMenu" {s.panes.menu=false}
     if op!="dropHint" {s.panes.drop=""}
     if op=="dropPreview" && a.text=="detachRead" && !s.confirm {return separate_action(mut s,Action {op:"popPreview"})}
@@ -152,7 +137,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     if picture_action(mut s,a) {return true}
     if s.popup.kind=="folder" {return library_action(mut s,a,win)}
     if !s.confirm && !s.starting && separate_action(mut s,a) {return true}
-    if !s.confirm && settings_action(mut s,a) {return true}
+    if !s.confirm && (op=="settings" || op=="zoomIn" || op=="zoomOut" || op=="zoomReset") {return settings_action(mut s,a)}
     if s.starting {
         if op=="toggleStart" {
             s.settings.prefs.start_screen=!s.settings.prefs.start_screen
@@ -257,7 +242,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     true
 }
 
-priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,std.sys.Process,std.sys.Clock,std.os.Libc,DesktopInput,DesktopTheme} {
+priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,PrintDialog,std.sys.Process,std.sys.Clock,std.os.Libc,DesktopInput,DesktopAccess,DesktopTheme} {
     let palette=std.json.decode<Theme>(linux_theme()) ?? return 1
     // pkg/ui derives the Wayland application ID from the initial title.
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:540.0,min_h_pt:300.0})
@@ -312,12 +297,21 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
     let pane=ui.Window.headless(.Dark)
     defer {if pane.is_open() {pane.close()}}
     let secondary=ui.Scene.new<Action>(620.0,680.0)
+    let preferences=ui.Window.headless(.Dark)
+    defer {if preferences.is_open() {preferences.close()}}
+    let pref_scene=ui.Scene.new<Action>(940.0,690.0)
     let focus=true
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
         let vp=scene.vp()
+        let changes=std.mem.take(mut s.settings.pending)
+        for a in changes {
+            if !s.settings.open {break}
+            preference_event(mut s,a,preferences)
+        }
+        if !changes.is_empty() {scene.invalidate();secondary.invalidate()}
         let now=std.sys.Clock.now()
-        if s.copied_until!=0 && now>=s.copied_until {s.copied_until=0;scene.invalidate()}
+        if s.copied_until!=0 && now>=s.copied_until {s.copied_until=0;pref_scene.invalidate()}
         if s.settings.prefs.theme=="System" && now>=check_at {
             check_at=now+400000000
             let night=DesktopTheme.scheme()==1
@@ -326,6 +320,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
                 apply_linux_palette(mut s)
                 scene.invalidate()
                 secondary.invalidate()
+                pref_scene.invalidate()
             }
         } else if s.settings.prefs.theme!="System" {check_at=0}
         if s.logo_job!=0 && poll_logo(mut s,mut win) {scene.invalidate()}
@@ -334,6 +329,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         if images {scene.invalidate()}
         if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,false)}
         queue_drops(mut s)
+        accessibility_tick(mut s,win,pane,preferences)
         linux_access(mut s,socket)
         if s.access>0 && s.theme_link.items.is_empty() && s.pending.is_empty() && poll_channel(s.listener,mut s.channel) {
             let text=s.channel.input.to_str() ?? ""
@@ -372,15 +368,11 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         }
         if !batch.is_empty() {scene.invalidate()}
         let kind=scene.step_host_with(s,mut win,draw)
-        if s.settings.focus_filter {
-            scene.input_with(mut s,.Focus {id:ui.key("settings").child("search").child("filter")},draw,queue)
-            s.settings.focus_filter=false
-        }
         let prior_top=s.top
         let editor_height=if s.detached=="write" {s.pane_h} else {source_height(s,vp.h-content_top(s)-42.0)}
         if s.detached!="read" {sync_panes(mut s,mut scene,editor_height)}
         pane_pointer(s,scene,mut win)
-        if focus && !s.starting && !s.settings.open && s.popup.kind!="folder" {
+        if focus && !s.starting && s.popup.kind!="folder" {
             let id=if s.syntax.menu.open {language_field()}
                 else if s.tool=="find" {linux_find_field(s.find)}
                 else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" || s.tool=="export" || s.tool=="print" {ui.key("main").child("tools").child("bar").child("query")}
@@ -396,6 +388,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         if !(kind is .Idle) || win.has_pending_submit() || (!active && (win.core.last_present_flags & 1u64)!=0) {
             let _=win.present(mut scene,kind,active)
         }
+        sync_composition(s,mut win,scene,false)
         if pane.is_open() {
             detached_frame(mut s,mut pane,mut secondary,mut events.slice_mut(0,48),images || !batch.is_empty() || prior_top!=s.top)
             if s.detached=="read" {
@@ -409,7 +402,9 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
                 secondary.invalidate()
             }
         }
-        let wait:u64=if scene.wants_frame_now() || !s.pending.is_empty() {0} else if pane.is_open() || s.channel.client>=0 {12} else {75}
+        preferences_frame(mut s,mut preferences,mut pref_scene,mut events.slice_mut(0,48),!changes.is_empty() || !batch.is_empty())
+        let wait:u64=if scene.wants_frame_now() || !s.pending.is_empty() || !s.settings.pending.is_empty() {0}
+            else if pane.is_open() || preferences.is_open() || s.channel.client>=0 {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},draw,queue) {
             s.pending.push(Action {op:"quit"})
         }
@@ -417,7 +412,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
 }
 
 pub fn main() -> u8 {
-    provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys,PictureHost,DesktopInput,DesktopTheme,std.os.Libc} {
+    provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys,PictureHost,PrintDialog,DesktopInput,DesktopAccess,DesktopTheme,std.os.Libc} {
         let args=std.os.args()
         if args.len()==1 && args[0].starts_with("fullbleed:") {
             let empty=draft("Untitled.md","",true)

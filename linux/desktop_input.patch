@@ -1,7 +1,7 @@
 diff -U1 -r a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -695,2 +695,25 @@
+@@ -695,2 +695,29 @@
  #ifdef UI_LINUX_SHELL_UNITY
 +// Desktop events and polling are on the UI thread. One pending drop
 +// survives until Blood has validated and consumed its URI list.
@@ -16,6 +16,10 @@ diff -U1 -r a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
 +    fb_drop_size = n;
 +    return true;
 +}
++uint64_t fb_desktop_access_focus(uint64_t host) {
++    BORROW_SHELL(s, host);
++    return s && !s->dead && s->focused;
++}
 +uint64_t fb_desktop_drop(uint8_t *out, uint64_t cap) {
 +    size_t n = fb_drop_size;
 +    if (n && cap >= n) {
@@ -27,19 +31,27 @@ diff -U1 -r a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
 +    return n;
 +}
  #include "wayland_linux.c"
-@@ -2242,7 +2265,10 @@
+@@ -2243,2 +2270,6 @@
      if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
 +    // Zoom the contents within the existing desktop frame.
 +    float factor = ui_scale_of(s) / next_ui;
 +    uint32_t w = (uint32_t)lroundf(fmaxf(s->min_w_pt, s->w_pt * factor));
 +    uint32_t h = (uint32_t)lroundf(fmaxf(s->min_h_pt, s->h_pt * factor));
      s->ui_scale = next_ui;
-     sync_wayland_min_size(s);
+@@ -2246,4 +2277,3 @@
      sync_x11_min_size(s);
 -    configure_x11_window_size(s);
 -    resize_gpu_for_shell(s);
 +    set_size(s, w, h);
      return 1u;
+diff -U1 -r a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -170,2 +170,4 @@
+     struct zwp_text_input_v3         *ti;
++    UiImeCursor                       ti_cursor;
++    bool                              ti_entered, ti_enabled;
+     bool                              ti_pending_preedit;
 diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c
@@ -82,7 +94,50 @@ diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 +        uint32_t mods = xkb_mods(s->xkb_st) | ((button - 0x110u) << 16);
 +        push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, mods, s->ptr_x, s->ptr_y);
      }
-@@ -1443,2 +1458,7 @@
+@@ -767,3 +782,8 @@
+ static void ti_enter(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
+-    (void)d; (void)ti; (void)surf;
++    LinuxShell *s = d;
++    if (ti != s->ti || surf != s->wl_surf) return;
++    s->ti_entered = true;
++    // An IME can enter after first paint or when focus returns. The
++    // compositor forgets all client state at leave, even with no redraw.
++    if (s->ti_cursor.active) wayland_sync_ime_cursor(s, s->ti_cursor);
+ }
+@@ -772,2 +792,4 @@
+     LinuxShell *s = d;
++    s->ti_entered = false;
++    s->ti_enabled = false;
+     s->ti_pending_preedit = false;
+@@ -786,2 +808,3 @@
+     LinuxShell *s = d;
++    if (!s->ti_enabled) return;
+     ti_copy_str(s->ti_preedit_pend, &s->ti_preedit_pend_len, text);
+@@ -794,2 +817,3 @@
+     LinuxShell *s = d;
++    if (!s->ti_enabled) return;
+     ti_copy_str(s->ti_commit_pend, &s->ti_commit_pend_len, text);
+@@ -1344,5 +1368,12 @@
+     if (!s->ti) return 0u;
+-    if (next.active != 0u) {
++    bool active = next.active != 0u;
++    bool same = s->ti_cursor.x == next.x && s->ti_cursor.y == next.y &&
++                s->ti_cursor.w == next.w && s->ti_cursor.h == next.h;
++    s->ti_cursor = next;
++    if (!s->ti_entered || (active == s->ti_enabled && (!active || same))) return 1u;
++    if (active) {
+         float ui_sc = ui_scale_of(s);
+-        zwp_text_input_v3_enable(s->ti);
++        // Re-enabling for every change in caret geometry resets composition.
++        if (!s->ti_enabled) zwp_text_input_v3_enable(s->ti);
++        s->ti_enabled = true;
+         float cx = isfinite(next.x) ? fminf(fmaxf(next.x * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
+@@ -1358,2 +1389,4 @@
+     } else {
++        s->ti_enabled = false;
++        s->ti_pending_preedit = s->ti_pending_commit = false;
+         zwp_text_input_v3_disable(s->ti);
+@@ -1443,2 +1476,7 @@
      if (!cs->sel_offer || cs->sel_mime[0] == '\0') return 0uLL;
 +    return wl_offer_read(s, cs, cs->sel_offer, cs->sel_mime, out, cap);
 +}
@@ -90,29 +145,29 @@ diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 +static uint64_t wl_offer_read(LinuxShell *s, WlClipState *cs, struct wl_data_offer *offer, const char *mime, uint8_t *out, uint64_t cap) {
 +    const size_t limit = cs ? WL_CLIP_MAX : FB_DROP_MAX;
      int fds[2];
-@@ -1451,3 +1471,3 @@
+@@ -1451,3 +1489,3 @@
      }
 -    wl_data_offer_receive(cs->sel_offer, cs->sel_mime, fds[1]);
 +    wl_data_offer_receive(offer, mime, fds[1]);
      close(fds[1]);
-@@ -1477,3 +1497,3 @@
+@@ -1477,3 +1515,3 @@
              for (;;) {
 -                if (got_len == WL_CLIP_MAX) {
 +                if (got_len == limit) {
                      uint8_t extra = 0u;
-@@ -1489,3 +1509,3 @@
+@@ -1489,3 +1527,3 @@
                      size_t ncap = got_cap > 0u ? got_cap * 2u : 4096u;
 -                    if (ncap > WL_CLIP_MAX) ncap = WL_CLIP_MAX;
 +                    if (ncap > limit) ncap = limit;
                      uint8_t *nbuf = realloc(tmp, ncap);
-@@ -1517,2 +1537,7 @@
-         return 0uLL;
-+    }
+@@ -1518,2 +1556,7 @@
+     }
 +    if (!cs) {
 +        fb_queue_drop(tmp, got_len);
 +        free(tmp);
 +        return 0;
-     }
++    }
+     if (!out || cap == 0uLL) {
 diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
 --- a/pkg/ui/linux/x11_linux.c
 +++ b/pkg/ui/linux/x11_linux.c
@@ -205,3 +260,80 @@ diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
 +                dnd_reply(s, cs, true, ok);
 +            }
              if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
+diff -U1 -r a/pkg/ui/linux/ui_linux.h b/pkg/ui/linux/ui_linux.h
+--- a/pkg/ui/linux/ui_linux.h
++++ b/pkg/ui/linux/ui_linux.h
+@@ -25,2 +25,16 @@
+ #include "../ui_host_abi.h"
++#include "../ui_ime.h"
++
++// Keep measurement, hit testing and the renderer on the same fallback.
++// The default DejaVu face has no kana, Han or Hangul glyphs.
++static inline int fb_cjk_run(const uint8_t *text, size_t len) {
++    for (size_t i = 0; i < len; i++) {
++        if (text[i] < 0xe1u) continue;
++        uint32_t c = ui_utf8_scalar_at(text, len, i);
++        if ((c >= 0x1100 && c <= 0x11ff) || (c >= 0x2e80 && c <= 0x9fff) ||
++            (c >= 0xac00 && c <= 0xd7ff) || (c >= 0xf900 && c <= 0xfaff) ||
++            (c >= 0xff00 && c <= 0xffef) || (c >= 0x20000 && c < 0x32400)) return 1;
++    }
++    return 0;
++}
+
+diff -U1 -r a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -108,3 +108,3 @@
+     FaceFile     faces[UI_FACE_SLOTS];
+-    FaceFile     fallback;
++    FaceFile     fallback, cjk;
+     SizedFont    fonts[FONT_CACHE];
+@@ -210,2 +210,3 @@
+     }
++    fc_find(FC_FAMILY, "Noto Sans CJK JP", FC_WEIGHT_REGULAR, true, &t->cjk);
+     if (!t->faces[0].set) {
+@@ -284,3 +285,5 @@
+     const FaceFile *ff;
+-    if (slot == FALLBACK_SLOT) {
++    if (slot == FALLBACK_SLOT + 1 && t->cjk.set) {
++        ff = &t->cjk;
++    } else if (slot == FALLBACK_SLOT) {
+         ff = &t->fallback;
+@@ -727,3 +730,5 @@
+         if (!clips || !clip_count || *clip_count >= clip_cap) continue;
+-        SizedFont *fb = get_font(t, FALLBACK_SLOT, tr->size_milli);
++        uint32_t fallback = FALLBACK_SLOT;
++        if (t->cjk.set && fb_cjk_run(text_bytes + tr->byte_off, tr->byte_len)) fallback++;
++        SizedFont *fb = get_font(t, fallback, tr->size_milli);
+         SizedFont *f = get_font(t, tr->face, tr->size_milli);
+@@ -758,3 +763,3 @@
+         // Making f may have evicted fb; the fallback is optional, so look it up once more.
+-        if (fb && !fb->used) fb = get_font(t, FALLBACK_SLOT, tr->size_milli);
++        if (fb && !fb->used) fb = get_font(t, fallback, tr->size_milli);
+         if (fb == f) fb = NULL;
+diff -U1 -r a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -2233,3 +2233,3 @@
+     MeasureFaceFile   sys_faces[UI_FACE_USER];
+-    MeasureFaceFile   fallback;
++    MeasureFaceFile   fallback, cjk;
+     MeasureRegFace    reg_faces[MEASURE_REG_CAP];
+@@ -2331,2 +2331,3 @@
+     }
++    ui_measure_fc_find(FC_FAMILY, "Noto Sans CJK JP", FC_WEIGHT_REGULAR, true, &g_measure.cjk);
+     if (!g_measure.sys_faces[0].set) {
+@@ -2540,3 +2541,5 @@
+
+-    MeasureSizedFont *fb = ui_measure_get_sized_locked(&g_measure.fallback, px_q4);
++    const MeasureFaceFile *fallback = g_measure.cjk.set && fb_cjk_run(text, text_len)
++        ? &g_measure.cjk : &g_measure.fallback;
++    MeasureSizedFont *fb = ui_measure_get_sized_locked(fallback, px_q4);
+     MeasureSizedFont *f = ui_measure_get_sized_locked(ff, px_q4);
+@@ -2546,4 +2549,4 @@
+     }
+-    if (fb && (!fb->used || fb->px_q4 != px_q4 || fb->path_hash != g_measure.fallback.path_hash ||
+-               fb->face_ix != g_measure.fallback.face_ix || strcmp(fb->path, g_measure.fallback.path) != 0)) {
++    if (fb && (!fb->used || fb->px_q4 != px_q4 || fb->path_hash != fallback->path_hash ||
++               fb->face_ix != fallback->face_ix || strcmp(fb->path, fallback->path) != 0)) {
+         fb = NULL;

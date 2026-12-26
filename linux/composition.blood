@@ -1,0 +1,66 @@
+namespace fullbleed
+
+// Composing text is transient. Only the subsequent .Text event enters
+// ui.doc, its undo history, agent reads, saves and the Markdown renderer.
+priv struct Composition {
+    text:str=""
+    caret:u64=0
+}
+
+priv fn composition_action(mut s:Linux,a:Action) -> bool {
+    if a.op=="preedit" {
+        let end=a.text.floor_char_boundary(std.num.min(a.index,a.text.len()))
+        s.composition=Composition {text:a.text.clone(),caret:end}
+        return true
+    }
+    if !s.composition.text.is_empty() && (a.op=="insert" || a.op=="place" || a.op=="visualPlace"
+        || a.op=="hide" || a.op=="settings" || a.op=="read" || a.op=="split"
+        || a.op=="visual" || a.op=="write" || a.op=="flipEditor") {
+        s.composition=Composition {}
+    }
+    false
+}
+
+// The custom document controls use on_input rather than a TextField.
+// Forward the *presented* caret rectangle, including split/scroll offsets.
+// Native fields (Find, language picker, paths) own their own cursor.
+priv fn sync_composition(s:Linux,mut win:ui.Window,scene:ui.Scene<Action>,detached:bool) needs {ui.WindowHost} {
+    if win.core.ime_cursor.active!=0 {return}
+    let root=ui.key("main")
+    let id=if detached {root.child("source")} else {root.child("body").child("panes").child("source")}
+    let next=ui.ImeCursor.inactive()
+    if scene.focused()==id && !s.confirm && s.pictures.zoom.is_empty() {
+        let mark=if !s.composition.text.is_empty() {"imeCaret"} else if s.mode=="visual" {"caret"} else {"cursor"}
+        let rect=scene.rect_of(id.child(mark).child("bg")) ?? scene.rect_of(id) ?? return
+        next=ui.ImeCursor.at(ui.Rect.new(rect.x,rect.y,1.5,std.num.clamp(rect.h,12.0f32,42.0f32)),0,0)
+    }
+    let _=win.set_ime_cursor(next)
+}
+
+priv fn composition_mark(mut v:ui.View<Action>,mark:Composition,t:Theme,x:f32,y:f32,w:f32) {
+    let font=ui.Font.sized(14.0,ui.FACE_USER)
+    let width=std.num.min(std.num.max(12.0f32,w-8.0),v.measure_text(mark.text,font)+10.0)
+    let left=std.num.max(2.0f32,std.num.min(x-4.0,w-width-3.0))
+    let offset=std.num.min(width-5.0,v.measure_text(mark.text[0..mark.caret],font)+4.0)
+    fill(mut v,"imeBase",left,y,width,22.0,t.panel,3.0)
+    label(mut v,"imeText",mark.text,left+4.0,y,width-6.0,21.0,14.0,t.ink,ui.FACE_USER)
+    fill(mut v,"imeRule",left,y+20.0,width,1.5,t.accent,0.0)
+    fill(mut v,"imeCaret",left+offset,y+2.0,1.5,17.0,t.accent,0.5)
+}
+
+test "Preedit is temporary and UTF-8 safe, and committed text undoes in one edit" {
+    let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("ime.md","note",false),palette:move t}
+    s.d.sel=ui.doc.Selection {anchor:0,caret:4}
+    assert composition_action(mut s,Action {op:"preedit",text:"にほん",index:5})
+    assert s.composition.caret==3 && s.d.doc.text()=="note" && !s.d.dirty
+    assert composition_action(mut s,Action {op:"preedit"})
+    assert s.composition.text.is_empty() && !s.d.dirty
+    assert composition_action(mut s,Action {op:"preedit",text:"にほん",index:9})
+    let commit=Action {op:"insert",text:"日本"}
+    assert !composition_action(mut s,commit)
+    insert(mut s.d,commit.text)
+    assert s.composition.text.is_empty() && s.d.doc.text()=="日本"
+    apply_edit(mut s.d,.Undo)
+    assert s.d.doc.text()=="note" && !s.d.dirty
+}

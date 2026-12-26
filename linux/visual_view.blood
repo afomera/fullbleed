@@ -101,7 +101,7 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
             let to=visual_px(mut v,s,part,b)
             fill(mut v,"selected$j",from,y+1.0,to-from,h-2.0,t.selected,0.0)
         }
-        if active && a==b && b>=part.start {caret=visual_px(mut v,s,part,b)}
+        if active && s.d.sel.caret>=part.start {caret=visual_px(mut v,s,part,s.d.sel.caret)}
         if part.math_height>0.0 {
             let size=ui.Size {w:part.width,h:part.math_height}
             v.stack("math$j",at(x,y+(h-size.h)*0.5,size.w,size.h)) {mut v =>
@@ -118,7 +118,9 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
         if r.strike {fill(mut v,"strike$j",x,y+h*0.52,part.width,1.25,t.muted,0.0)}
         if k=="link" {fill(mut v,"link$j",x,y+h-5.0,part.width,1.0,ink,0.0)}
     }
-    if active && a==b && s.tool!="open" && s.tool!="find" && s.tool!="folder" {
+    if active && !s.composition.text.is_empty() {
+        composition_mark(mut v,s.composition,t,caret,y+(h-22.0)*0.5,w)
+    } else if active && a==b && s.tool!="open" && s.tool!="find" && s.tool!="folder" {
         fill(mut v,"caret",caret,y+2.0,1.65,h-4.0,t.accent,0.8)
     }
 }
@@ -154,6 +156,8 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     v.end(move area)
     v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
         if e.kind is .Key {key:k,repeat:_} {return key_action(k,e.mods)}
+        if e.kind is .Composing {text:value,caret:at} {return .Send(Action {op:"preedit",text:value.clone(),index:at})}
+        if e.kind is .Blur && !s.composition.text.is_empty() {return .Send(Action {op:"preedit"})}
         if e.kind is .Text {text:value} {return .Send(Action {op:"insert",text:value.clone()})}
         if e.kind is .Wheel {dx:_,dy:dy,precise:_} {
             return .Send(Action {op:if dy>0.0 {"scrollDown"} else {"scrollUp"},index:std.num.max(1u64,(if dy<0.0 {0.0-dy} else {dy}).to_u64())})

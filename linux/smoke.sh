@@ -92,9 +92,36 @@ xdotool mousemove --window "$id" 739 333 click 1
 sleep .5
 import -window "$id" .build/linux/sidebar-smoke.png
 xdotool mousemove --window "$id" 60 810 click 1
+settings=$(timeout 20 xdotool search --sync --onlyvisible --name '^FullBleed Settings$' | head -1)
+test -n "$settings"
+test "$settings" != "$id"
+xdotool windowfocus --sync "$settings"
+xdotool windowsize "$settings" 810 510
+sleep .8
+xdotool key ctrl+2
 sleep .6
-import -window "$id" .build/linux/settings-smoke.png
+import -window "$settings" .build/linux/settings-smoke.png
+# The document keeps its own shortcuts and caret while Settings is open.
+xdotool windowfocus --sync "$id"
+xdotool key ctrl+1 ctrl+2
+xdotool windowfocus --sync "$settings"
+xdotool key ctrl+w
+# Wait for this exact window to be destroyed. A tree search can race its
+# removal between enumerating the window and reading its attributes.
+wait_settings_closed() {
+    timeout 10 sh -c 'while xdotool getwindowname "$1" >/dev/null 2>&1; do sleep .1; done' sh "$settings"
+    kill -0 "$pid"
+}
+wait_settings_closed
+xdotool windowfocus --sync "$id"
+xdotool key ctrl+comma
+settings=$(timeout 20 xdotool search --sync --onlyvisible --name '^FullBleed Settings$' | head -1)
+test -n "$settings"
+xdotool windowfocus --sync "$settings"
+sleep .5
 xdotool key Escape
+wait_settings_closed
+xdotool windowfocus --sync "$id"
 sleep .5
 xdotool mousemove --window "$id" 26 27 click 1
 sleep .5

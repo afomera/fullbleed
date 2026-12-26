@@ -1,5 +1,9 @@
 namespace fullbleed
 
+priv extern service PrintDialog {
+    fn show(path:[u8],title:[u8]) -> u64 = "fb_desktop_print"
+}
+
 // Emit only our layout's visible text and trusted drawing instructions.
 // Raw HTML, document CSS, file: URLs and remote image loads never reach
 // the PDF renderer, even when external images are enabled in the editor.
@@ -157,9 +161,34 @@ priv fn export_name(path:str,ext:str) -> str {
     "${path[0..end]}.$ext"
 }
 
-priv fn export_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,std.sys.Env,std.sys.Process,ui.WindowHost,PictureHost} {
+// Print the same snapshot as Save as PDF, including unsaved edits. The
+// private spool file must live through the dialog and be removed on cancel.
+priv fn print_document(mut s:Linux) needs {std.sys.Process,std.sys.Fs,PictureHost,PrintDialog} {
+    let name=file_name(s.d.path)
+    let html=linux_html(s.page,s.syntax,name,s.pictures)
+    let pdf=linux_pdf(html) ?? {s.d.status="Could not make PDF. Check WeasyPrint.";return}
+    let (pid,nonce)=std.sys.Fs.temp_seed("fullbleed-print")
+    let path="/tmp/fullbleed-print-$pid-$nonce.pdf"
+    if !export_write(path,pdf,false) {s.d.status="Could not prepare print job";return}
+    let result=PrintDialog.show(path,"Print • $name")
+    let _=try std.sys.Fs.remove(path)
+    if result==2 {s.d.status="";return}
+    if result==1 {s.d.status="Print job submitted";return}
+    let reason=if result==0 {"Printing needs GTK 4.14+"} else {"Print failed"}
+    for c in commands(s.settings.prefs) {
+        if c.op=="savePDF" {
+            let key=display_chord(c.chord).replace(" + ","+")
+            s.d.status="$reason. Save PDF with $key"
+            return
+        }
+    }
+}
+
+priv fn export_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,std.sys.Env,std.sys.Process,ui.WindowHost,PictureHost,PrintDialog} {
+    if a.op=="print" {print_document(mut s);return true}
     let inline_path=a.op=="submit"
-    let op=if inline_path {s.tool.clone()} else {a.op.clone()}
+    // The file chooser uses the "print" tool for PDF destinations.
+    let op=if inline_path {s.tool.clone()} else if a.op=="savePDF" {"print"} else {a.op.clone()}
     if op!="export" && op!="print" {return false}
     let ext=if op=="print" {"pdf"} else {"html"}
     let path=""

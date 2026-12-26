@@ -145,7 +145,7 @@ LINUX_SHARED := agent_cli agent_common agent_transport mcp widgets start sidebar
 	plan_gantt plan_git planning relations svg
 
 LINUX_PREFIX ?= $(HOME)/.local
-.PHONY: linux-stage linux linux-install linux-test linux-smoke linux-docker
+.PHONY: linux-stage linux linux-install linux-test linux-smoke linux-desktop-smoke linux-docker
 # The container receives the host-generated grammar tables read-only.
 linux-stage: $(if $(wildcard syntax/compile.py),$(GRAMMAR))
 	sh linux/stage.sh $(addprefix blood/,$(addsuffix .blood,$(LINUX_SHARED)))
@@ -169,6 +169,12 @@ linux-smoke: linux
 	sh linux/smoke.sh
 	sh linux/roundtrip.sh
 
+linux-desktop-smoke: linux
+	sh linux/print-smoke.sh
+	sh linux/accessibility-smoke.sh
+	sh linux/ime-smoke.sh
+	sh linux/wayland-smoke.sh
+
 linux-docker: $(GRAMMAR)
 	docker build -t fullbleed-linux:dev -f linux/Dockerfile linux
 	mkdir -p .build/linux
@@ -177,4 +183,4 @@ linux-docker: $(GRAMMAR)
 		-v "$(CURDIR)/icons:/work/icons:ro" -v "$(CURDIR)/examples:/work/examples:ro" \
 		-v "$(CURDIR)/themes:/work/themes:ro" -v "$(CURDIR)/site/themes:/work/site/themes:ro" \
 		-v "$(CURDIR)/site/assets/app.png:/work/site/assets/app.png:ro" -v "$(CURDIR)/.build/linux:/work/.build/linux" \
-		fullbleed-linux:dev make linux-test linux-smoke
+		fullbleed-linux:dev make linux-test linux-smoke linux-desktop-smoke

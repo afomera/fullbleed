@@ -211,11 +211,18 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
             v.key(.Escape,ui.Mods {},Action {op:"bind"})
             capture_shortcut(mut v)
         } else {
-            v.key(.Escape,ui.Mods {},Action {op:if page=="Appearance" && s.settings.builder.picking.is_some() {"appearance:cancel"} else if s.settings.filter!="" {"filterCommands"} else if s.settings.confirm_default {"cancelDefault"} else {"settings"}})
-            settings_shortcuts(mut v,s)
+            v.key(.Escape,ui.Mods {},Action {op:if page=="Appearance" && s.settings.builder.picking.is_some() {"appearance:cancel"} else if s.settings.filter!="" {"filterCommands"} else if s.settings.confirm_default {"cancelDefault"} else {"closeSettings"}})
+            v.key(.Char {ch:'w'},ui.Mods {cmd:true},Action {op:"closeSettings"})
+            v.key(.Char {ch:'q'},ui.Mods {cmd:true},Action {op:"quit"})
+            for command in commands(s.settings.prefs) {
+                if command.op=="settings" {shortcut_key(mut v,command.chord,Action {op:"closeSettings"})}
+            }
+            for i in 0..5 {
+                v.key(.Char {ch:49u32+i.to_u32()},ui.Mods {cmd:true},Action {op:"select",text:settings_categories()[i].title.clone()})
+            }
         }
         settings_sidebar(mut v,s.settings.nav,t,side,h)
-        settings_button(mut v,t,"close","Back to Editor",12.0,13.0,side-24.0,true,Action {op:"settings"})
+        label(mut v,"app","FullBleed",18.0,0.0,side-36.0,54.0,15.0,t.ink,ui.FACE_BOLD)
         for i in 0..2 {
             let enabled=if i==0 {s.settings.nav.back} else {s.settings.nav.forward}
             let op=if i==0 {"back"} else {"forward"}

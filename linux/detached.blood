@@ -12,7 +12,6 @@ priv fn separate_action(mut s:Linux,a:Action) -> bool {
     s.panes=PaneState {}
     s.popup=Popover {}
     s.syntax.menu=LanguageMenu {}
-    s.settings.open=false
     true
 }
 
@@ -25,7 +24,7 @@ priv fn detached_view(s:Linux,mut v:ui.View<Action>) {
     let h=v.height()
     let t=s.palette
     v.stack("main",ui.Box.fill()) {mut v =>
-        if s.settings.open || s.confirm {
+        if s.confirm {
             label(mut v,"wait","Return to the main window",24.0,12.0,w-48.0,32.0,14.0,t.ink,ui.FACE_MEDIUM)
             return
         }
@@ -50,7 +49,7 @@ priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>
         scene.invalidate()
     }
     let kind=scene.step_host_with(s,mut pane,detached_view)
-    if redraw && !s.confirm && !s.settings.open {
+    if redraw && !s.confirm {
         if external_picker(s) && s.syntax.menu.open {scene.input_with(mut s,.Focus {id:language_field()},detached_view,queue)}
         else if s.detached=="write" {scene.input_with(mut s,.Focus {id:ui.key("main").child("source")},detached_view,queue)}
     }
@@ -58,6 +57,7 @@ priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>
     if !(kind is .Idle) || pane.has_pending_submit() || (!active && (pane.core.last_present_flags & 1u64)!=0) {
         let _=pane.present(mut scene,kind,active)
     }
+    sync_composition(s,mut pane,scene,true)
     if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},detached_view,queue) {
         s.pending.push(Action {op:"dock"})
     }

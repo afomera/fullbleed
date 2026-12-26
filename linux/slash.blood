@@ -8,7 +8,7 @@ priv fn update_slash(mut s:Linux,a:Action) {
         if a.op!="insert" && a.op!="back" && a.op!="space" {return}
         s.popup=Popover {}
     } else if !s.popup.kind.is_empty() || a.op!="insert" || a.text!="/" {return}
-    if !s.settings.prefs.slash || s.confirm || s.settings.open || s.syntax.menu.open || s.mode=="read" && s.detached!="write" {return}
+    if !s.settings.prefs.slash || s.confirm || s.syntax.menu.open || s.mode=="read" && s.detached!="write" {return}
     if !s.tool.is_empty() && s.tool!="format" {return}
     let pos=s.d.sel.caret
     if pos==0 || pos!=s.d.sel.anchor {return}
@@ -52,7 +52,7 @@ priv fn slash_insert(mut d:Draft,line:str,op:str,language:str,cols:u64,rows:u64)
 }
 
 priv fn slash_action(mut s:Linux,a:Action) -> bool {
-    if a.op=="codePicker" && !s.confirm && !s.settings.open && s.popup.kind!="folder" {
+    if a.op=="codePicker" && !s.confirm && s.popup.kind!="folder" {
         if s.mode=="read" && s.detached!="write" {s.mode="split"}
         s.popup=Popover {}
         s.syntax.menu=LanguageMenu {open:true,run:std.u64.MAX}

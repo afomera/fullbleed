@@ -2,7 +2,7 @@
 
 A macOS Markdown editor and viewer. Open **FullBleed.app** or use `make run`. The start screen lets you create a document, open a file or folder, or pick a recent document. Check **Don’t show again** to start with a blank draft on future launches. Opening a file from Finder skips this screen.
 
-The [Linux development build](linux/README.md) shares the Mac app’s Markdown, Mermaid, math, syntax highlighting and CLI/MCP engines. It includes Source and Visual editing, collapsible properties, tables, images, detachable panes, tabs, folder browsing, slash commands, regex find and replace, theme pairing and HTML/PDF export. The guide below uses macOS shortcuts.
+The [Linux development build](linux/README.md) shares the Mac app’s Markdown, Mermaid, math, syntax highlighting and CLI/MCP engines. It includes Source and Visual editing, collapsible properties, tables, images, detachable panes, tabs, folder browsing, slash commands, regex find and replace, theme pairing, a separate Settings window, native printing and HTML/PDF export. The Linux guide covers Wayland input and AT-SPI support. The guide below uses macOS shortcuts.
 
 ## Working with documents
 
