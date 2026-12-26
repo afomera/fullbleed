@@ -110,9 +110,27 @@ priv fn offset(text:str,r:Row,col:u64) -> u64 {
     i
 }
 
+priv fn reset_column(mut d:Draft) {
+    d.preferred_column=std.u64.MAX
+    d.preferred_x=-1.0
+}
+
+priv fn vertical_move(op:str) -> bool {
+    op=="up" || op=="down" || op=="pageUp" || op=="pageDown"
+}
+
 priv fn select_to(mut d:Draft,pos:u64,extend:bool) {
     d.sel.caret=pos
     if !extend {d.sel.anchor=pos}
+}
+
+// Triple-click selects the entire logical line, including its newline.
+priv fn source_line_selection(rows:Vec<Row>,index:u64) -> ui.doc.Selection {
+    let first=index
+    while first>0 && !rows[first].first {first-=1}
+    let next=index+1
+    while next<rows.len() && !rows[next].first {next+=1}
+    ui.doc.Selection {anchor:rows[first].start,caret:if next<rows.len() {rows[next].start} else {rows[next-1].end}}
 }
 
 // Bound a word jump to a visible span in Visual and to the document in
@@ -137,7 +155,27 @@ priv fn editor_word(text:str,pos:u64,start:u64,end:u64) -> ui.doc.Selection {
     ui.doc.Selection {anchor:word_edge(text,pos,start,end,false,false),caret:word_edge(text,pos,start,end,true,false)}
 }
 
+priv fn editor_erase(mut d:Draft,back:bool,word:bool) {
+    let pos=d.sel.caret
+    if word && pos==d.sel.anchor {
+        let text=d.doc.text()
+        let edge=word_edge(text,pos,0,text.len(),!back,true)
+        // A line join is a separate edit from deleting the next word.
+        if back {
+            let at=pos
+            while at>edge && text.byte(at-1)!=10 {at-=1}
+            d.sel.anchor=at
+        } else {
+            let at=pos
+            while at<edge && text.byte(at)!=10 {at+=1}
+            d.sel.anchor=at
+        }
+    }
+    erase(mut d,back)
+}
+
 priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool,page:u64) {
+    if !vertical_move(op) {reset_column(mut d)}
     let pos=d.sel.caret
     let i=row_at(rows,pos)
     let row=rows[i]
@@ -153,8 +191,9 @@ priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool,page:u64) {
         else if pos<d.doc.len() {pos=d.doc.text().next_grapheme(pos)}
     } else if op=="home" {pos=row.start}
     else if op=="end" {pos=row.end}
-    else {
-        let col=column(d.doc.text(),row,pos)
+    else if vertical_move(op) {
+        if d.preferred_column==std.u64.MAX {d.preferred_column=column(d.doc.text(),row,pos)}
+        let col=d.preferred_column
         if op=="pageUp" {pos=if page>i {0} else {offset(d.doc.text(),rows[i-page],col)}}
         if op=="pageDown" {pos=if i+page>=rows.len() {d.doc.len()} else {offset(d.doc.text(),rows[i+page],col)}}
         if op=="up" {pos=if i==0 {0} else {offset(d.doc.text(),rows[i-1],col)}}
@@ -165,6 +204,10 @@ priv fn navigate(mut d:Draft,rows:Vec<Row>,op:str,extend:bool,page:u64) {
 
 priv fn key_action(key:ui.KeyIn,mods:ui.Mods) -> ui.Reply<Action> {
     if mods.cmd || mods.ctrl {
+        // Reuse the deletion actions so table, disclosure and YAML
+        // protections still get first refusal in the Visual editor.
+        if key is .Backspace {return .Send(Action {op:"back",text:"word"})}
+        if key is .Delete {return .Send(Action {op:"delete",text:"word"})}
         if key is .Char {ch:c} {
             // Give shifted commands (e.g. strikethrough) to the shortcut map.
             if mods.shift && c!='z' {return .Pass}

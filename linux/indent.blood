@@ -1,0 +1,44 @@
+namespace fullbleed
+
+// Indent physical lines in one undo step, regardless of wrapping or
+// selection direction. A selection ending at column zero leaves that
+// last line alone. Plain Tab at the caret still inserts spaces inline.
+priv fn editor_tab(mut d:Draft,reverse:bool,step:str) {
+    let lo=std.num.min(d.sel.anchor,d.sel.caret)
+    let hi=std.num.max(d.sel.anchor,d.sel.caret)
+    if !reverse && lo==hi {insert(mut d,step);return}
+    let text=d.doc.text()
+    let first=lo
+    while first>0 && text.byte(first-1)!=10 {first-=1}
+    let row=first
+    let out=""
+    let left=lo
+    let right=hi
+    loop {
+        let end=text.find_from("\n",row) ?? text.len()
+        let content=row
+        if reverse {
+            if row<end && text.byte(row)==9 {content+=1}
+            else {
+                while content<end && content-row<step.len() && text.byte(content)==32 {content+=1}
+            }
+        } else if row<end {out.push(step)}
+        if row==first {left=first+out.len()+(std.num.max(lo,content)-content)}
+        right=first+out.len()+(std.num.max(hi,content)-content)
+        out.push(text[content..end])
+        if end>=hi || end+1==hi {
+            row=end
+            break
+        }
+        out.push("\n")
+        row=end+1
+    }
+    if out==text[first..row] {return}
+    let extra=if d.crlf {std.bytes.count_byte(text,10u8)} else {0u64}
+    if text.len()-(row-first)+out.len()+extra>4194304 {d.status="Indentation would exceed 4 MiB";return}
+    let backward=d.sel.anchor>d.sel.caret
+    apply_edit(mut d,.Replace {selection:ui.doc.Selection {anchor:first,caret:row},text:move out})
+    left=ui.doc.boundary(d.doc.text(),left,.After)
+    right=ui.doc.boundary(d.doc.text(),right,.After)
+    d.sel=if backward {ui.doc.Selection {anchor:right,caret:left}} else {ui.doc.Selection {anchor:left,caret:right}}
+}

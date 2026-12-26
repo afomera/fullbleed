@@ -1,6 +1,6 @@
 namespace fullbleed
 
-priv fn file_row(mut v:ui.View<Action>,item:FileEntry,path:str,t:Theme,i:u64,w:f32) {
+priv fn file_row(mut v:ui.View<Action>,item:FileEntry,path:str,t:Theme,i:u64,w:f32,context_menu:bool) {
     let on=item.path==path
     let x=std.num.min(item.depth.to_f32()*14.0,w-118.0)+6.0
     let tinted=!item.tint.is_empty()
@@ -25,17 +25,20 @@ priv fn file_row(mut v:ui.View<Action>,item:FileEntry,path:str,t:Theme,i:u64,w:f
             label(mut v,"title",file_name(item.path),x+41.0,0.0,w-x-49.0,31.0,12.5,
                 if on {t.accent} else {t.ink},if item.depth==0 || on {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR})
         }
-        if item.folder {
+        if context_menu || item.folder {
             let anchor=v.scope_id()
             v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
-                if e.kind is .Down {button:.Right,clicks:_} {return .Send(Action {op:"styleFolder",index:i,anchor})}
+                if e.kind is .Down {button:.Right,clicks:_} {
+                    return .Send(Action {op:if context_menu {"locationMenu"} else {"styleFolder"},index:i,anchor,
+                        target:std.num.max(0.0f32,e.rect.y+e.y).to_u64()})
+                }
                 .Pass
             })
         }
     }
 }
 
-priv fn sidebar(mut v:ui.View<Action>,entries:Vec<FileEntry>,recent:Vec<str>,path:str,t:Theme,side:f32,h:f32) {
+priv fn sidebar(mut v:ui.View<Action>,entries:Vec<FileEntry>,recent:Vec<str>,path:str,t:Theme,side:f32,h:f32,context_menu:bool) {
     let w=side-20.0
     fill(mut v,"panel",0.0,55.0,side,h-55.0,t.panel,0.0)
     fill(mut v,"edge",side-1.0,55.0,1.0,h-55.0,t.line,0.0)
@@ -65,7 +68,7 @@ priv fn sidebar(mut v:ui.View<Action>,entries:Vec<FileEntry>,recent:Vec<str>,pat
                     }
                     start=end
                 }
-                for i in 0..n {file_row(mut v,entries[i],path,t,i,w)}
+                for i in 0..n {file_row(mut v,entries[i],path,t,i,w,context_menu)}
                 if count>0 {
                     label(mut v,"recent","Recents",8.0,bottom+13.0,w-16.0,30.0,12.0,t.muted,ui.FACE_SEMIBOLD)
                     for i in 0..count {

@@ -81,7 +81,8 @@ priv fn pane_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
         s.resizing=false
     } else if a.op=="pane:balance" {s.resizing=false;s.ratio=0.5}
     else if a.op=="pane:sync" {s.settings.prefs.sync=!s.settings.prefs.sync}
-    else if a.op=="dropPreview" {
+    else if a.op=="dropPreview" || a.op=="positionPreview" {
+        if a.op=="positionPreview" {s.mode="split";s.d.editing_properties=false}
         s.settings.prefs.vertical=a.text=="top" || a.text=="bottom"
         s.settings.prefs.reverse=a.text=="top" || a.text=="left"
     } else {return false}

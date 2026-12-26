@@ -187,6 +187,10 @@ priv fn metadata_input(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Win
     let typing=op=="insert" || op=="tab" || op=="space" || op=="enter" || op=="paste"
     if !typing && op!="delete" && op!="back" && op!="cut" && op!="mark" {return false}
     if yaml {
+        if op=="tab" && (lo!=hi || a.index!=0) {
+            editor_tab(mut s.d,a.index!=0,"  ")
+            return true
+        }
         if op=="back" && lo==hi && lo==b.start {return true}
         if op=="delete" && lo==hi && hi==b.end {return true}
         if !typing {return op=="mark"}

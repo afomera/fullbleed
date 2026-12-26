@@ -8,6 +8,17 @@ priv fn visual_end(layout:VisualState,line:VisualLine) -> u64 {
     if line.first<line.last {layout.spans[line.last-1].end} else {line.end}
 }
 
+// Span soft wraps, stopping at hard breaks and table borders. Use the
+// same visible limits as Home and End to leave block markers intact.
+priv fn visual_line_selection(layout:VisualState,index:u64) -> ui.doc.Selection {
+    let lines=layout.lines
+    let first=index
+    let last=index
+    while first>0 && lines[first-1].end==lines[first].start && lines[first-1].cell==lines[index].cell {first-=1}
+    while last+1<lines.len() && lines[last].end==lines[last+1].start && lines[last+1].cell==lines[index].cell {last+=1}
+    ui.doc.Selection {anchor:visual_begin(layout,lines[first]),caret:visual_end(layout,lines[last])}
+}
+
 // The insertion point immediately after the formatted text can be just
 // before a hidden closing delimiter. Return belongs after that delimiter
 // so the new paragraph/list item doesn't inherit malformed markup.
@@ -37,6 +48,30 @@ priv fn visual_word_edge(layout:VisualState,text:str,pos:u64,right:bool) -> u64 
         }
     }
     visual_step(layout,text,pos,right)
+}
+
+// Jump over the nearest hidden delimiter before selecting a word, never
+// through it. Soft wraps and syntax colors can split a single visible word
+// into adjacent spans, so use the whole contiguous run of source bytes.
+priv fn visual_delete_word(layout:VisualState,line:VisualLine,text:str,pos:u64,back:bool) -> Option<ui.doc.Selection> {
+    for i in line.first..line.last {
+        let j=if back {line.last-1-(i-line.first)} else {i}
+        let span=layout.spans[j]
+        if span.start==span.end || (back && pos<=span.start) || (!back && pos>=span.end) {continue}
+        let start=span.start
+        let end=span.end
+        let at=std.num.clamp(pos,start,end)
+        while back && j>0 && layout.spans[j-1].end==start {
+            j-=1
+            start=layout.spans[j].start
+        }
+        while !back && j+1<layout.spans.len() && layout.spans[j+1].start==end {
+            j+=1
+            end=layout.spans[j].end
+        }
+        return .Some(ui.doc.Selection {anchor:at,caret:word_edge(text,at,start,end,!back,true)})
+    }
+    .None
 }
 
 priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui.WindowHost} {
@@ -102,6 +137,13 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         s.visual.scroll=if op=="scrollUp" {std.num.max(0.0f32,s.visual.scroll-delta)} else {s.visual.scroll+delta}
         return true
     }
+    if op=="visualLine" {
+        let at=std.num.min(a.index,s.visual.lines.len()-1)
+        s.d.sel=visual_line_selection(s.visual,at)
+        s.visual.virtual_cell=s.visual.lines[at].cell
+        s.dragging=false
+        return true
+    }
     if op=="visualPlace" || op=="visualExtend" || op=="visualWord" {
         let line=s.visual.lines[std.num.min(a.index,s.visual.lines.len()-1)]
         let pos=visual_hit(s,win,line,a.target.to_f32())
@@ -120,6 +162,7 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
     let index=visual_at(s.visual,pos)
     let line=s.visual.lines[index]
     let extend=a.index!=0
+    if vertical_move(op) && s.d.preferred_x<0.0 {s.d.preferred_x=visual_x(s,win,line,pos)}
     let selected=s.d.sel.anchor!=pos
     if line.summary!=std.u64.MAX && !selected {
         if op=="enter" || op=="space" {return metadata_action(mut s,Action {op:"disclosure",index:line.summary})}
@@ -140,7 +183,7 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
             return true
         }
         if op=="up" || op=="down" {
-            let x=visual_x(s,win,line,pos)
+            let x=s.d.preferred_x
             let y=if op=="up" {
                 if index>0 && s.visual.lines[index-1].cell==line.cell {line.y-1.0}
                 else {line.grid_y-1.0}
@@ -177,7 +220,7 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         let next=visual_word_edge(s.visual,s.d.doc.text(),pos,op=="wordRight")
         select_to(mut s.d,next,extend)
     } else if op=="pageUp" || op=="pageDown" {
-        let x=visual_x(s,win,line,pos)
+        let x=s.d.preferred_x
         let distance=std.num.max(line.height,s.visual.height-40.0)
         let y=if op=="pageUp" {line.y-distance} else {line.y+distance}
         let next=visual_target(s,x,y)
@@ -186,7 +229,7 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
     } else if op=="home" {select_to(mut s.d,visual_begin(s.visual,line),extend)}
     else if op=="end" {select_to(mut s.d,visual_end(s.visual,line),extend)}
     else if op=="up" || op=="down" {
-        let x=visual_x(s,win,line,pos)
+        let x=s.d.preferred_x
         let next=if op=="up" {
             if index>0 {visual_hit(s,win,s.visual.lines[index-1],x)} else {visual_begin(s.visual,line)}
         } else {
@@ -205,6 +248,13 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
     } else if (op=="back" || op=="delete") && !selected {
         let back=op=="back"
         let text=s.d.doc.text()
+        if a.text=="word" {
+            if visual_delete_word(s.visual,line,text,pos,back) is .Some(selection) {
+                s.d.sel=selection
+                insert(mut s.d,"")
+                return true
+            }
+        }
         if back && pos==visual_begin(s.visual,line) && pos>line.start {
             let prefix=text[line.start..pos]
             // Remove the block marker only. A heading can itself begin

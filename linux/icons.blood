@@ -13,7 +13,11 @@ priv fn stroke(mut c:ui.canvas.Ctx,p:[f32],st:ui.canvas.StrokeStyle) {
 
 priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
     let st=ui.canvas.StrokeStyle {ink,width:1.35}
-    if sym.starts_with("rectangle.split.") || sym=="sidebar.left" || sym.ends_with("half.filled") {
+    if sym=="ellipsis" {
+        for x in [3.0f32,8.0f32,13.0f32] {
+            c.arc(pt(x,8.0),0.78,0.0,6.284,st)
+        }
+    } else if sym.starts_with("rectangle.split.") || sym=="sidebar.left" || sym.ends_with("half.filled") {
         stroke(mut c,[2.5,2.5,13.5,2.5,14.5,3.5,14.5,12.5,13.5,13.5,2.5,13.5,1.5,12.5,1.5,3.5,2.5,2.5],st)
         let top=sym=="rectangle.tophalf.filled"
         let left=sym=="rectangle.lefthalf.filled"

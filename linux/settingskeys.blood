@@ -112,8 +112,7 @@ priv fn settings_shortcuts(mut v:ui.View<Action>,s:Linux) {
     }
     for c in commands(s.settings.prefs) {
         if s.starting && c.op!="settings" && c.op!="open" && c.op!="openFolder" && c.op!="new" && c.op!="newTab" && c.op!="quit" {continue}
-        let action=if c.op.starts_with("mark:") {Action {op:"mark",text:c.op[5..c.op.len()].clone()}} else {Action {op:c.op.clone()}}
-        shortcut_key(mut v,c.chord,action)
+        shortcut_key(mut v,c.chord,command_action(c.op))
     }
 }
 

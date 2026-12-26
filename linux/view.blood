@@ -42,7 +42,7 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         source_spans(mut v,s,t,r,y,cell)
         if active && !s.composition.text.is_empty() {
             composition_mark(mut v,s.composition,t,source_inset(s)+cell*column(text,r,s.d.sel.caret).to_f32(),y,w)
-        } else if active && a==b && b>=r.start && b<=r.end && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && s.tool!="export" && s.tool!="print" && !s.syntax.menu.open {
+        } else if active && a==b && b>=r.start && b<=r.end && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && s.tool!="export" && s.tool!="print" && !s.syntax.menu.open && !s.menu.open {
             fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
@@ -76,7 +76,8 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         if press || (s.dragging && e.kind is .Move) {
             let row=std.num.min(s.rows.len()-1,top+(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64())
             let col=(std.num.max(0.0f32,e.x-source_inset(s))/std.num.max(cell,1.0f32)+0.5).to_u64()
-            let op=if e.kind is .Down {button:.Left,clicks:2} {"sourceWord"}
+            let op=if e.kind is .Down {button:.Left,clicks:3} {"sourceLine"}
+                else if e.kind is .Down {button:.Left,clicks:2} {"sourceWord"}
                 else if press && !e.mods.shift {"place"} else {"extend"}
             return .Send(Action {op,index:row,target:col})
         }
@@ -148,7 +149,8 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
     let bar=v.style(ui.Style {bg:.Some(color(t.bar))})
     let line=v.style(ui.Style {bg:.Some(color(t.line))})
     v.stack("main",ui.Box {h:.Fill,style:bar}) {mut v =>
-        settings_shortcuts(mut v,s)
+        if !s.menu.open {settings_shortcuts(mut v,s)}
+        if !s.confirm {v.key(.F {n:10u8},ui.Mods {},Action {op:"commandMenu"})}
         v.key(.Escape,ui.Mods {},Action {op:if s.confirm {"cancel"} else {"hide"}})
         let name=file_name(s.d.path)
         if s.confirm {
@@ -162,16 +164,17 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
         } else {
             button(mut v,t,"sidebar","sidebar.left","",12.0,12.0,32.0,s.sidebar)
             button(mut v,t,"open","folder","",49.0,12.0,32.0,s.tool=="open")
-            label(mut v,"filename",if status_title {s.d.status} else {name},92.0,0.0,w-215.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+            label(mut v,"filename",if status_title {s.d.status} else {name},92.0,0.0,w-253.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
             if s.d.dirty && !status_title {
-                let len=std.num.min(w-215.0,v.measure_text(name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD)))
+                let len=std.num.min(w-253.0,v.measure_text(name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD)))
                 fill(mut v,"dirty",100.0+len,24.0,6.0,6.0,t.accent,3.0)
             }
-            button(mut v,t,"format","textformat","",w-90.0,12.0,32.0,s.tool=="format")
-            button(mut v,t,"saveFile","save","",w-52.0,12.0,32.0,false)
+            button(mut v,t,"format","textformat","",w-128.0,12.0,32.0,s.tool=="format")
+            button(mut v,t,"saveFile","save","",w-90.0,12.0,32.0,false)
+            button(mut v,t,"commandMenu","ellipsis","",w-52.0,12.0,32.0,s.menu.open)
         }
         fill(mut v,"rule",0.0,54.0,w,1.0,t.line,0.0)
-        if left>0.0 {sidebar(mut v,s.entries,s.library.recent,s.d.path,t,left,h)}
+        if left>0.0 {sidebar(mut v,s.entries,s.library.recent,s.d.path,t,left,h,true)}
         if right>0.0 {
             let active=0u64
             let ln=s.rows[row_at(s.rows,s.d.sel.caret)].line
@@ -235,6 +238,7 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
         if !external_picker(s) && s.syntax.menu.open {language_panel(mut v,s,t,w,h)}
         if !s.picture_pane && s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
         if !s.picture_pane {note_tip(mut v,s,w,h)}
+        if s.menu.open {command_panel(mut v,s,w,h)}
     }
 }
 

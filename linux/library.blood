@@ -102,9 +102,56 @@ priv fn add_location(mut s:Linux,path:str) needs {std.sys.Fs} {
     store_library(mut s)
 }
 
-priv fn library_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,ui.WindowHost} {
+// FileManager1 expects an array of URIs in GVariant syntax. Encode every
+// non-path byte, including quotes, before passing it as a single argument.
+priv fn location_uri(path:str) -> str {
+    let uri="file://"
+    let digits="0123456789ABCDEF"
+    for i in 0..path.len() {
+        let b=path.byte(i)
+        if (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) ||
+            b==47 || b==45 || b==46 || b==95 || b==126 {
+            uri.push(path[i..i+1])
+        } else {
+            let hi=b.to_u64()/16
+            let lo=b.to_u64()%16
+            uri.push("%")
+            uri.push(digits[hi..hi+1])
+            uri.push(digits[lo..lo+1])
+        }
+    }
+    move uri
+}
+
+priv fn reveal_location(path:str) -> bool needs {std.sys.Process} {
+    if !path.starts_with("/") {return false}
+    let cmd=std.sys.command("gdbus")
+    for arg in ["call","--session","--timeout","2","--dest","org.freedesktop.FileManager1",
+        "--object-path","/org/freedesktop/FileManager1","--method","org.freedesktop.FileManager1.ShowItems",
+        "['${location_uri(path)}']",""] {std.sys.arg(mut cmd,arg)}
+    if (try std.sys.Process.run_status(cmd)) is .Ok(result) {
+        if result.status is .Code {code:0} {return true}
+    }
+    // Never execute an unknown file. Desktops without ShowItems can still
+    // open the enclosing directory through their default file manager.
+    desktop_open(location_uri(std.path.parent(path) ?? return false))
+}
+
+test "ShowItems handles arbitrary UTF-8 names as a single local file URI" {
+    let path="/tmp/It's 100% #1/筆?.md"
+    assert location_uri(path)=="file:///tmp/It%27s%20100%25%20%231/%E7%AD%86%3F.md"
+    let paths=drop_paths(location_uri(path))
+    assert paths.len()==1 && paths[0]==path
+}
+
+priv fn library_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,std.sys.Process,ui.WindowHost} {
     if s.popup.kind=="folder" {
-        if a.op=="folderChoice" {
+        if a.op=="revealFile" {
+            if !reveal_location(s.popup.path) {s.d.status="Could not open file manager"}
+            s.popup=Popover {}
+        } else if a.op=="customizeFolder" {
+            s.popup.query=""
+        } else if a.op=="folderChoice" {
             let path=s.popup.path.clone()
             if a.index==0 && s.popup.root {
                 let _=change_locations(mut s.library.locations,"unpinFolder",path)
@@ -121,9 +168,12 @@ priv fn library_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sy
             rebuild_library(mut s)
             store_library(mut s)
         } else if a.op=="hide" || a.op=="hidePopover" || a.op=="quit" {s.popup=Popover {}}
-        return true
+        return a.op!="quit"
     }
-    if a.op=="sidebar" {
+    if a.op=="revealCurrent" {
+        if s.d.untitled || s.d.fresh {s.d.status="Save the document first"}
+        else if !reveal_location(s.d.path) {s.d.status="Could not open file manager"}
+    } else if a.op=="sidebar" {
         s.sidebar=!s.sidebar
         if s.sidebar {rebuild_library(mut s)}
     } else if a.op=="outline" {s.outline=!s.outline}
@@ -133,17 +183,18 @@ priv fn library_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sy
             let path=s.library.recent[a.index].clone()
             open_note(mut s,path,win)
         }
-    } else if a.op=="fileEntry" || a.op=="styleFolder" {
+    } else if a.op=="fileEntry" || a.op=="styleFolder" || a.op=="locationMenu" {
         if a.index>=s.entries.len() {return true}
         let row=s.entries[a.index].clone()
-        if row.folder && a.op=="styleFolder" {
+        if a.op=="locationMenu" || (row.folder && a.op=="styleFolder") {
             s.popup=Popover {kind:"folder",root:row.depth==0,path:row.path.clone(),style:folder_style(s.library,row.path),
+                query:if a.op=="styleFolder" {""} else if row.folder {"directory"} else {"file"},
                 y:85.0+31.0*a.index.to_f32()}
         } else if row.folder {
             let _=change_locations(mut s.library.locations,"toggleFolder",row.path)
             rebuild_library(mut s)
             store_library(mut s)
-        } else if row.reveal {s.d.status="This file is not editable"}
+        } else if row.reveal {if !reveal_location(row.path) {s.d.status="Could not open file manager"}}
         else {open_note(mut s,row.path,win)}
     } else if a.op=="startSide" {s.resizing_side=a.index}
     else if a.op=="dragSide" {
@@ -194,19 +245,42 @@ priv fn resize_edge(mut v:ui.View<Action>,s:Linux,n:u64,x:f32,h:f32,available:f3
 }
 
 priv fn style_panel(mut v:ui.View<Action>,s:Linux,t:Theme,side:f32,w:f32,h:f32) {
-    let x=std.num.min(side+5.0,w-296.0)
-    let y=std.num.clamp(s.popup.y,3.0,std.num.max(3.0f32,h-317.0))
+    let context=!s.popup.query.is_empty()
+    let directory=s.popup.query=="directory"
+    let width:f32=if context {224.0} else {291.0}
+    let height:f32=if !context {312.0} else if !directory {44.0} else if s.popup.root {114.0} else {76.0}
+    let x=std.num.min(side+5.0,w-width-5.0)
+    let y=std.num.clamp(s.popup.y,3.0,std.num.max(3.0f32,h-height-5.0))
     let layer=v.style(ui.Style {overlay:true,blocks_input:true})
     v.stack("overlay",ui.Box {style:layer,h:.Fill}) {mut v =>
         v.rect("outside",ui.Box.fill())
         v.on_click(Action {op:"hidePopover"})
         v.key(.Escape,ui.Mods {},Action {op:"hidePopover"})
-        v.stack("anchor",at(x,y,291.0,312.0)) {mut v =>
+        v.stack("anchor",at(x,y,width,height)) {mut v =>
             let panel=v.style(ui.Style {blocks_input:true,bg:.Some(color(t.panel)),border:.Some(color(t.line)),
                 border_w:1.0,radius:11.0,shadow_blur:14.0,shadow_dy:5.0,shadow_alpha:0.2})
             v.stack("panel",ui.Box {style:panel,h:.Fill}) {mut v =>
-                render_folder_options(mut v,s.popup,t)
+                if !context {render_folder_options(mut v,s.popup,t)}
+                else {
+                    if directory {location_choice(mut v,t,"customizeFolder","paintpalette.fill","Color and Icon…",7.0,width)}
+                    location_choice(mut v,t,"revealFile","folder","Show in File Manager",if directory {39.0} else {7.0},width)
+                    if directory && s.popup.root {
+                        fill(mut v,"rule",12.0,75.0,width-24.0,1.0,t.line,0.0)
+                        location_choice(mut v,t,"folderChoice","xmark","Remove from Sidebar",79.0,width)
+                    }
+                }
             }
+        }
+    }
+}
+
+priv fn location_choice(mut v:ui.View<Action>,t:Theme,op:str,symbol:str,title:str,y:f32,width:f32) {
+    let style=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.selected))})
+    v.stack(op,at(6.0,y,width-12.0,30.0)) {mut v =>
+        v.stack("choice",ui.Box {h:.Fill,style}) {mut v =>
+            v.on_click(Action {op:op.clone()})
+            icon(mut v,"icon",symbol,8.0,7.0,16.0,t.muted)
+            label(mut v,"name",title,33.0,0.0,width-51.0,30.0,13.0,t.ink,ui.FACE_MEDIUM)
         }
     }
 }

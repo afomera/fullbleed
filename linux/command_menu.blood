@@ -1,0 +1,137 @@
+namespace fullbleed
+
+priv struct CommandMenu {open:bool=false,filter:str="",selected:u64=0}
+
+priv fn command_field() -> ui.Id {
+    ui.key("desktop").child("main").child("commands").child("position").child("panel").child("search")
+}
+
+// Menu and keyboard shortcuts share dispatch, including selection handling,
+// unsaved-document prompts and the user's current key assignments.
+priv fn command_action(op:str) -> Action {
+    if op.starts_with("mark:") {return Action {op:"mark",text:op[5..op.len()].clone()}}
+    if op.starts_with("preview:") {return Action {op:"positionPreview",text:op[8..op.len()].clone()}}
+    Action {op:op.clone()}
+}
+
+priv fn menu_items(p:LinuxPreferences,query:str) -> Vec<LinuxCommand> {
+    let items=commands(p)
+    items.push(LinuxCommand {op:"revealCurrent",title:"Show in File Manager",chord:""})
+    // Group file operations together and leave Quit at the bottom.
+    let extra=[
+        ["undo","Undo","z"],["redo","Redo","Z"],["cut","Cut","x"],["copy","Copy","c"],
+        ["paste","Paste","v"],["all","Select all","a"],["mark:highlight","Highlight",""],
+        ["outline","Toggle outline",""],["flipEditor","Switch editor",""],
+        ["pane:sync","Synchronize scrolling",""],["pane:balance","Balance panes",""],
+        ["preview:right","Preview on the right",""],["preview:left","Preview on the left",""],
+        ["preview:top","Preview above",""],["preview:bottom","Preview below",""],
+        ["prevTab","Previous tab",""],["nextTab","Next tab",""]
+    ]
+    for row in extra {items.push(LinuxCommand {op:row[0].clone(),title:row[1].clone(),chord:row[2].clone()})}
+    for row in quick_matches("") {
+        if row[2]=="fence" || row[2]=="callout:NOTE" || row[2]=="link" {continue}
+        let title=if row[2].starts_with("callout:") {"${row[0]} callout"}
+            else if row[2]=="table" {"Insert table"} else if row[2]=="math" {"Math equation"} else {row[0].clone()}
+        items.push(LinuxCommand {op:"mark:${row[2]}",title:move title,chord:""})
+    }
+    let result:Vec<LinuxCommand> =[]
+    let filter=std.text.ascii_lower_str(query.trim())
+    for group in ["File","Edit","Format","View","Tabs","FullBleed"] {
+        for c in items {
+            let category=match c.op {
+                "new"|"open"|"openFolder"|"save"|"saveAs"|"export"|"print"|"savePDF"|"revealCurrent"=>"File",
+                "undo"|"redo"|"copy"|"cut"|"paste"|"all"|"find"=>"Edit",
+                "newTab"|"close"|"reopen"|"prevTab"|"nextTab"=>"Tabs",
+                "settings"|"quit"=>"FullBleed",
+                "codePicker"|"formatTable"=>"Format",
+                _=>if c.op.starts_with("mark:") {"Format"} else {"View"}
+            }
+            if category!=group {continue}
+            let alias=if c.op=="mark:properties" {"frontmatter yaml"} else if c.op=="find" {"replace"} else {""}
+            if !filter.is_empty() && !std.text.ascii_lower_str("$group ${c.title} $alias").contains(filter) {continue}
+            let hint=if c.op=="prevTab" {"Ctrl + Shift + Tab"} else if c.op=="nextTab" {"Ctrl + Tab"}
+                else if c.chord.is_empty() {""} else {display_chord(c.chord)}
+            result.push(LinuxCommand {op:c.op.clone(),title:c.title.clone(),chord:move hint})
+        }
+    }
+    move result
+}
+
+priv fn menu_action(mut s:Linux,a:Action) -> bool {
+    if a.op=="commandMenu" {
+        if s.confirm || s.starting || !s.theme_link.items.is_empty() || s.syntax.menu.open || !s.pictures.zoom.is_empty() {return true}
+        s.popup=Popover {}
+        s.panes.menu=false
+        s.menu=CommandMenu {open:!s.menu.open}
+        return true
+    }
+    if !s.menu.open || a.op=="agent" || a.op=="noteTip" || a.op=="preedit" {return false}
+    if a.op=="commandMove" {s.menu.selected=a.index;return true}
+    s.menu=CommandMenu {}
+    a.op=="hide"
+}
+
+priv fn command_panel(mut v:ui.View<Action>,s:Linux,w:f32,h:f32) {
+    let t=s.palette
+    let m=s.menu
+    let rows=menu_items(s.settings.prefs,m.filter)
+    let count=rows.len()
+    let shown=std.num.min(std.num.clamp(count,1u64,13u64),(std.num.max(30.0f32,h-124.0)/30.0).to_u64())
+    let width=std.num.min(346.0f32,w-24.0)
+    let height=56.0+shown.to_f32()*30.0
+    let layer=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("commands",ui.Box {h:.Fill,style:layer}) {mut v =>
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(Action {op:"hide"})
+        v.decorative()
+        v.stack("position",at(w-width-14.0,49.0,width,height)) {mut v =>
+            let style=v.style(ui.Style {radius:12.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.bar)),
+                pad:ui.Insets.all(8.0),shadow_blur:18.0,shadow_alpha:0.28,shadow_dy:6.0,clip_children:true})
+            v.col("panel",ui.Box {style,h:.Fill,gap:7.0}) {mut v =>
+                let field=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:6.0,pad:ui.Insets.all(7.0)})
+                v.field("search","Search commands",m.filter,ui.FieldSpec {style:field,h:fixed(32.0)},
+                    |move value| Action {op:"filterCommands",text:move value})
+                if count==0 {
+                    label(mut v,"empty","No matching commands",10.0,0.0,width-30.0,30.0,13.0,t.muted,ui.FACE_MEDIUM)
+                    return
+                }
+                let active=std.num.min(m.selected,count-1)
+                v.key(.Enter,ui.Mods {},command_action(rows[active].op))
+                v.key(.Up,ui.Mods {},Action {op:"commandMove",index:language_move(count,active,false)})
+                v.key(.Down,ui.Mods {},Action {op:"commandMove",index:language_move(count,active,true)})
+                let first=if active>=shown {active-shown+1} else {0}
+                v.scroll("list$first-${m.filter}",ui.Box.fill()) {mut v =>
+                    for i in first..count {
+                        let row=rows[i]
+                        let st=v.style(ui.Style {radius:6.0,bg:if i==active {.Some(color(t.selected))} else {.None},hover_bg:.Some(color(t.hover))})
+                        v.stack("row$i",ui.Box {h:fixed(30.0),style:st}) {mut v =>
+                            v.on_click(command_action(row.op))
+                            let span=v.measure_text(row.chord,ui.Font.sized(11.5,ui.FACE_MEDIUM))
+                            let end=width-32.0-span
+                            label(mut v,"name",row.title,10.0,0.0,end-16.0,30.0,13.0,t.ink,ui.FACE_MEDIUM)
+                            if span>0.0 {label(mut v,"key",row.chord,end,0.0,span+3.0,30.0,11.5,t.muted,ui.FACE_MEDIUM)}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Command menu follows reassigned keys and exposes every command once" {
+    let p=LinuxPreferences {}
+    assert rebind(mut p,"save","K")==""
+    let items=menu_items(p,"")
+    for i in 0..items.len() {
+        for j in 0..i {assert items[i].op!=items[j].op}
+    }
+    for c in commands(p) {
+        let found=false
+        for row in items {if row.op==c.op {found=true;assert row.chord==display_chord(c.chord)}}
+        assert found
+    }
+    assert menu_items(p," YAML ")[0].op=="mark:properties"
+    assert menu_items(p,"PDF")[0].op=="savePDF"
+    assert command_action(menu_items(p,"warning")[0].op).text=="callout:WARNING"
+    assert menu_items(p,"no such entry").is_empty()
+}

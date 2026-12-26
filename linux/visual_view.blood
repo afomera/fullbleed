@@ -147,7 +147,7 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         }
         if y+line.height<=0.0 {continue}
         if y>=h {break}
-        visual_row(mut v,s,t,i,y,w,active==i && s.d.sel.caret>=line.start)
+        visual_row(mut v,s,t,i,y,w,active==i && s.d.sel.caret>=line.start && !s.menu.open && !s.syntax.menu.open)
     }
     if s.visual.total>h {
         let thumb=std.num.max(22.0f32,h*h/s.visual.total)
@@ -198,7 +198,8 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             if press && line.task!=std.u64.MAX && e.x>line.x-29.0 && e.x<line.x-6.0 {
                 return .Send(Action {op:"task",index:line.task})
             }
-            let op=if e.kind is .Down {button:.Left,clicks:2} {"visualWord"}
+            let op=if e.kind is .Down {button:.Left,clicks:3} {"visualLine"}
+                else if e.kind is .Down {button:.Left,clicks:2} {"visualWord"}
                 else if press && !e.mods.shift {"visualPlace"} else {"visualExtend"}
             return .Send(Action {op,index:i,target:std.num.max(0.0f32,e.x).to_u64()})
         }

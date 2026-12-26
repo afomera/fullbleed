@@ -14,6 +14,9 @@ priv struct Draft {
     edited_table:u64=0
     disclosures:Vec<u64> =[]
     source_left:u64=0
+    // Keep the horizontal target while moving across shorter lines.
+    preferred_column:u64=std.u64.MAX
+    preferred_x:f32=-1.0
     sel:ui.doc.Selection=ui.doc.Selection {}
     status:str=""
 }
@@ -67,6 +70,7 @@ priv fn write_body(mut d:Draft,move body:str) -> bool needs {std.sys.Fs} {
 }
 
 priv fn apply_edit(mut d:Draft,edit:ui.doc.Edit) {
+    reset_column(mut d)
     let rev=d.doc.rev()
     let delta=d.doc.apply(rev,edit) ?? return
     let at=ui.doc.boundary(d.doc.text(),delta.at+delta.inserted_len,.After)

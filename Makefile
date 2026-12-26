@@ -170,6 +170,7 @@ linux-smoke: linux
 	sh linux/roundtrip.sh
 
 linux-desktop-smoke: linux
+	sh linux/navigation-smoke.sh
 	sh linux/print-smoke.sh
 	sh linux/accessibility-smoke.sh
 	sh linux/ime-smoke.sh

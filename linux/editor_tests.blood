@@ -1,0 +1,93 @@
+namespace fullbleed
+
+test "Vertical navigation remembers the column across short lines and resets on horizontal movement" {
+    let d=draft("doc.md","abcdef\nx\nabcdef",false)
+    let rows=wrap_source(d.doc.text(),80)
+    select_to(mut d,5,false)
+    navigate(mut d,rows,"down",true,10)
+    assert d.sel.anchor==5 && d.sel.caret==8
+    navigate(mut d,rows,"down",true,10)
+    assert d.sel.anchor==5 && d.sel.caret==14
+    navigate(mut d,rows,"up",false,10)
+    navigate(mut d,rows,"left",false,10)
+    navigate(mut d,rows,"up",false,10)
+    assert d.sel.caret==0
+}
+
+test "Linux triple-click crosses soft wraps without selecting adjacent lines or cells" {
+    let rows=wrap_source("abc def\nxyz",3)
+    let source=source_line_selection(rows,1)
+    assert source.anchor==0 && source.caret==8
+    let final=source_line_selection(rows,rows.len()-1)
+    assert final.anchor==8 && final.caret==11
+    let layout=VisualState {}
+    layout.spans.push(VisualSpan {run:1,start:2,end:7,x:0.0,width:40.0,size:16.0,face:ui.FACE_BOLD})
+    layout.spans.push(VisualSpan {run:1,start:7,end:9,x:0.0,width:20.0,size:16.0,face:ui.FACE_BOLD})
+    layout.lines.push(VisualLine {start:0,end:7,first:0,last:1,x:0.0,y:0.0,height:24.0,cell:0})
+    layout.lines.push(VisualLine {start:7,end:9,first:1,last:2,x:0.0,y:24.0,height:24.0,cell:0})
+    layout.lines.push(VisualLine {start:9,end:12,first:2,last:2,x:50.0,y:0.0,height:24.0,cell:1})
+    let selection=visual_line_selection(layout,1)
+    assert selection.anchor==2 && selection.caret==9
+    assert visual_line_selection(layout,0).caret==9
+}
+
+test "Linux Tab preserves reverse UTF-8 selections, blank lines and CRLF in one undo step" {
+    let d=draft("note.md","- 🩸\r\n\r\n- café\r\nnext",false)
+    let end=d.doc.len()-4
+    d.sel=ui.doc.Selection {anchor:end,caret:2}
+    editor_tab(mut d,false,"    ")
+    assert disk_text(d)=="    - 🩸\r\n\r\n    - café\r\nnext"
+    assert d.sel.anchor==end+8 && d.sel.caret==6
+    editor_tab(mut d,true,"    ")
+    assert !d.dirty && d.sel.anchor==end && d.sel.caret==2
+    apply_edit(mut d,.Undo)
+    assert d.doc.text()=="    - 🩸\n\n    - café\nnext"
+    apply_edit(mut d,.Undo)
+    assert !d.dirty
+}
+
+test "Linux Shift Tab removes a partial indent or a tab without swallowing content" {
+    let d=draft("test.md","  first\n\tsecond\nend",false)
+    d.sel=ui.doc.Selection {anchor:1,caret:10}
+    editor_tab(mut d,true,"    ")
+    assert d.doc.text()=="first\nsecond\nend" && d.sel.anchor==0 && d.sel.caret==7
+    select_to(mut d,1,false)
+    editor_tab(mut d,true,"    ")
+    assert d.sel.caret==1 && d.doc.text()=="first\nsecond\nend"
+    editor_tab(mut d,false,"    ")
+    assert d.doc.text().starts_with("f    irst") && d.sel.caret==5
+    let yaml=draft("test.md","---\nname: one\nkey: two\n---",false)
+    yaml.sel=ui.doc.Selection {anchor:4,caret:yaml.doc.len()-3}
+    editor_tab(mut yaml,false,"  ")
+    assert yaml.doc.text()=="---\n  name: one\n  key: two\n---"
+}
+
+test "Linux Control deletion keeps selections and line joins separate from words" {
+    let d=draft("test.md","one 🩸cafe\u{301}\nsecond",false)
+    select_to(mut d,d.doc.len()-7,false)
+    editor_erase(mut d,true,true)
+    assert d.doc.text()=="one \nsecond"
+    editor_erase(mut d,false,true)
+    assert d.doc.text()=="one second"
+    d.sel=ui.doc.Selection {anchor:6,caret:4}
+    editor_erase(mut d,true,true)
+    assert d.doc.text()=="one cond"
+    editor_erase(mut d,false,true)
+    assert d.doc.text()=="one "
+    assert key_action(.Backspace,ui.Mods {ctrl:true}) is .Send(_)
+    assert key_action(.Delete,ui.Mods {ctrl:true}) is .Send(_)
+}
+
+test "Linux Visual word deletion skips delimiters and spans syntax colors" {
+    let text="**one two** then"
+    let view=VisualState {}
+    view.spans.push(VisualSpan {run:1,start:2,end:7,x:0.0,width:40.0,size:16.0,face:ui.FACE_BOLD})
+    view.spans.push(VisualSpan {run:2,start:7,end:9,x:40.0,width:20.0,size:16.0,face:ui.FACE_BOLD})
+    view.spans.push(VisualSpan {run:3,start:11,end:16,x:60.0,width:50.0,size:16.0,face:ui.FACE_USER})
+    let row=VisualLine {start:0,end:16,first:0,last:3,x:0.0,y:0.0,height:24.0}
+    let back=visual_delete_word(view,row,text,11,true) ?? {assert false;return}
+    assert back.anchor==9 && back.caret==6
+    let forward=visual_delete_word(view,row,text,9,false) ?? {assert false;return}
+    assert forward.anchor==11 && forward.caret==16
+    assert visual_delete_word(view,row,text,2,true) is .None
+}

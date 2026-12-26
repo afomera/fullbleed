@@ -4,6 +4,7 @@ priv struct Linux {
     frame:WindowFrame=WindowFrame {}
     external_frame:WindowFrame=WindowFrame {}
     composition:Composition=Composition {}
+    menu:CommandMenu=CommandMenu {}
     note:NoteTip=NoteTip {}
     theme_link:ThemeLink=ThemeLink {}
     copied_until:u64=0
@@ -107,6 +108,7 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
 }
 
 priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if a.op=="filterCommands" {s.menu.filter=move a.text;s.menu.selected=0;return move cmds}
     if a.op=="find:query" || a.op=="find:replacement" {linux_find_input(mut s,a)}
     if a.op=="filterLanguage" {s.syntax.menu.filter=move a.text;s.syntax.menu.selected=0;return move cmds}
     if a.op=="query" {s.query=move a.text;return move cmds}
@@ -123,6 +125,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         return true
     }
     let op=a.op
+    if !vertical_move(op) && op!="agent" && !op.starts_with("scroll") {reset_column(mut s.d)}
     if op=="accessMove" {return true}
     if op!="paneMenu" {s.panes.menu=false}
     if op!="dropHint" {s.panes.drop=""}
@@ -137,7 +140,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     }
     if slash_action(mut s,a) {return true}
     if picture_action(mut s,a) {return true}
-    if s.popup.kind=="folder" {return library_action(mut s,a,win)}
+    if s.popup.kind=="folder" && library_action(mut s,a,win) {return true}
     if !s.confirm && !s.starting && separate_action(mut s,a) {return true}
     if !s.confirm && (op=="settings" || op=="zoomIn" || op=="zoomOut" || op=="zoomReset") {return settings_action(mut s,a)}
     if s.starting {
@@ -204,11 +207,19 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         if win.clipboard_write(a.text) {s.d.status="Copied"}
     } else if op=="mark" {
         if s.mode=="read" && s.detached!="write" {s.mode="split"}
-        format_selection(mut s.d,a.text)
+        if a.text=="properties" {
+            slash_insert(mut s.d,"","properties","",0,0)
+            if s.d.disclosures.contains(0) {metadata_toggle(mut s.d,0)}
+            s.d.editing_properties=s.mode=="visual"
+        } else {format_selection(mut s.d,a.text)}
     } else if op=="scrollDown" {s.top+=a.index}
     else if op=="scrollUp" {s.top-=std.num.min(s.top,a.index)}
     else if op=="scrollRight" {s.d.source_left+=std.num.min(s.longest,a.index)}
     else if op=="scrollLeft" {s.d.source_left-=std.num.min(s.d.source_left,a.index)}
+    else if op=="sourceLine" {
+        s.d.sel=source_line_selection(s.rows,std.num.min(a.index,s.rows.len()-1))
+        s.dragging=false
+    }
     else if op=="place" || op=="extend" || op=="sourceWord" {
         let r=source_view_row(s,s.rows[std.num.min(a.index,s.rows.len()-1)])
         let pos=offset(s.d.doc.text(),r,a.target)
@@ -224,10 +235,10 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     else if op=="insert" {insert(mut s.d,a.text)}
     else if op=="enter" {insert(mut s.d,"\n")}
     else if op=="space" {insert(mut s.d," ")}
-    else if op=="tab" {insert(mut s.d,"    ")}
+    else if op=="tab" {editor_tab(mut s.d,a.index!=0,"    ")}
     else if op=="undo" {apply_edit(mut s.d,.Undo)}
     else if op=="redo" {apply_edit(mut s.d,.Redo)}
-    else if op=="back" || op=="delete" {erase(mut s.d,op=="back")}
+    else if op=="back" || op=="delete" {editor_erase(mut s.d,op=="back",a.text=="word" && s.mode!="visual")}
     else if op=="all" {s.d.sel=ui.doc.Selection {caret:s.d.doc.len()}}
     else if op=="paste" {
         if win.clipboard_read() is .Some(value) {insert(mut s.d,value)}
@@ -349,6 +360,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
                 else if pane.is_open() {let _=window_frame(pane,a.index)}
                 continue
             }
+            if menu_action(mut s,a) {focus=true;continue}
             let previous_rev=s.d.doc.rev()
             let consumed=if s.detached=="read" {language_action(mut s,a,secondary)} else {language_action(mut s,a,scene)}
             if !consumed && !dispatch(mut s,a,win) {return 0}
@@ -361,7 +373,9 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             update_slash(mut s,a)
             if s.starting && (s.sidebar || !s.d.untitled || !s.d.status.is_empty()) {s.starting=false;tab_title(s,win)}
             if !s.starting && !s.logo.is_none() {win.release_image(s.logo);s.logo=ui.ImageId.none()}
-            if a.op=="styleFolder" && s.popup.kind=="folder" {
+            if a.op=="locationMenu" && s.popup.kind=="folder" {
+                s.popup.y=a.target.to_f32()-22.0-s.frame.height
+            } else if a.op=="styleFolder" && s.popup.kind=="folder" {
                 if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0-s.frame.height}
             }
             focus=true
@@ -385,7 +399,8 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         if s.detached!="read" {sync_panes(mut s,mut scene,editor_height)}
         pane_pointer(s,scene,mut win)
         if focus && !s.starting && s.popup.kind!="folder" {
-            let id=if s.syntax.menu.open {language_field()}
+            let id=if s.menu.open {command_field()}
+                else if s.syntax.menu.open {language_field()}
                 else if s.tool=="find" {linux_find_field(s.find)}
                 else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" || s.tool=="export" || s.tool=="print" {ui.key("desktop").child("main").child("tools").child("bar").child("query")}
                 else {ui.key("desktop").child("main").child("body").child("panes").child("source")}
