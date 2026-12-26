@@ -10,26 +10,52 @@ typedef struct { AtkObject parent; AtkObject *child; } FbNode;
 typedef AtkObjectClass FbNodeClass;
 typedef FbNode FbDocument;
 typedef FbNodeClass FbDocumentClass;
+typedef struct { FbNode parent; int index; gboolean active; char *action; } FbControl;
+typedef FbNodeClass FbControlClass;
 static void text_interface(AtkTextIface *);
 static void command_interface(AtkActionIface *);
 G_DEFINE_TYPE(FbNode, fb_node, ATK_TYPE_OBJECT)
 G_DEFINE_TYPE_WITH_CODE(FbDocument, fb_document, fb_node_get_type(),
     G_IMPLEMENT_INTERFACE(ATK_TYPE_TEXT, text_interface)
     G_IMPLEMENT_INTERFACE(ATK_TYPE_ACTION, command_interface))
+G_DEFINE_TYPE_WITH_CODE(FbControl, fb_control, fb_node_get_type(),
+    G_IMPLEMENT_INTERFACE(ATK_TYPE_ACTION, command_interface))
 
 static AtkObject *application, *frame, *document;
-static gchar *body, **commands;
+static gchar *body, *snapshot;
+static GPtrArray *controls;
 static int length, anchor, caret, pending, from, to;
 static gboolean editable, focused, enabled;
 static uint64_t tab_id, revision;
-static int child_count(AtkObject *o) { return ((FbNode *)o)->child != NULL; }
+static int child_count(AtkObject *o) {
+    return o==frame ? 1+controls->len : ((FbNode *)o)->child != NULL;
+}
 static AtkObject *child_at(AtkObject *o, int i) {
+    if (o==frame && i>0 && i<=controls->len) return g_object_ref(controls->pdata[i-1]);
     AtkObject *child = ((FbNode *)o)->child;
     return child && i==0 ? g_object_ref(child) : NULL;
 }
-static int child_index(AtkObject *o) { return o==application ? -1 : 0; }
+static int child_index(AtkObject *o) {
+    if (o==application) return -1;
+    return o==frame || o==document ? 0 : ((FbControl *)o)->index;
+}
+static AtkStateType active_state(AtkRole role) {
+    return role==ATK_ROLE_PAGE_TAB ? ATK_STATE_SELECTED : ATK_STATE_CHECKED;
+}
 static AtkStateSet *states(AtkObject *o) {
     AtkStateSet *s=atk_state_set_new();
+    if (G_TYPE_CHECK_INSTANCE_TYPE(o,fb_control_get_type())) {
+        FbControl *control=(FbControl *)o;
+        if (control->index<0) {
+            atk_state_set_add_state(s,ATK_STATE_DEFUNCT);
+            return s;
+        }
+        AtkRole role=atk_object_get_role(o);
+        if (role!=ATK_ROLE_PUSH_BUTTON) {
+            atk_state_set_add_state(s,role==ATK_ROLE_PAGE_TAB ? ATK_STATE_SELECTABLE : ATK_STATE_CHECKABLE);
+            if (control->active) atk_state_set_add_state(s,active_state(role));
+        }
+    }
     atk_state_set_add_state(s,ATK_STATE_ENABLED);
     atk_state_set_add_state(s,ATK_STATE_SENSITIVE);
     atk_state_set_add_state(s,ATK_STATE_VISIBLE);
@@ -53,6 +79,14 @@ static void fb_node_class_init(FbNodeClass *klass) {
 static void fb_node_init(FbNode *o) {}
 static void fb_document_class_init(FbDocumentClass *klass) {}
 static void fb_document_init(FbDocument *o) {}
+static void fb_control_finalize(GObject *o) {
+    g_free(((FbControl *)o)->action);
+    G_OBJECT_CLASS(fb_control_parent_class)->finalize(o);
+}
+static void fb_control_class_init(FbControlClass *klass) {
+    G_OBJECT_CLASS(klass)->finalize=fb_control_finalize;
+}
+static void fb_control_init(FbControl *o) { o->index=-1; }
 
 // AT-SPI offsets are Unicode code points. FullBleed uses UTF-8 byte indices.
 static int scalar(int byte) { return g_utf8_pointer_to_offset(body,body+byte); }
@@ -126,13 +160,21 @@ static void text_interface(AtkTextIface *iface) {
     iface->get_text_before_offset=before_offset;
     iface->get_text_after_offset=after_offset;
 }
-static int n_commands(AtkAction *a) { return g_strv_length(commands); }
+static int n_commands(AtkAction *a) {
+    return ATK_OBJECT(a)==document ? controls->len : ((FbControl *)a)->index>0;
+}
+static FbControl *command_at(AtkAction *a,int i) {
+    if (i<0 || i>=n_commands(a)) return NULL;
+    return ATK_OBJECT(a)==document ? controls->pdata[i] : (FbControl *)a;
+}
 static const gchar *name(AtkAction *a,int i) {
-    return i<0 || i>=n_commands(a) ? NULL : commands[i];
+    FbControl *c=command_at(a,i);
+    return c ? c->action : NULL;
 }
 static gboolean invoke(AtkAction *a,int i) {
-    if (!enabled || pending || !name(a,i)) return FALSE;
-    pending=i+1;
+    FbControl *c=command_at(a,i);
+    if (!enabled || pending || !c) return FALSE;
+    pending=c->index;
     return TRUE;
 }
 static void command_interface(AtkActionIface *iface) {
@@ -141,6 +183,59 @@ static void command_interface(AtkActionIface *iface) {
     iface->get_localized_name=name;
     iface->get_description=name;
     iface->do_action=invoke;
+}
+
+// Child zero remains the text interface. Keep existing objects on state
+// changes so AT-SPI clients can follow a control without losing their place.
+static void trim_controls(guint keep) {
+    while (controls->len>keep) {
+        FbControl *c=g_ptr_array_remove_index(controls,controls->len-1);
+        g_signal_emit_by_name(frame,"children-changed::remove",c->index,c,NULL);
+        c->index=-1;
+        atk_object_set_parent(ATK_OBJECT(c),NULL);
+        atk_object_notify_state_change(ATK_OBJECT(c),ATK_STATE_DEFUNCT,TRUE);
+        g_object_unref(c);
+    }
+}
+static void sync_controls(const char *labels,size_t size) {
+    if (snapshot && strlen(snapshot)==size && (!size || !memcmp(snapshot,labels,size))) return;
+    if (pending>0) pending=0;
+    g_free(snapshot);
+    snapshot=size ? g_strndup(labels,size) : g_strdup("");
+    gchar **rows=g_strsplit(snapshot,"\n",-1);
+    guint i=0;
+    for (; rows[i] && strlen(rows[i])>2; ++i) {
+        AtkRole role=rows[i][0]=='T' ? ATK_ROLE_PAGE_TAB :
+            rows[i][0]=='R' ? ATK_ROLE_RADIO_BUTTON :
+            rows[i][0]=='C' ? ATK_ROLE_CHECK_BOX : ATK_ROLE_PUSH_BUTTON;
+        gboolean active=rows[i][1]=='1';
+        char *label=rows[i]+2, *action=strchr(label,'\t');
+        if (action) *action++=0; else action=label;
+        if (i<controls->len) {
+            FbControl *c=controls->pdata[i];
+            if (atk_object_get_role(ATK_OBJECT(c))==role && !strcmp(c->action,action)
+                && !strcmp(atk_object_get_name(ATK_OBJECT(c)),label)) {
+                if (c->active!=active) {
+                    c->active=active;
+                    atk_object_notify_state_change(ATK_OBJECT(c),active_state(role),active);
+                }
+                continue;
+            }
+            trim_controls(i);
+        }
+        FbControl *c=g_object_new(fb_control_get_type(),NULL);
+        c->index=i+1;
+        c->active=active;
+        c->action=g_strdup(action);
+        atk_object_initialize(ATK_OBJECT(c),NULL);
+        atk_object_set_role(ATK_OBJECT(c),role);
+        atk_object_set_name(ATK_OBJECT(c),label);
+        atk_object_set_parent(ATK_OBJECT(c),frame);
+        g_ptr_array_add(controls,c);
+        g_signal_emit_by_name(frame,"children-changed::add",c->index,c,NULL);
+    }
+    trim_controls(i);
+    g_strfreev(rows);
 }
 
 static AtkObject *root(void) { return application; }
@@ -181,9 +276,9 @@ uint64_t fb_desktop_access_enabled(void) {
     }
     for (int i=0; i<8 && g_main_context_iteration(NULL,FALSE); i++) {}
     if (!enabled) {
-        if (document && (*body || *commands || tab_id || focused)) {
+        if (document && (*body || controls->len || tab_id || focused)) {
             g_free(body); body=g_strdup("");
-            g_strfreev(commands); commands=g_strsplit("","\n",-1);
+            sync_controls("",0);
             length=anchor=caret=pending=0;
             focused=editable=FALSE;
             tab_id=revision=0;
@@ -193,11 +288,11 @@ uint64_t fb_desktop_access_enabled(void) {
         return 0;
     }
     if (document) return available;
+    controls=g_ptr_array_new();
     application=make_node(NULL,ATK_ROLE_APPLICATION);
     frame=make_node(application,ATK_ROLE_FRAME);
     document=make_node(frame,ATK_ROLE_TEXT);
     body=g_strdup("");
-    commands=g_strsplit("","\n",-1);
     AtkUtilClass *util=g_type_class_ref(ATK_TYPE_UTIL);
     util->get_root=root;
     util->get_toolkit_name=toolkit;
@@ -241,10 +336,7 @@ uint64_t fb_desktop_access_update(const char *text, uint64_t size, const char *t
         pending=0;
     }
     g_free(caption);
-    g_strfreev(commands);
-    char *names=label_size ? g_strndup(labels,label_size) : g_strdup("");
-    commands=g_strsplit(names,"\n",-1);
-    g_free(names);
+    sync_controls(labels,label_size);
     if (editable!=(writing&1)) {
         editable=writing&1;
         atk_object_notify_state_change(document,ATK_STATE_EDITABLE,editable);

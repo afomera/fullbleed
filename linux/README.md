@@ -21,9 +21,10 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 
 ## Files and tabs
 
+- Click **…** in the toolbar or press **F10** to search commands. Type a few letters, choose a result with the arrow keys and press Return. Escape closes the menu. The shortcuts shown here follow your settings.
 - Use **Ctrl+O** to open a file, **Ctrl+Shift+O** to add a folder to Locations and **Ctrl+Shift+S** for Save As. FullBleed calls KDialog on KDE or Zenity on other desktops and tries the other helper when unavailable. Without either helper you can enter paths directly. Set `FULLBLEED_FILE_DIALOG=path` to use this mode explicitly. The path field requires a new filename when saving a copy.
 - Enable **Settings → General → Open documents in tabs** to keep your current file open when choosing another. **Ctrl+N** creates a document. **Ctrl+T** always adds a tab. Drag tabs to reorder them and use **Ctrl+Tab** or **Ctrl+Shift+Tab** to cycle.
-- Drop Markdown files from your file manager into FullBleed to open them. Middle-click a tab to close it. Right-click a location to customize or remove it without deleting files.
+- Drop Markdown files from your file manager into FullBleed to open them. Middle-click a tab to close it. Right-click a location to customize or remove it without deleting files. Right-click a file or folder and choose **Show in File Manager** to locate it. Clicking a media file does this directly. FullBleed selects the item on desktops supporting FileManager1 and otherwise opens its parent folder.
 - **Ctrl+W** closes the current tab. **Ctrl+Shift+T** reopens up to 20 closed tabs during the current session, including discarded edits. Quitting checks every tab for unsaved changes.
 
 ## Editing
@@ -32,7 +33,8 @@ Run `make linux-install` on Linux to install the executable, launcher and icon u
 - Start a line with `/` in Source or Visual. Try `/note`, `/code`, `/table` or `/frontmatter`. Choose table dimensions with the pointer or arrow keys and Return. **Settings → Editor** lets you turn slash commands off.
 - Use **Ctrl+B** for bold, **Ctrl+I** for italics, **Ctrl+Shift+X** for strikethrough, **Ctrl+K** for links and **Ctrl+Shift+L** to wrap a selection in a code block with a searchable language picker.
 - Edit formatted text in Visual. Lists and tasks continue on Return. Toggle a checkbox to change the source. Use **Aa** for common Markdown formatting. The download-shaped button saves the file.
-- Double-click a word to select it. Use **Ctrl+Left/Right** to move by word, **Ctrl+Home/End** to jump to the document edges and **Page Up/Down** to move by a screen. Hold **Shift** to extend the selection.
+- Double-click to select a word or triple-click to select a line across soft wraps. Use **Ctrl+Left/Right** to move by word, **Ctrl+Backspace/Delete** to delete by word, **Ctrl+Home/End** to jump to the document edges and **Page Up/Down** to move by a screen. Hold **Shift** to extend the selection.
+- Select several lines and use **Tab** or **Shift+Tab** to indent or unindent them together. Visual table cells keep their own Tab navigation. YAML editing uses two spaces per level.
 - Turn off wrapping in **Settings → Editor** to scroll horizontally in Source using Shift and the mouse wheel.
 - In Visual or Preview, click a code block's language button and type to filter the list. Selecting a language changes the opening fence. Highlighting uses the same Blood grammar engine and 206-language catalog as macOS. Blocks over 250,000 bytes skip highlighting.
 - In Visual, click a table cell to edit it. Use Tab and Shift+Tab to move between cells and Return for a line break. Typing a pipe escapes it. Missing cells in short rows get their delimiters on the first edit. **Ctrl+Shift+M** aligns the pipes in the current table. Enable automatic alignment in **Settings → Editor** to do this when leaving an edited table.
@@ -61,9 +63,9 @@ Preferences, saved locations, folder styles and Recents live in `$XDG_CONFIG_HOM
 
 ## Input and accessibility
 
-On Wayland, compositors supporting `text-input-v3` can display their input method candidates at the caret. In Source and Visual, composing text is underlined and stays outside the draft until committed. Undo removes a committed phrase in one step. Surrounding-text reconversion is not supported. On X11, dead keys and Compose sequences work, but there is no direct IBus or Fcitx integration.
+On Wayland, compositors supporting `text-input-v3` can display their input method candidates at the caret. On X11, FullBleed uses IBus when `libibus-1.0.so.5` is installed and the session sets `GTK_IM_MODULE=ibus`, `XMODIFIERS=@im=ibus` or `IBUS_ADDRESS`. XKB dead keys and Compose remain available without IBus. In Source and Visual, composing text is underlined and stays outside the draft until committed. Undo removes a committed phrase in one step. Direct Fcitx and XIM support and surrounding-text reconversion are still missing.
 
-With desktop accessibility enabled, AT-SPI clients can read the active document as Markdown in any view, follow text and selection changes, move the caret in the editor, and invoke actions for navigation, Find and Settings. Settings exposes section names, values and toggle actions. Individual rendered elements and controls do not yet have a full accessibility tree.
+With desktop accessibility enabled, AT-SPI clients can read the active document as Markdown in any view, follow text and selection changes, move the caret in the editor and navigate commands. Settings exposes individual sections, switches, theme choices and pane controls with their checked or selected states. Separate window trees, control bounds and semantic navigation for rendered Markdown remain incomplete.
 
 ## CLI and MCP
 
@@ -90,7 +92,7 @@ The smoke test launches a disposable document on a private Xvfb display with iso
 
 The smoke suite also opens disposable copies of every Markdown file in `examples/` and a Unicode document with CRLF endings. It switches views, appends text via the CLI, saves using the keyboard, undoes and saves again. Both saves are compared byte for byte. Run `sh linux/roundtrip.sh` to repeat just this check against an existing build.
 
-The desktop suite checks GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition, Wayland maximize and restore, and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks. To also test Japanese composition in headless Sway, install Sway and wtype, then run `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` as a non-root user.
+The desktop suite checks command search and file-manager requests on a private bus, GTK print cancellation with only the file backend enabled, direct PDF export, a real AT-SPI client, X11 composition, Wayland maximize and restore, and a GTK file drag into FullBleed under Weston. Use the packages in the Dockerfile for these checks. For Japanese composition on X11, install `ibus` and `ibus-anthy` and run `sh linux/x11_ime-smoke.sh`. To test in headless Sway, install Sway and wtype, then run `INPUT_METHOD_XML=/path/to/wlroots/protocol/input-method-unstable-v2.xml sh linux/ime-smoke.sh` as a non-root user.
 
 With Docker, run `make linux-docker` from macOS or Linux to build and run all three targets in Debian. It uses the Docker host architecture by default. Set `DOCKER_DEFAULT_PLATFORM=linux/amd64` to exercise the x86-64 target on an ARM host with emulation. The resulting executable needs the Linux shared libraries from the image.
 

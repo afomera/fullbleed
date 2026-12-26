@@ -22,7 +22,8 @@ sleep 1
 import pyatspi as at
 from gi.repository import GLib
 events=[]
-at.Registry.registerEventListener(lambda event: events.append(event.type), 'object:text-caret-moved','object:text-changed','object:text-selection-changed')
+at.Registry.registerEventListener(lambda event: events.append(event.type), 'object:text-caret-moved','object:text-changed',
+                                   'object:text-selection-changed','object:state-changed:checked','object:state-changed:selected')
 import time
 import pathlib
 import subprocess
@@ -38,7 +39,17 @@ def wait(predicate):
 desktop=at.Registry.getDesktop(0)
 wait(lambda: any(app.name=='FullBleed' for app in desktop))
 app=next(app for app in desktop if app.name=='FullBleed')
-document=app[0][0]
+frame=app[0]
+document=frame[0]
+def control(label,role):
+    child=next(item for item in frame if item.name==label)
+    assert child.getRole()==role, (label,child.getRoleName())
+    assert child.queryAction().nActions==1
+    return child
+def activate(child):
+    assert child.queryAction().doAction(0), child.name
+def checked(child):
+    return child.getState().contains(at.STATE_CHECKED)
 print(document.name,document.get_interfaces(),flush=True)
 text=document.queryText()
 body=(pathlib.Path.home()/'Screen reader.md').read_text()
@@ -58,24 +69,55 @@ def invoke(label):
     assert actions.doAction(i)
 invoke('Visual')
 wait(lambda: 'Visual' in document.name)
+assert checked(control('Visual',at.ROLE_RADIO_BUTTON))
 required={'object:text-caret-moved','object:text-selection-changed','object:text-changed:insert','object:text-changed:delete'}
 wait(lambda: required.issubset(events))
-invoke('Settings')
+activate(control('Commands',at.ROLE_PUSH_BUTTON))
+wait(lambda: document.name=='Commands' and '1 of ' in text.getText(0,-1))
+assert not text.setCaretOffset(1)
+activate(control('Next command',at.ROLE_PUSH_BUTTON))
+wait(lambda: '2 of ' in text.getText(0,-1))
+activate(control('Close commands',at.ROLE_PUSH_BUTTON))
+wait(lambda: 'Visual' in document.name and text.getText(0,-1)=='# FullBleed\n\nSecond line\n')
+activate(control('Settings',at.ROLE_PUSH_BUTTON))
 w=subprocess.check_output(['timeout','10','xdotool','search','--sync','--onlyvisible','--name','FullBleed Settings']).decode().split()[0]
 subprocess.run(['xdotool','windowfocus','--sync',w],check=True)
 wait(lambda: document.name=='General settings')
-invoke('Show Editor')
+assert not any(c.name=='CLI and MCP access: Read & Edit' for c in frame)
+assert control('General',at.ROLE_PAGE_TAB).getState().contains(at.STATE_SELECTED)
+editor=control('Editor',at.ROLE_PAGE_TAB)
+activate(editor)
 wait(lambda: document.name=='Editor settings')
+wait(lambda: editor.getState().contains(at.STATE_SELECTED))
 label='Show line numbers in Source'
 wait(lambda: label+' on' in text.getText(0,-1))
+toggle=control(label,at.ROLE_CHECK_BOX)
+assert checked(toggle)
 invoke('Toggle '+label)
-wait(lambda: label+' off' in text.getText(0,-1))
-invoke('Close settings')
+wait(lambda: label+' off' in text.getText(0,-1) and not checked(toggle))
+activate(toggle)
+wait(lambda: label+' on' in text.getText(0,-1) and checked(toggle))
+wait(lambda: {'object:state-changed:checked','object:state-changed:selected'}.issubset(events))
+activate(control('Zoom in',at.ROLE_PUSH_BUTTON))
+wait(lambda: 'Zoom 110%' in text.getText(0,-1))
+invoke('Show Panes')
+wait(lambda: document.name=='Panes settings')
+assert not any(c.name==label for c in frame)
+choice=control('Preview position: Top',at.ROLE_RADIO_BUTTON)
+activate(choice)
+wait(lambda: 'Preview position Top' in text.getText(0,-1) and checked(choice))
+assert not checked(control('Preview position: Right',at.ROLE_RADIO_BUTTON))
+invoke('Show Appearance')
+wait(lambda: document.name=='Appearance settings')
+theme=next(c for c in frame if c.name.startswith('Theme: ') and not checked(c))
+activate(theme)
+wait(lambda: checked(theme) and 'Active theme: '+theme.name[7:] in text.getText(0,-1))
+activate(control('Close settings',at.ROLE_PUSH_BUTTON))
 wait(lambda: 'Visual' in document.name)
 assert (pathlib.Path.home()/'Screen reader.md').read_text()==body
 subprocess.run(['gdbus','call','--session','--dest','org.a11y.Bus','--object-path','/org/a11y/bus',
                 '--method','org.freedesktop.DBus.Properties.Set','org.a11y.Status','IsEnabled','<false>'],check=True)
-wait(lambda: text.characterCount==0 and document.queryAction().nActions==0)
-print('AT-SPI discovery, Unicode caret, selection, edit events, setting changes and deactivation passed.')
+wait(lambda: text.characterCount==0 and document.queryAction().nActions==0 and frame.childCount==1)
+print('AT-SPI discovery, Unicode caret, selection, edit events, live control states, settings and deactivation passed.')
 PY
 SESSION
