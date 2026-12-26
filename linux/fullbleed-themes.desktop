@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FullBleed Themes
+Comment=Preview a theme or theme family in FullBleed
+Exec=fullbleed %u
+Icon=fullbleed
+NoDisplay=true
+Terminal=false
+StartupWMClass=Fullbleed
+MimeType=x-scheme-handler/fullbleed;

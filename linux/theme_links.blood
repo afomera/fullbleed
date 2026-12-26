@@ -1,0 +1,125 @@
+namespace fullbleed
+
+priv struct ThemeLink {
+    title:str=""
+    items:Vec<Theme> =[]
+}
+
+// A link is an exact lookup in the bundled gallery. Never resolve a URL as a
+// local filename or let a user-created palette impersonate a bundled one.
+priv fn link_palette(library:Vec<Theme>,stock:std.json.Value,slug:str) -> Option<Theme> {
+    let item=stock.get(slug) ?? return .None
+    let t=std.json.decode<Theme>(std.json.encode(item)) ?? return .None
+    let current=named_theme(library,t.name) ?? return .None
+    if std.json.encode(current)!=std.json.encode(t) {return .None}
+    .Some(t)
+}
+
+priv fn theme_link_offer(library:Vec<Theme>,url:str) -> Option<ThemeLink> {
+    let single="fullbleed://theme/"
+    let family="fullbleed://family/"
+    if url.len()>256 || (!url.starts_with(single) && !url.starts_with(family)) {return .None}
+    let stock=std.json.decode<std.json.Value>(linux_stock()) ?? return .None
+    if url.starts_with(single) {
+        let t=link_palette(library,stock,url[single.len()..url.len()]) ?? return .None
+        return .Some(ThemeLink {title:"Use ${t.name}?",items:[t]})
+    }
+    let families=std.json.decode<std.json.Value>(linux_families()) ?? return .None
+    let pair=families.get(url[family.len()..url.len()]) ?? return .None
+    let light=link_palette(library,stock,field_text(pair,"light")) ?? return .None
+    let dark=link_palette(library,stock,field_text(pair,"dark")) ?? return .None
+    if light.dark || !dark.dark {return .None}
+    let name=field_text(pair,"name")
+    .Some(ThemeLink {title:"Use the $name family?",items:[light,dark]})
+}
+
+priv fn theme_link_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
+    if a.op=="quit" || a.op=="cancel" {return false}
+    if a.op!="useTheme" || s.theme_link.items.is_empty() {return true}
+    let items=s.theme_link.items
+    let next=s.settings.prefs.clone()
+    if items.len()==2 {
+        next.theme="System"
+        next.light_theme=items[0].name.clone()
+        next.dark_theme=items[1].name.clone()
+    } else {next.theme=items[0].name.clone()}
+    if !write_preferences(s.settings.dir,next) {
+        s.settings.warning="Couldn’t save your theme. Check your settings folder."
+        return true
+    }
+    s.settings.prefs=move next
+    apply_linux_palette(mut s)
+    s.theme_link=ThemeLink {}
+    true
+}
+
+priv fn draw_theme_link(s:Linux,mut v:ui.View<Action>) {
+    let t=s.palette
+    let pair=s.theme_link.items.len()==2
+    let w=std.num.min(v.width()-56.0,if pair {636.0f32} else {458.0f32})
+    let x=(v.width()-w)/2.0
+    let y=(v.height()-232.0)/2.0
+    let info=if !s.settings.warning.is_empty() {s.settings.warning.clone()}
+        else if pair {"Follow your desktop’s light and dark appearance."}
+        else {"Your light and dark pair stays saved in Appearance."}
+    let bg=v.style(ui.Style {bg:.Some(color(t.bar))})
+    v.stack("offer",ui.Box {h:.Fill,style:bg}) {mut v =>
+        v.key(.Escape,ui.Mods {},Action {op:"cancel"})
+        v.key(.Enter,ui.Mods {},Action {op:"useTheme"})
+        fill(mut v,"card",x-18.0,y-18.0,w+36.0,268.0,t.panel,14.0)
+        label(mut v,"title",s.theme_link.title,x,y,w,28.0,19.0,t.ink,ui.FACE_SEMIBOLD)
+        label(mut v,"description",info,x,y+29.0,w,22.0,13.0,t.muted,ui.FACE_REGULAR)
+        let width=if pair {(w-12.0)*0.5} else {w}
+        for i in 0..s.theme_link.items.len() {
+            let a=s.theme_link.items[i]
+            let left=x+i.to_f32()*(width+12.0)
+            v.stack("sample$i",at(left,y+65.0,width,104.0)) {mut v =>
+                if width>=300.0 {appearance_sample(mut v,a,width)}
+                else {
+                    // At the minimum window size, show one full-width editor per theme.
+                    fill(mut v,"editor",0.0,0.0,width,104.0,a.editor,6.0)
+                    fill(mut v,"header",0.0,0.0,width,26.0,a.bar,5.0)
+                    label(mut v,"file","Field Notes.md",12.0,0.0,width-24.0,26.0,12.0,a.muted,ui.FACE_MEDIUM)
+                    fill(mut v,"row",0.0,32.0,width,22.0,a.selected,0.0)
+                    label(mut v,"title","# Morning light",12.0,32.0,width-24.0,22.0,13.0,a.accent,ui.FACE_MEDIUM)
+                    label(mut v,"keyword","const",12.0,58.0,40.0,20.0,12.0,a.violet,ui.FACE_MONO)
+                    label(mut v,"variable","sky =",56.0,58.0,42.0,20.0,12.0,a.ink,ui.FACE_MONO)
+                    label(mut v,"string","'rose'",100.0,58.0,80.0,20.0,12.0,a.green,ui.FACE_MONO)
+                    label(mut v,"call","paint(sky, 42)",12.0,77.0,width-24.0,20.0,12.0,a.blue,ui.FACE_MONO)
+                }
+            }
+            label(mut v,"name$i",a.name,left,y+170.0,width,22.0,12.5,t.ink,ui.FACE_MEDIUM)
+        }
+        v.stack("actions",at(x,y+202.0,w,30.0)) {mut v =>
+            v.row("row",ui.Box {h:.Fill,gap:10.0}) {mut v =>
+                v.spacer("left",.Fill,fixed(1.0))
+                control(mut v,"cancel","Cancel",t,true,false)
+                control(mut v,"useTheme",if pair {"Use Family"} else {"Use Theme"},t,true,true)
+            }
+        }
+    }
+}
+
+test "Linux gallery links require consent and select only bundled palettes" {
+    provide {std.sys.MemFs} {
+        if linux_stock()=="{}" || linux_families()=="{}" {return}
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("test.md","",false),palette:move t}
+        s.settings.dir="/app"
+        reload_themes(mut s)
+        for link in ["fullbleed://family/../github","fullbleed://theme/github-light?file=x","fullbleed://theme/Light","file:///tmp/a"] {
+            assert theme_link_offer(s.settings.library,link).is_none()
+        }
+        s.theme_link=theme_link_offer(s.settings.library,"fullbleed://family/github") ?? {assert false;return}
+        assert !theme_link_action(mut s,Action {op:"cancel"})
+        assert !(std.sys.Fs.exists("/app/settings.json") ?? true)
+        assert theme_link_action(mut s,Action {op:"useTheme"})
+        let prefs=load_preferences("/app")
+        assert prefs.theme=="System" && prefs.light_theme=="GitHub Light" && prefs.dark_theme=="GitHub Dark"
+        s.theme_link=theme_link_offer(s.settings.library,"fullbleed://theme/tokyo-night") ?? {assert false;return}
+        assert theme_link_action(mut s,Action {op:"useTheme"})
+        assert load_preferences("/app").theme=="Tokyo Night" && s.settings.prefs.light_theme=="GitHub Light"
+        for item in mut s.settings.library {if item.name=="Tokyo Night" {item.accent="#ee9911"}}
+        assert theme_link_offer(s.settings.library,"fullbleed://theme/tokyo-night").is_none()
+    }
+}

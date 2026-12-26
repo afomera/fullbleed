@@ -1,0 +1,64 @@
+namespace fullbleed
+
+// Decode once, keeping only the tiles used by installed grammars. Leave
+// room for document images in the Linux renderer's 256 texture slots.
+priv struct LanguageBadges {
+    tiles:Vec<ui.ImageId> =[]
+    aliases:std.json.Value=std.json.Value.Null
+    job:u64=0
+    started:bool=false
+}
+
+priv fn update_badges(mut b:LanguageBadges,show:bool,rows:Vec<Vec<str>>,mut win:ui.Window) -> bool needs {PictureHost,ui.WindowHost} {
+    if !b.started && show && !rows.is_empty() {
+        b.started=true
+        let data=std.enc.base64_decode_vec(badge_data(),.Standard) ?? return false
+        b.job=PictureHost.start(data,2,image_bytes)
+    }
+    if b.job==0 {return false}
+    let size:Vec<u64> =[0,0]
+    if PictureHost.poll(b.job,0,mut size)==0 {return false}
+    let rgba:Vec<u8> =Vec.filled(size[0]*size[1]*4,0)
+    PictureHost.take(b.job,mut rgba)
+    b.job=0
+    let n=badge_columns()
+    let side=n*32
+    if size[0]!=side || size[1]!=side {return false}
+    b.aliases=std.json.decode<std.json.Value>(badge_keys()) ?? return false
+    b.tiles=Vec.filled(n*n,ui.ImageId.none())
+    let pixels:Vec<u8> =Vec.filled(4096,0)
+    let count=0u64
+    for row in rows {
+        for key in row {
+            let value=b.aliases.get(std.text.ascii_lower_str(key)) ?? continue
+            let i=value.as_u64() ?? continue
+            if i>=b.tiles.len() || !b.tiles[i].is_none() {continue}
+            let start=(i/n*side+i%n)*128
+            for y in 0..32 {
+                let pos=start+y*side*4
+                for x in 0..128 {pixels[y*128+x]=rgba[pos+x]}
+            }
+            b.tiles[i]=win.upload_image(pixels,32,32)
+            count+=1
+            if count>=160 {return true}
+        }
+    }
+    true
+}
+
+priv fn language_icon(mut v:ui.View<Action>,b:LanguageBadges,t:Theme,tag:str,x:f32,y:f32) {
+    let name=std.text.ascii_lower_str(tag)
+    if name=="blood" {icon(mut v,"logo","drop.fill",x,y,16.0,t.accent);return}
+    if name=="" || name=="text" || name=="txt" || name=="plaintext" {
+        icon(mut v,"logo","text.alignleft",x,y,16.0,t.muted)
+        return
+    }
+    let value=b.aliases.get(name) ?? std.json.Value.Null
+    let i=value.as_u64() ?? std.u64.MAX
+    if i<b.tiles.len() && !b.tiles[i].is_none() {
+        v.stack("logo",at(x,y,16.0,16.0)) {mut v =>
+            v.image("badge",ui.Size {w:16.0,h:16.0},b.tiles[i])
+        }
+    } else if name=="mermaid" {icon(mut v,"logo","mermaid",x,y,16.0,"#ff4379")}
+    else {icon(mut v,"logo","chevron.left.forwardslash.chevron.right",x,y,16.0,t.muted)}
+}

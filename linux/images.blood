@@ -1,26 +1,32 @@
 namespace fullbleed
 
 priv extern service PictureHost {
-    fn start(data:[u8],remote:u64,limit:u64) -> u64 = "fb_picture_start"
+    fn start(data:[u8],source:u64,limit:u64) -> u64 = "fb_picture_start"
     fn poll(job:u64,cancel:u64,mut size:[u64]) -> u64 = "fb_picture_poll"
+    fn source(job:u64,mut dst:[u8]) = "fb_picture_source"
+    fn png(src:[u8],mut dst:[u8]) -> u64 = "fb_picture_png"
     fn take(job:u64,mut rgba:[u8]) = "fb_picture_take"
 }
 
 priv struct Picture {
     src:str
     remote:bool
+    figure:bool=false
     job:u64=0
     image:ui.ImageId=ui.ImageId.none()
     w:u64=0
     h:u64=0
     requested:bool=false
     failed:bool=false
+    compressed:Vec<u8> =[]
 }
 
 priv struct LinuxPictures {
+    badges:LanguageBadges=LanguageBadges {}
     path:str=""
     rev:u64=std.u64.MAX
     auto_load:bool=false
+    roles:str=""
     zoom:str=""
     items:Vec<Picture> =[]
     cancelled:Vec<u64> =[]
@@ -65,7 +71,8 @@ priv fn remote_source(src:str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-priv fn start_picture(item:Picture,path:str,home:str) -> u64 needs {PictureHost,std.sys.Fs} {
+priv fn start_picture(item:Picture,path:str,home:str,t:Theme) -> u64 needs {PictureHost,std.sys.Fs} {
+    if item.figure {return PictureHost.start(tint_figure(item.src,t),2,image_bytes)}
     if item.src.contains("\0") {return 0}
     if item.remote {return PictureHost.start(item.src,1,image_bytes)}
     let file=picture_file(item.src,path,home)
@@ -81,16 +88,20 @@ priv fn picture_index(p:LinuxPictures,src:str) -> Option<u64> {
 
 // Retain handles across text edits. A tab switch drops even matching paths
 // because relative links resolve from the active document.
-priv fn sync_pictures(mut p:LinuxPictures,page:Page,path:str,auto_load:bool,mut win:ui.Window) needs {ui.WindowHost} {
+priv fn sync_pictures(mut p:LinuxPictures,page:Page,path:str,auto_load:bool,t:Theme,mut win:ui.Window) needs {ui.WindowHost} {
     let old=std.mem.take(mut p.items)
+    let roles=figure_roles(t)
     if p.path!=path {p.zoom=""}
     for run in page.runs {
-        if run.kind!="image" || run.folded || run.arg.is_empty() || run.arg.len()>8192 {continue}
-        if picture_index(p,run.arg).is_some() {continue}
+        if run.folded {continue}
+        let figure=generated_figure(run)
+        if !figure && (run.kind!="image" || run.arg.is_empty() || run.arg.len()>8192 || run.arg.starts_with("<svg ")) {continue}
+        let key=if figure {run.rendered} else {run.arg}
+        if picture_index(p,key).is_some() {continue}
         let keep=false
-        if p.path==path {
+        if p.path==path && (!figure || p.roles==roles) {
             for i in 0..old.len() {
-                if old[i].src==run.arg {
+                if old[i].src==key {
                     if !old[i].remote || auto_load || !p.auto_load || old[i].job==0 {
                         p.items.push(old.remove(i) ?? continue)
                         keep=true
@@ -99,7 +110,7 @@ priv fn sync_pictures(mut p:LinuxPictures,page:Page,path:str,auto_load:bool,mut 
                 }
             }
         }
-        if !keep {p.items.push(Picture {src:run.arg.clone(),remote:remote_source(run.arg)})}
+        if !keep {p.items.push(Picture {src:key.clone(),figure,remote:!figure && remote_source(run.arg)})}
         if p.items.len()>=80 {break}
     }
     for item in old {
@@ -107,17 +118,22 @@ priv fn sync_pictures(mut p:LinuxPictures,page:Page,path:str,auto_load:bool,mut 
         if !item.image.is_none() {win.release_image(item.image)}
     }
     p.auto_load=auto_load
+    p.roles=move roles
+    if p.zoom!="" && picture_index(p,p.zoom).is_none() {p.zoom=""}
     p.path=path.clone()
     p.rev=page.generation
 }
 
 priv fn update_pictures(mut s:Linux,mut win:ui.Window) -> bool needs {PictureHost,ui.WindowHost,std.sys.Fs} {
     let auto_load=s.settings.prefs.remote_images
-    if s.pictures.rev!=s.page.generation || s.pictures.path!=s.d.path || auto_load!=s.pictures.auto_load {
-        sync_pictures(mut s.pictures,s.page,s.d.path,auto_load,mut win)
+    if s.pictures.rev!=s.page.generation || s.pictures.path!=s.d.path || auto_load!=s.pictures.auto_load ||
+        s.pictures.roles!=figure_roles(s.palette) {
+        sync_pictures(mut s.pictures,s.page,s.d.path,auto_load,s.palette,mut win)
     }
-    if s.pictures.items.is_empty() && s.pictures.cancelled.is_empty() {return false}
-    let size:Vec<u64> =[0,0]
+    let show=s.syntax.menu.open || ((s.mode!="write" || s.picture_pane) && !s.syntax.blocks.is_empty())
+    let redraw=update_badges(mut s.pictures.badges,show,s.syntax.rows,mut win)
+    if s.pictures.items.is_empty() && s.pictures.cancelled.is_empty() {return redraw}
+    let size:Vec<u64> =[0,0,0]
     let i=s.pictures.cancelled.len()
     while i>0 {
         i-=1
@@ -127,17 +143,18 @@ priv fn update_pictures(mut s:Linux,mut win:ui.Window) -> bool needs {PictureHos
         }
     }
     let used=0u64
+    let cached=0u64
     let pending=s.pictures.cancelled.len()
-    let redraw=false
     for item in s.pictures.items {
         used+=item.w*item.h*4
+        cached+=item.compressed.len()
         if item.job!=0 {pending+=1}
     }
     for item in mut s.pictures.items {
         if item.job==0 {
-            if pending>=2 || !item.image.is_none() || item.failed || s.mode=="write" {continue}
+            if pending>=2 || !item.image.is_none() || item.failed || (s.mode=="write" && !s.picture_pane) {continue}
             if item.remote && !auto_load && !item.requested {continue}
-            item.job=start_picture(item,s.d.path,s.home)
+            item.job=start_picture(item,s.d.path,s.home,s.palette)
             item.failed=item.job==0
             item.requested=false
             if !item.failed {pending+=1}
@@ -146,10 +163,19 @@ priv fn update_pictures(mut s:Linux,mut win:ui.Window) -> bool needs {PictureHos
         }
         size[0]=0
         size[1]=0
+        size[2]=0
         if PictureHost.poll(item.job,0,mut size)==0 {continue}
         let bytes=size[0]*size[1]*4
         let keep=bytes>0 && used+bytes<=96*1024*1024
         let rgba:Vec<u8> =Vec.filled(if keep {bytes} else {0},0)
+        // Restrict export to images actually loaded in this tab. Retaining
+        // their compressed bytes avoids rereading changed files or fetching
+        // remote resources a second time. No disk cache or extra RGBA copy.
+        if keep && size[2]>0 && cached+size[2]<=12*1024*1024 {
+            item.compressed=Vec.filled(size[2],0u8)
+            PictureHost.source(item.job,mut item.compressed)
+            cached+=size[2]
+        }
         PictureHost.take(item.job,mut rgba)
         item.job=0
         pending-=1
@@ -167,6 +193,7 @@ priv fn picture_action(mut s:Linux,a:Action) -> bool {
         if a.op=="hide" || a.op=="quit" {s.pictures.zoom=""}
         return a.op!="quit"
     }
+    if a.op=="editFigure" {edit_figure(mut s,a.index);return true}
     if a.op!="picture" {return false}
     if picture_index(s.pictures,a.text) is .Some(i) {
         if !s.pictures.items[i].image.is_none() {s.pictures.zoom=a.text.clone()}
@@ -188,9 +215,10 @@ priv fn picture_size(p:LinuxPictures,src:str,w:f32,h:f32) -> ui.Size {
 
 priv fn picture_view(mut v:ui.View<Action>,p:LinuxPictures,r:Run,t:Theme,size:ui.Size,interactive:bool) {
     let status="Image unavailable"
-    if picture_index(p,r.arg) is .Some(i) {
+    let src=if r.kind=="image" {r.arg} else {r.rendered}
+    if picture_index(p,src) is .Some(i) {
         let item=p.items[i]
-        if interactive {v.on_click(Action {op:"picture",text:r.arg.clone()})}
+        if interactive {v.on_click(Action {op:"picture",text:src.clone()})}
         if !item.image.is_none() {v.image("image",size,item.image);return}
         status=if item.failed {"Retry"} else if item.remote && !p.auto_load && item.job==0 {"Load image"} else {"Loading…"}
     }
@@ -207,6 +235,9 @@ priv fn picture_overlay(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         v.rect("backdrop",ui.Box.fill())
         v.on_click(Action {op:"hide"})
         v.key(.Escape,ui.Mods {},Action {op:"hide"})
+        if s.pictures.items[i].figure {
+            fill(mut v,"paper",(w-size.w)*0.5-18.0,(h-size.h)*0.5-18.0,size.w+36.0,size.h+36.0,t.paper,12.0)
+        }
         v.stack("art",at((w-size.w)/2.0,(h-size.h)/2.0,size.w,size.h)) {mut v =>
             v.image("image",size,s.pictures.items[i].image)
         }

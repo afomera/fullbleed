@@ -13,11 +13,20 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
     let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
     let caret=line.x
     let focused=active || (a<b && b>line.start && a<line.end)
+    if line.summary!=std.u64.MAX {
+        v.stack("summary$i",at(24.0,y,w-48.0,29.0)) {mut v =>
+            summary_button(mut v,t,s.page.runs[line.summary],line.summary,w-48.0)
+        }
+        return
+    }
     if line.picture!=std.u64.MAX {
-        let size=ui.Size {w:s.visual.spans[line.first].width,h:h-10.0}
+        let r=s.page.runs[line.picture]
+        let pad=if r.kind=="image" {5.0f32} else {10.0f32}
+        let size=ui.Size {w:s.visual.spans[line.first].width,h:h-pad*2.0}
+        if r.kind=="diagram" {fill(mut v,"diagram$i",24.0,y,w-48.0,h,t.code,0.0)}
         if a<b && focused {fill(mut v,"selection$i",line.x-3.0,y+2.0,size.w+6.0,h-4.0,t.accent,4.0)}
-        v.stack("picture$i",at(line.x,y+5.0,size.w,size.h)) {mut v =>
-            picture_view(mut v,s.pictures,s.page.runs[line.picture],t,size,false)
+        v.stack("picture$i",at(line.x,y+pad,size.w,size.h)) {mut v =>
+            picture_view(mut v,s.pictures,r,t,size,false)
         }
         if active && a==b {
             fill(mut v,"caret",if a==line.start {line.x-3.0} else {line.x+size.w+1.0},y+5.0,1.65,size.h,t.accent,0.8)
@@ -54,7 +63,10 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
                     let tag=s.page.runs[line.language].arg
                     let lang=syntax_title(s.syntax,tag)
                     let span=std.num.max(0.0f32,std.num.min(w-150.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+48.0))
-                    language_badge(mut v,"badge$i",t,34.0,y+7.0,span,lang,tag=="mermaid",line.language)
+                    language_badge(mut v,"badge$i",t,34.0,y+7.0,span,lang,tag,line.language,s.pictures.badges)
+                    if tag=="mermaid" && w>span+192.0 {
+                        label(mut v,"edit$i","Edit",w-145.0,y,36.0,h,12.0,t.muted,ui.FACE_MEDIUM)
+                    }
                     icon(mut v,"copy$i","copy",w-99.0,y+12.0,16.0,t.muted)
                     label(mut v,"copyText$i","Copy",w-77.0,y,50.0,h,12.0,t.muted,ui.FACE_MEDIUM)
                 }
@@ -77,7 +89,7 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
         let part=s.visual.spans[j]
         let r=s.page.runs[part.run]
         let k=r.kind
-        let code=k=="code" || k=="diagram"
+        let code=k=="code" || k=="diagram" || k=="yaml"
         let ink=if code {tone_color(syntax_range(s,part.run,part.start).tone,t)}
             else if r.italic {t.violet.clone()} else {run_ink(r,t)}
         let x=part.x
@@ -90,6 +102,13 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
             fill(mut v,"selected$j",from,y+1.0,to-from,h-2.0,t.selected,0.0)
         }
         if active && a==b && b>=part.start {caret=visual_px(mut v,s,part,b)}
+        if part.math_height>0.0 {
+            let size=ui.Size {w:part.width,h:part.math_height}
+            v.stack("math$j",at(x,y+(h-size.h)*0.5,size.w,size.h)) {mut v =>
+                picture_view(mut v,s.pictures,r,t,size,false)
+            }
+            continue
+        }
         let st=v.style(ui.Style {font:ui.Font.sized(part.size,part.face),color:.Some(color(ink))})
         v.stack("span$j",at(x,y,part.width+6.0,h)) {mut v =>
             v.row("baseline",ui.Box {h:.Fill,align:.Center}) {mut v =>
@@ -109,6 +128,11 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     let area=v.open_stack("source",ui.Box {w:fixed(w),h:.Fill,style:bg})
     let active=visual_at(s.visual,s.d.sel.caret)
     let scroll=s.visual.scroll
+    if s.visual.metadata.height>0.0 {
+        v.stack("metadata",at(24.0,21.0-scroll,w-48.0,s.visual.metadata.height)) {mut v =>
+            metadata_card(mut v,s.visual.metadata,t,w-48.0)
+        }
+    }
     for i in 0..s.visual.lines.len() {
         let line=s.visual.lines[i]
         let y=line.y-scroll
@@ -121,7 +145,7 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         }
         if y+line.height<=0.0 {continue}
         if y>=h {break}
-        visual_row(mut v,s,t,i,y,w,active==i)
+        visual_row(mut v,s,t,i,y,w,active==i && s.d.sel.caret>=line.start)
     }
     if s.visual.total>h {
         let thumb=std.num.max(22.0f32,h*h/s.visual.total)
@@ -137,10 +161,31 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"release"})}
         let press=e.kind is .Down {button:.Left,clicks:_}
         if (press || (s.dragging && e.kind is .Move)) && !s.visual.lines.is_empty() {
+            if e.y+scroll<s.visual.metadata.height+21.0 && s.visual.metadata.height>0.0 {return .Pass}
             let i=visual_target(s,e.x,e.y+scroll)
             let line=s.visual.lines[i]
+            if line.summary!=std.u64.MAX {return .Pass}
             if press && line.picture!=std.u64.MAX && e.x>=line.x && e.x<=line.x+s.visual.spans[line.first].width {
-                return .Send(Action {op:"picture",text:s.page.runs[line.picture].arg.clone()})
+                let r=s.page.runs[line.picture]
+                if r.kind=="equation" || (r.kind=="diagram" && e.kind is .Down {button:.Left,clicks:2}) {
+                    return .Send(Action {op:"editFigure",index:line.picture})
+                }
+                return .Send(Action {op:"picture",text:if r.kind=="image" {r.arg.clone()} else {r.rendered.clone()}})
+            }
+            if press && line.language!=std.u64.MAX && i!=active && e.x>w-154.0 && e.x<=w-104.0 && s.page.runs[line.language].arg=="mermaid" {
+                return .Send(Action {op:"editFigure",index:line.language+2})
+            }
+            if press {
+                for j in line.first..line.last {
+                    let part=s.visual.spans[j]
+                    if e.mods.cmd && e.x>=part.x && e.x<=part.x+part.width && part.run<s.page.runs.len() {
+                        let r=s.page.runs[part.run]
+                        if r.kind=="link" || r.kind=="footnote" {return .Send(Action {op:"followLink",index:part.run})}
+                    }
+                    if part.math_height>0.0 && e.x>=part.x && e.x<=part.x+part.width {
+                        return .Send(Action {op:"editFigure",index:part.run})
+                    }
+                }
             }
             if press && line.language!=std.u64.MAX && i!=active && e.x>w-104.0 && e.x<w-28.0 {
                 let run=std.num.min(line.language+2,s.page.runs.len()-1)

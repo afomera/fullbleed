@@ -1,0 +1,182 @@
+namespace fullbleed
+
+// argv[0] may be a symlink, a relative path or just "fullbleed".
+priv fn copy_linux_agent(mut s:Linux,index:u64,win:ui.Window) needs {std.sys.Fs,ui.WindowHost,std.sys.Clock} {
+    s.copied_until=0
+    let path=std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    if !path.starts_with("/") || !(std.sys.Fs.exists(path) ?? false) {
+        s.settings.warning="CLI path unavailable"
+        return
+    }
+    let text=if index==1 {mcp_config(path,s.access)} else {path.clone()}
+    if !win.clipboard_write(text) {s.settings.warning="Clipboard unavailable";return}
+    s.settings.warning=""
+    s.copied_until=std.sys.Clock.now()+1_000_000_000
+}
+
+test "Linux MCP copy preserves paths and only grants editing in Read & Edit" {
+    let exe="/home/editor/My apps/\"FullBleed\""
+    for access in 0..3 {
+        let config=std.json.decode<McpConfig>(mcp_config(exe,access)) ?? {assert false;return}
+        let entry=config.mcpServers.fullbleed
+        assert entry.command==exe && entry.args[0]=="mcp"
+        if access==2 {assert entry.args.len()==2 && entry.args[1]=="--edit"}
+        else {assert entry.args.len()==1}
+    }
+}
+
+priv fn agent_socket_path() -> str needs {std.sys.Env} {
+    if std.sys.Env.var("FULLBLEED_SOCKET") is .Some(path) {return path.clone()}
+    let runtime=std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if runtime.starts_with("/") {return std.path.join(runtime,"fullbleed/agent.sock")}
+    let cache=std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if cache.starts_with("/") {return std.path.join(cache,"fullbleed/agent.sock")}
+    let home=std.sys.Env.var("HOME") ?? ""
+    if home.starts_with("/") {std.path.join(home,".cache/fullbleed/agent.sock")} else {""}
+}
+
+priv fn linux_access(mut s:Linux,path:str) needs {std.os.Libc} {
+    let pref=s.settings.prefs.agent
+    let level:u64=if pref=="edit" {2} else if pref=="read" {1} else {0}
+    if level==s.access {return}
+    s.listener.epoch+=1
+    close_client(mut s.channel)
+    if agent_access(mut s.listener.sockets.slice_mut(0,2),path,level!=0) {
+        s.access=level
+    } else {
+        s.settings.prefs.agent="off"
+        s.settings.warning="Could not start the local agent. Check for another running instance."
+    }
+}
+
+priv fn linux_tab_info(d:Draft,id:u64) -> TabInfo {
+    TabInfo {id:id+1,name:file_name(d.path),path:if d.untitled {""} else {d.path.clone()},dirty:d.dirty}
+}
+
+priv fn linux_agent_theme(mut s:Linux,req:std.json.Value,op:str) -> str needs {std.sys.Fs} {
+    if op=="themes" {
+        let items:Vec<ThemeInfo> =[]
+        for t in s.settings.library {
+            items.push(ThemeInfo {name:t.name.clone(),dark:t.dark,installed:true})
+        }
+        return std.json.encode(ThemeListing {themes:move items,appearance:s.settings.prefs.theme.clone(),
+            active:s.palette.name.clone(),light:s.settings.prefs.light_theme.clone(),dark:s.settings.prefs.dark_theme.clone()})
+    }
+    let title=field_text(req,"name")
+    if op=="theme_pair" || op=="theme_use" {
+        if op=="theme_pair" {
+            let err=problem("Choose one light and one dark theme.")
+            let day=named_theme(s.settings.library,field_text(req,"light")) ?? return err
+            let night=named_theme(s.settings.library,field_text(req,"dark")) ?? return err
+            if day.dark || !night.dark {return err}
+            s.settings.prefs.light_theme=day.name.clone()
+            s.settings.prefs.dark_theme=night.name.clone()
+            s.settings.prefs.theme="System"
+        } else {
+            if title!="System" && named_theme(s.settings.library,title).is_none() {return problem("Unknown theme.")}
+            s.settings.prefs.theme=title.clone()
+        }
+        s.settings.builder=AppearanceState {}
+        apply_linux_palette(mut s)
+        save_settings(mut s)
+        if s.settings.warning!="" {return problem(s.settings.warning)}
+        let p=s.settings.prefs
+        return "{\"appearance\":${quote_json(p.theme)},\"light\":${quote_json(p.light_theme)},\"dark\":${quote_json(p.dark_theme)}}"
+    }
+    let base=named_theme(s.settings.library,field_text(req,"base")) ?? return problem("Choose a base from themes.")
+    let colors=req.get("colors") ?? std.json.object().finish()
+    if !valid_overrides(colors) {return problem("Use palette color keys and #RRGGBB values.")}
+    let model=theme_preview(base,colors,linux_rules()) ?? return problem("Invalid palette.")
+    let item=model.draft.clone()
+    if op=="theme_create" {
+        let plan=std.json.decode<ThemeRequest>(theme_save(s.settings.library,item,title)) ?? return problem("Invalid theme.")
+        item=plan.draft ?? return problem(plan.error)
+        if !linux_store_palette(s.settings.dir,item) {return problem("Unable to save theme.")}
+        reload_themes(mut s)
+    }
+    "{\"palette\":${std.json.encode(item)},\"contrast\":${std.json.encode(model.checks)}}"
+}
+
+priv fn linux_revision(s:Linux) -> str {"${s.instance}-${s.tabs.id}-${s.d.doc.rev()}"}
+
+priv fn linux_agent_request(mut s:Linux,req:std.json.Value) -> str needs {std.sys.Fs} {
+    let error=request_error(req,s.access)
+    if !error.is_empty() {return problem(error)}
+    let op=field_text(req,"op")
+    if op.starts_with("theme") {return linux_agent_theme(mut s,req,op)}
+    if op=="list" {
+        let tabs:Vec<TabInfo> =[]
+        for i in 0..s.tabs.others.len()+1 {
+            if i==s.tabs.active {tabs.push(linux_tab_info(s.d,s.tabs.id))}
+            else {
+                let parked=s.tabs.others[tab_other(s,i)]
+                tabs.push(linux_tab_info(parked.d,parked.id))
+            }
+        }
+        return std.json.encode(AgentReply {active:s.tabs.id+1,tabs:move tabs})
+    }
+    if s.confirm || s.settings.open || s.syntax.menu.open || !s.popup.kind.is_empty() || s.tool!="" {
+        return problem("Editor busy. Try again.")
+    }
+    if op=="new" {new_note(mut s,!s.starting);s.starting=false}
+    if op=="activate" {
+        let wanted=std.num.parse_u64(std.json.encode(req.get("id") ?? std.json.Value.Null)) ?? 0
+        for i in 0..s.tabs.others.len() {
+            if s.tabs.others[i].id+1==wanted {
+                switch_tab(mut s,if i<s.tabs.active {i} else {i+1})
+                break
+            }
+        }
+        if wanted!=s.tabs.id+1 {return problem("Tab not found. List the open tabs again.")}
+        s.starting=false
+    }
+    let id=s.tabs.id+1
+    let a=std.num.min(s.d.sel.anchor,s.d.sel.caret)
+    let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
+    let text=s.d.doc.text()
+    let before=units(text[0..a])
+    let after=before+units(text[a..b])
+    let rev=linux_revision(s)
+    if op=="read" || op=="new" || op=="activate" {
+        let info=linux_tab_info(s.d,s.tabs.id)
+        let result="{\"id\":$id,\"name\":${quote_json(info.name)},\"path\":${quote_json(info.path)},\"dirty\":${std.json.encode(s.d.dirty)},\"revision\":${quote_json(rev)}"
+        if op=="read" {
+            result.push(",\"text\":${quote_json(text)},\"selection\":{\"from\":$before,\"to\":$after,\"text\":${quote_json(text[a..b])}}")
+        }
+        result.push("}")
+        return move result
+    }
+    let plan=agent_plan(text,rev,req,before,after-before)
+    let change=std.json.decode<Change>(plan) ?? return plan
+    let start=byte_at_unit(text,change.start)
+    let end=byte_at_unit(text,change.start+change.length)
+    if change.text.contains("\0") || text.len()-(end-start)+change.text.len()>4194304 {return problem("Expected Markdown up to 4 MiB.")}
+    let left=ui.doc.boundary(text,start,.Before)
+    let right=ui.doc.boundary(text,end,.After)
+    let value="${text[left..start]}${change.text}${text[end..right]}"
+    s.d.sel=ui.doc.Selection {anchor:left,caret:right}
+    insert(mut s.d,value)
+    s.d.sel=ui.doc.Selection {anchor:byte_at_unit(s.d.doc.text(),change.caret),caret:byte_at_unit(s.d.doc.text(),change.caret+change.selected)}
+    s.starting=false
+    "{\"id\":$id,\"revision\":${quote_json(linux_revision(s))},\"length\":${units(s.d.doc.text())}}"
+}
+
+test "Linux agent edits are permission checked, tab scoped, undoable and use UTF-16 positions" {
+    provide {std.sys.MemFs} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("a.md","🩸 jam",false),palette:move t,access:1}
+        s.d.sel=ui.doc.Selection {anchor:5,caret:8}
+        let request=std.json.decode<std.json.Value>("{\"op\":\"replace\",\"revision\":${quote_json(linux_revision(s))},\"find\":\"🩸\",\"text\":\"Ink\"}") ?? return
+        assert linux_agent_request(mut s,request).contains("Read only")
+        s.access=2
+        new_note(mut s,true)
+        assert linux_agent_request(mut s,request).contains("Stale revision")
+        switch_tab(mut s,0)
+        let result=linux_agent_request(mut s,request)
+        assert !result.contains("error") && s.d.doc.text()=="Ink jam" && s.d.dirty
+        assert s.d.sel.anchor==4 && s.d.sel.caret==7
+        assert linux_agent_request(mut s,request).contains("Stale revision")
+        apply_edit(mut s.d,.Undo)
+        assert s.d.doc.text()=="🩸 jam" && !s.d.dirty
+    }
+}

@@ -1,0 +1,101 @@
+namespace fullbleed
+
+priv extern service DesktopInput {
+    fn take(mut bytes:[u8]) -> u64 = "fb_desktop_drop"
+}
+
+priv fn queue_drops(mut s:Linux) needs {DesktopInput} {
+    let bytes:Vec<u8> =[]
+    let n=DesktopInput.take(mut bytes)
+    if n==0 || n>65536 {return}
+    bytes=Vec.filled(n,0)
+    if DesktopInput.take(mut bytes)!=n {return}
+    let text=bytes.to_str() ?? return
+    s.pending.push(Action {op:"desktopDrop",text:move text})
+}
+
+// text/uri-list uses CRLF and allows comments. Only local Markdown files
+// qualify. Decode percent escapes once, after validating the authority.
+priv fn drop_paths(text:str) -> Vec<str> {
+    let paths:Vec<str> =[]
+    for row in text.split("\n") {
+        let uri=row.trim()
+        if uri.is_empty() || uri.starts_with("#") {continue}
+        if uri.len()>12305 || uri.contains("?") || uri.contains("#") {return []}
+        let from=if uri.starts_with("file:///") {7u64}
+            else if uri.starts_with("file://localhost/") {16u64}
+            else if uri.starts_with("file:/") && !uri.starts_with("file://") {5u64}
+            else {return []}
+        let i=from
+        while i<uri.len() {
+            if uri.byte(i)==37 {
+                if i+2>=uri.len() || url_digit(uri.byte(i+1))==255 || url_digit(uri.byte(i+2))==255 {return []}
+                i+=2
+            }
+            i+=1
+        }
+        let path=unescape_path(uri[from..uri.len()].clone())
+        if !path.starts_with("/") || path.starts_with("//") || path.len()>4095 {return []}
+        for c in path.chars() {if c<32 || c==127 {return []}}
+        let parts=file_name(path).split(".")
+        if parts.len()<2 || !markdown_extension(std.text.ascii_lower_str(parts[parts.len()-1])) {return []}
+        let key=std.path.normalize(path)
+        if !paths.contains(key) {paths.push(move key)}
+        if paths.len()>32 {return []}
+    }
+    move paths
+}
+
+// Validate all the files before changing any tabs. Preserve incomplete
+// drafts even when "Open documents in tabs" is turned off.
+priv fn dropped_drafts(paths:Vec<str>) -> Option<Vec<Draft>> needs {std.sys.Fs} {
+    let drafts:Vec<Draft> =[]
+    let total=0u64
+    for path in paths {
+        let d=load_draft(path) ?? return .None
+        total+=d.original.len()
+        if d.fresh || total>16777216 {return .None}
+        drafts.push(move d)
+    }
+    .Some(move drafts)
+}
+
+priv fn open_drop(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Fs,ui.WindowHost} {
+    if s.confirm || s.settings.open || s.tool=="saveAs" {return}
+    let paths=drop_paths(a.text)
+    if paths.is_empty() {s.d.status="Drop local Markdown files";return}
+    let drafts=dropped_drafts(paths) ?? {s.d.status="Could not open dropped files";return}
+    let tabs=s.settings.prefs.tabs || paths.len()>1 || s.d.dirty
+    s.popup=Popover {}
+    s.pictures.zoom=""
+    s.tool=""
+    s.query=""
+    s.starting=false
+    for path in paths {
+        let next=drafts.try_remove(0) ?? break
+        if lookup_file(s,path) is .Some(i) {switch_tab(mut s,i)}
+        else {
+            let another=tabs && !pristine_tab(s)
+            load_tab(mut s,move next,another)
+        }
+        record_note(mut s)
+    }
+    tab_title(s,win)
+}
+
+test "Linux drops validate local Markdown URI lists before opening any tab" {
+    let paths=drop_paths("# source\r\nfile:///tmp/Hello%20there.md\r\nfile://localhost/tmp/%C3%89.MD\r\nfile:/tmp/É.MD\n")
+    assert paths.len()==2 && paths[0]=="/tmp/Hello there.md" && paths[1]=="/tmp/É.MD"
+    for uri in ["http://site/x.md","file://server/share/x.md","file:///tmp/x%00.md","file:///tmp/x.md#y",
+        "file:///tmp/good.md\nfile:///tmp/bad.png","file:relative.md","file:///tmp/%zz.md","file:////server/x.md"] {
+        assert drop_paths(uri).is_empty()
+    }
+    provide {std.sys.MemFs} {
+        std.sys.Fs.make_dir_all("/tmp") ?? {assert false;return}
+        std.sys.write_text(paths[0],"Hello") ?? {assert false;return}
+        assert dropped_drafts(paths).is_none()
+        std.sys.write_text(paths[1],"Blé") ?? {assert false;return}
+        let docs=dropped_drafts(paths) ?? {assert false;return}
+        assert docs.len()==2 && docs[1].doc.text()=="Blé"
+    }
+}

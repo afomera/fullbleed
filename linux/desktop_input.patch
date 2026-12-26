@@ -1,0 +1,194 @@
+diff -U1 -r a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -695,2 +695,25 @@
+ #ifdef UI_LINUX_SHELL_UNITY
++// Desktop events and polling are on the UI thread. One pending drop
++// survives until Blood has validated and consumed its URI list.
++#define FB_DROP_MAX 65536u
++static uint8_t *fb_drop;
++static size_t fb_drop_size;
++static bool fb_queue_drop(const void *src, size_t n) {
++    if (!n || n > FB_DROP_MAX || fb_drop) return false;
++    fb_drop = malloc(n);
++    if (!fb_drop) return false;
++    memcpy(fb_drop, src, n);
++    fb_drop_size = n;
++    return true;
++}
++uint64_t fb_desktop_drop(uint8_t *out, uint64_t cap) {
++    size_t n = fb_drop_size;
++    if (n && cap >= n) {
++        memcpy(out, fb_drop, n);
++        free(fb_drop);
++        fb_drop = NULL;
++        fb_drop_size = 0;
++    }
++    return n;
++}
+ #include "wayland_linux.c"
+diff -U1 -r a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -65,2 +65,3 @@
+ typedef struct WlClipOffer {
++    bool uri_list;
+     struct wl_data_offer *offer;
+@@ -80,2 +81,3 @@
+     struct wl_data_offer          *dnd_offer;
++    bool dnd_uri;
+     WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
+@@ -203,2 +205,3 @@
+         if (cs->pending_offers[i].offer == offer) {
++            if (!strcmp(mime, "text/uri-list")) cs->pending_offers[i].uri_list = true;
+             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
+@@ -256,5 +259,8 @@
+     cs->dnd_offer = id;
++    cs->dnd_uri = false;
+     if (id) {
++        for (uint32_t i = 0; i < WL_CLIP_PENDING_CAP; ++i)
++            if (cs->pending_offers[i].offer == id) cs->dnd_uri = cs->pending_offers[i].uri_list;
+         (void)wl_clip_take_pending(cs, id, NULL, NULL);
+-        wl_data_offer_accept(id, ser, NULL);
++        wl_data_offer_accept(id, ser, cs->dnd_uri ? "text/uri-list" : NULL);
+     }
+@@ -273,3 +279,9 @@
+ }
+-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
++static uint64_t wl_offer_read(LinuxShell *s, WlClipState *cs, struct wl_data_offer *offer, const char *mime, uint8_t *out, uint64_t cap);
++static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
++    (void)dev;
++    WlClipState *cs = d;
++    if (cs && cs->dnd_offer && cs->dnd_uri)
++        wl_offer_read((LinuxShell *)cs->owner, NULL, cs->dnd_offer, "text/uri-list", NULL, 0);
++}
+
+@@ -578,2 +590,5 @@
+         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++    } else if (button == 0x111u || button == 0x112u) {
++        uint32_t mods = xkb_mods(s->xkb_st) | ((button - 0x110u) << 16);
++        push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, mods, s->ptr_x, s->ptr_y);
+     }
+@@ -1443,2 +1458,7 @@
+     if (!cs->sel_offer || cs->sel_mime[0] == '\0') return 0uLL;
++    return wl_offer_read(s, cs, cs->sel_offer, cs->sel_mime, out, cap);
++}
++
++static uint64_t wl_offer_read(LinuxShell *s, WlClipState *cs, struct wl_data_offer *offer, const char *mime, uint8_t *out, uint64_t cap) {
++    const size_t limit = cs ? WL_CLIP_MAX : FB_DROP_MAX;
+     int fds[2];
+@@ -1451,3 +1471,3 @@
+     }
+-    wl_data_offer_receive(cs->sel_offer, cs->sel_mime, fds[1]);
++    wl_data_offer_receive(offer, mime, fds[1]);
+     close(fds[1]);
+@@ -1477,3 +1497,3 @@
+             for (;;) {
+-                if (got_len == WL_CLIP_MAX) {
++                if (got_len == limit) {
+                     uint8_t extra = 0u;
+@@ -1489,3 +1509,3 @@
+                     size_t ncap = got_cap > 0u ? got_cap * 2u : 4096u;
+-                    if (ncap > WL_CLIP_MAX) ncap = WL_CLIP_MAX;
++                    if (ncap > limit) ncap = limit;
+                     uint8_t *nbuf = realloc(tmp, ncap);
+@@ -1517,2 +1537,7 @@
+         return 0uLL;
++    }
++    if (!cs) {
++        fb_queue_drop(tmp, got_len);
++        free(tmp);
++        return 0;
+     }
+diff -U1 -r a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -168,2 +168,6 @@
+     xcb_atom_t        atom_incr;
++    xcb_atom_t dnd_enter, dnd_pos, dnd_leave, dnd_drop, dnd_status, dnd_done,
++               dnd_sel, dnd_uri, dnd_copy, dnd_prop, dnd_list;
++    xcb_window_t dnd_source;
++    bool dnd_ok, dnd_wait;
+     uint8_t          *buf;
+@@ -1223,2 +1227,15 @@
+         cs->atom_incr = intern(s->xcb, "INCR");
++        cs->dnd_enter = intern(s->xcb, "XdndEnter");
++        cs->dnd_pos = intern(s->xcb, "XdndPosition");
++        cs->dnd_leave = intern(s->xcb, "XdndLeave");
++        cs->dnd_drop = intern(s->xcb, "XdndDrop");
++        cs->dnd_status = intern(s->xcb, "XdndStatus");
++        cs->dnd_done = intern(s->xcb, "XdndFinished");
++        cs->dnd_sel = intern(s->xcb, "XdndSelection");
++        cs->dnd_uri = intern(s->xcb, "text/uri-list");
++        cs->dnd_copy = intern(s->xcb, "XdndActionCopy");
++        cs->dnd_prop = intern(s->xcb, "FULLBLEED_DROP");
++        cs->dnd_list = intern(s->xcb, "XdndTypeList");
++        uint32_t version = 5;
++        xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, intern(s->xcb, "XdndAware"), XCB_ATOM_ATOM, 32, 1, &version);
+     }
+@@ -1273,2 +1290,42 @@
+
++static void dnd_reply(LinuxShell *s, X11ClipState *cs, bool done, bool ok) {
++    xcb_client_message_event_t msg = {.response_type = XCB_CLIENT_MESSAGE, .format = 32,
++        .window = cs->dnd_source, .type = done ? cs->dnd_done : cs->dnd_status};
++    msg.data.data32[0] = s->xwin;
++    msg.data.data32[1] = ok;
++    msg.data.data32[done ? 2 : 4] = ok ? cs->dnd_copy : 0;
++    xcb_send_event(s->xcb, 0, cs->dnd_source, XCB_EVENT_MASK_NO_EVENT, (const char *)&msg);
++    xcb_flush(s->xcb);
++    if (done) { cs->dnd_source = 0; cs->dnd_wait = false; }
++}
++
++static void dnd_message(LinuxShell *s, X11ClipState *cs, const xcb_client_message_event_t *cm) {
++    const uint32_t *data = cm->data.data32;
++    if (cm->window != s->xwin || cm->format != 32 || !data[0]) return;
++    if (cm->type == cs->dnd_enter) {
++        cs->dnd_source = data[0];
++        cs->dnd_ok = cs->dnd_wait = false;
++        if (data[1] & 1) {
++            xcb_get_property_reply_t *r = xcb_get_property_reply(s->xcb, xcb_get_property(
++                s->xcb, 0, cs->dnd_source, cs->dnd_list, XCB_ATOM_ATOM, 0, 128), NULL);
++            if (r && r->type == XCB_ATOM_ATOM && r->format == 32) {
++                const uint32_t *types = xcb_get_property_value(r);
++                for (uint32_t i = 0; i < r->value_len; i++) if (types[i] == cs->dnd_uri) cs->dnd_ok = true;
++            }
++            free(r);
++        } else {
++            for (int i = 2; i < 5; i++) if (data[i] == cs->dnd_uri) cs->dnd_ok = true;
++        }
++    } else if (data[0] == cs->dnd_source) {
++        if (cm->type == cs->dnd_leave) { cs->dnd_source = 0; cs->dnd_wait = false; }
++        else if (cm->type == cs->dnd_pos) dnd_reply(s, cs, false, cs->dnd_ok);
++        else if (cm->type == cs->dnd_drop) {
++            if (!cs->dnd_ok) { dnd_reply(s, cs, true, false); return; }
++            cs->dnd_wait = true;
++            xcb_convert_selection(s->xcb, s->xwin, cs->dnd_sel, cs->dnd_uri, cs->dnd_prop, data[2]);
++            xcb_flush(s->xcb);
++        }
++    }
++}
++
+ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+@@ -1282,2 +1339,3 @@
+             const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
++            if (cs) dnd_message(s, cs, cm);
+             if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
+@@ -1351,4 +1409,5 @@
+                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
+-                if (bp->detail == 1) {
+-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
++                if (bp->detail >= 1 && bp->detail <= 3) {
++                    uint32_t button = bp->detail == 1 ? 0 : bp->detail == 2 ? 2 : 1;
++                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (button << 16),
+                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+@@ -1381,2 +1440,10 @@
+             const xcb_selection_notify_event_t *sn = (const xcb_selection_notify_event_t *)ev;
++            if (cs && cs->dnd_wait && sn->selection == cs->dnd_sel && sn->target == cs->dnd_uri && sn->requestor == s->xwin) {
++                xcb_get_property_reply_t *r = sn->property != cs->dnd_prop ? NULL : xcb_get_property_reply(s->xcb,
++                    xcb_get_property(s->xcb, 1, s->xwin, cs->dnd_prop, cs->dnd_uri, 0, FB_DROP_MAX / 4), NULL);
++                bool ok = r && r->type == cs->dnd_uri && r->format == 8 && !r->bytes_after &&
++                    fb_queue_drop(xcb_get_property_value(r), r->value_len);
++                free(r);
++                dnd_reply(s, cs, true, ok);
++            }
+             if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {

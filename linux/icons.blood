@@ -13,10 +13,21 @@ priv fn stroke(mut c:ui.canvas.Ctx,p:[f32],st:ui.canvas.StrokeStyle) {
 
 priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
     let st=ui.canvas.StrokeStyle {ink,width:1.35}
-    if sym=="rectangle.split.2x1" || sym=="sidebar.left" {
+    if sym.starts_with("rectangle.split.") || sym=="sidebar.left" || sym.ends_with("half.filled") {
         stroke(mut c,[2.0,2.0,13.0,2.0,14.0,3.0,14.0,12.0,13.0,13.0,2.0,13.0,1.0,12.0,1.0,3.0,2.0,2.0],st)
-        let x:f32=if sym=="sidebar.left" {5.0} else {7.5}
-        c.line(pt(x,2.0),pt(x,13.0),st)
+        let top=sym=="rectangle.tophalf.filled"
+        let left=sym=="rectangle.lefthalf.filled"
+        if top || sym=="rectangle.bottomhalf.filled" {
+            let y:f32=if top {4.75} else {10.25}
+            c.line(pt(1.5,y),pt(13.5,y),ui.canvas.StrokeStyle {ink,width:5.5})
+        } else if left || sym=="rectangle.righthalf.filled" {
+            let x:f32=if left {4.25} else {10.75}
+            c.line(pt(x,2.0),pt(x,13.0),ui.canvas.StrokeStyle {ink,width:6.5})
+        } else if sym=="rectangle.split.1x2" {c.line(pt(1.0,7.5),pt(14.0,7.5),st)}
+        else {
+            let x:f32=if sym=="sidebar.left" {5.0} else {7.5}
+            c.line(pt(x,2.0),pt(x,13.0),st)
+        }
     } else if sym=="square" || sym=="tablecells" {
         stroke(mut c,[3.0,1.5,13.0,1.5,14.5,3.0,14.5,13.0,13.0,14.5,3.0,14.5,1.5,13.0,1.5,3.0,3.0,1.5],st)
         if sym=="tablecells" {
@@ -192,6 +203,14 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
     } else if sym=="copy" {
         stroke(mut c,[5.0,5.0,14.0,5.0,14.0,14.0,5.0,14.0,5.0,5.0],st)
         stroke(mut c,[3.0,10.0,2.0,10.0,2.0,2.0,10.0,2.0,10.0,3.0],st)
+    } else if sym=="text.alignleft" {
+        for i in 0..4 {
+            let y=3.0+i.to_f32()*3.5
+            c.line(pt(2.0,y),pt(if i%2==0 {14.0} else {10.0},y),st)
+        }
+    } else if sym=="drop.fill" {
+        c.tri_solid(pt(8.0,0.5),pt(3.4,8.0),pt(12.6,8.0),ink,0u32)
+        c.arc(pt(8.0,10.0),2.6,0.0,6.284,ui.canvas.StrokeStyle {ink,width:5.2})
     } else if sym=="mermaid" || sym=="point.3.connected.trianglepath.dotted" {
         let branch=ui.canvas.StrokeStyle {ink,width:3.0}
         c.quad_bezier(pt(2.5,4.0),pt(8.0,5.0),pt(8.0,13.0),branch)

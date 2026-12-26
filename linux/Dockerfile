@@ -19,7 +19,7 @@ RUN set -eux; case "$TARGETARCH" in \
     rm /tmp/blood.tar.gz /tmp/wgpu.zip
 RUN apt-get update && apt-get install -y --no-install-recommends liblzma-dev && rm -rf /var/lib/apt/lists/*
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libcurl4-openssl-dev libgdk-pixbuf-2.0-dev webp-pixbuf-loader zenity dbus-x11 \
+    libcurl4-openssl-dev libgdk-pixbuf-2.0-dev webp-pixbuf-loader librsvg2-common zenity dbus-x11 weasyprint \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/blood:$PATH
 WORKDIR /work

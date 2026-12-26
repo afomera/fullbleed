@@ -8,7 +8,7 @@ priv fn update_slash(mut s:Linux,a:Action) {
         if a.op!="insert" && a.op!="back" && a.op!="space" {return}
         s.popup=Popover {}
     } else if !s.popup.kind.is_empty() || a.op!="insert" || a.text!="/" {return}
-    if !s.settings.prefs.slash || s.confirm || s.settings.open || s.syntax.menu.open || s.mode=="read" {return}
+    if !s.settings.prefs.slash || s.confirm || s.settings.open || s.syntax.menu.open || s.mode=="read" && s.detached!="write" {return}
     if !s.tool.is_empty() && s.tool!="format" {return}
     let pos=s.d.sel.caret
     if pos==0 || pos!=s.d.sel.anchor {return}
@@ -53,7 +53,7 @@ priv fn slash_insert(mut d:Draft,line:str,op:str,language:str,cols:u64,rows:u64)
 
 priv fn slash_action(mut s:Linux,a:Action) -> bool {
     if a.op=="codePicker" && !s.confirm && !s.settings.open && s.popup.kind!="folder" {
-        if s.mode=="read" {s.mode="split"}
+        if s.mode=="read" && s.detached!="write" {s.mode="split"}
         s.popup=Popover {}
         s.syntax.menu=LanguageMenu {open:true,run:std.u64.MAX}
         return true
@@ -81,28 +81,37 @@ priv fn slash_action(mut s:Linux,a:Action) -> bool {
         s.syntax.menu=LanguageMenu {open:true,run:std.u64.MAX,command:move line}
     } else {
         slash_insert(mut s.d,line,if grid {"table"} else {step.op},"",step.cols,step.rows)
+        if step.op=="properties" {
+            if s.d.disclosures.contains(0) {metadata_toggle(mut s.d,0)}
+            s.d.editing_properties=s.mode=="visual"
+        }
     }
     true
 }
 
-priv fn slash_anchor(s:Linux,w:f32) -> ui.Rect {
-    let x=sidebar_size(s,w)
-    let y=content_top(s)
+priv fn slash_anchor(s:Linux,w:f32,h:f32) -> ui.Rect {
+    let x=if s.detached=="write" {0.0} else {sidebar_size(s,w)}
+    let y=if s.detached=="write" {0.0} else {content_top(s)}
     if s.mode=="visual" && !s.visual.lines.is_empty() {
         let line=s.visual.lines[visual_at(s.visual,s.d.sel.caret)]
         return ui.Rect {x:x+line.x,y:y+line.y-s.visual.scroll,w:0.0,h:line.height}
     }
     if s.mode=="split" && s.settings.prefs.reverse {
-        let body=w-panel_width(s,w)
-        x+=body-source_width(s,body)
+        let width=w-panel_width(s,w)
+        let height=h-y-42.0
+        x+=width-source_width(s,width)
+        y+=height-source_height(s,height)
     }
     let row=row_at(s.rows,s.d.sel.caret)
-    ui.Rect {x:x+source_inset(s),y:y+26.0+(row.to_f32()-s.top.to_f32())*22.0,w:0.0,h:22.0}
+    let line=source_view_row(s,s.rows[row])
+    let slash=s.d.sel.caret-std.num.min(s.d.sel.caret,s.popup.query.len()+1)
+    let col=column(s.d.doc.text(),line,slash)
+    ui.Rect {x:x+source_inset(s)+s.cell*col.to_f32(),y:y+26.0+(row.to_f32()-s.top.to_f32())*22.0,w:0.0,h:22.0}
 }
 
 priv fn slash_panel(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     let p=s.popup.clone()
-    let anchor=slash_anchor(s,w)
+    let anchor=slash_anchor(s,w,h)
     let height=popover_frame(p,w,h).h
     p.x=anchor.x
     p.y=if anchor.y+anchor.h+height+5.0<=h || anchor.y<height {anchor.y+anchor.h+5.0} else {anchor.y-height-5.0}

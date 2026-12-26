@@ -110,11 +110,16 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         s.dragging=true
         return true
     }
+    if s.visual.metadata.height>0.0 && metadata_input(mut s,a,win) {return true}
     let pos=s.d.sel.caret
     let index=visual_at(s.visual,pos)
     let line=s.visual.lines[index]
     let extend=a.index!=0
     let selected=s.d.sel.anchor!=pos
+    if line.summary!=std.u64.MAX && !selected {
+        if op=="enter" || op=="space" {return metadata_action(mut s,Action {op:"disclosure",index:line.summary})}
+        if op=="insert" || op=="paste" || op=="tab" || op=="back" || op=="delete" || op=="mark" {return true}
+    }
     if line.picture!=std.u64.MAX && !selected {
         if (op=="back" && pos>line.start) || (op=="delete" && pos<line.end) {
             s.d.sel=ui.doc.Selection {anchor:line.start,caret:line.end}

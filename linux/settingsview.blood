@@ -1,6 +1,6 @@
 namespace fullbleed
 
-priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<SettingRow> {
+priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool,detached:str,starting:bool) -> Vec<SettingRow> {
     let p=settings.prefs
     if page=="General" {
         return [
@@ -14,7 +14,13 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<
             setting_switch("remote_images","Load remote images automatically",p.remote_images),
             SettingRow {kind:"note",title:"Empty documents always open in your default editor."},
             SettingRow {kind:"section",title:"Status bar"},
-            setting_switch("stats","Show document statistics",p.stats)
+            setting_switch("stats","Show document statistics",p.stats),
+            SettingRow {kind:"section",title:"Local agents"},
+            SettingRow {kind:"segments",key:"agent",title:if narrow {"CLI & MCP"} else {"CLI and MCP access"},width:268,
+                options:["Off","Read","Read & Edit"],value:if p.agent=="read" {1} else if p.agent=="edit" {2} else {0}},
+            SettingRow {kind:"copy",key:"copyConfig",title:"MCP server",label:"Copy MCP Config",width:147,value:1},
+            SettingRow {kind:"copy",key:"copyPath",title:if narrow {"CLI"} else {"Command-line tool"},label:"Copy CLI Path",width:147},
+            SettingRow {kind:"note",title:"Local tools with access can list tabs and read the active draft, including unsaved text. Read & Edit also lets them switch tabs, change drafts, and save or apply themes. You control when documents are saved."}
         ]
     }
     if page=="Editor" {
@@ -22,18 +28,29 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<
             SettingRow {kind:"section",title:"Writing"},
             setting_switch("slash",if narrow {"Enable / commands"} else {"Enable / commands in Source and Visual"},p.slash),
             setting_switch("numbers","Show line numbers in Source",p.numbers),
+            setting_switch("wrap","Wrap long lines in Source",p.wrap),
             setting_switch("current","Highlight the current line",p.current),
             SettingRow {kind:"section",title:"Code blocks"},
-            setting_switch("code_numbers","Show line numbers in code blocks",p.code_numbers)
+            setting_switch("code_numbers","Show line numbers in code blocks",p.code_numbers),
+            SettingRow {kind:"section",title:"Tables"},
+            setting_switch("align_tables",if narrow {"Automatically align tables"} else {"Automatically align Markdown tables"},p.align_tables),
+            SettingRow {kind:"note",title:"Align the Markdown when you leave a table you edited. To align just one table, choose Format Table in the formatting toolbar."}
         ]
     }
     if page=="Panes" {
         return [
             SettingRow {kind:"section",title:"Split view"},
-            SettingRow {kind:"segments",key:"reverse",title:"Preview position",width:166,
-                options:["Left","Right"],value:if p.reverse {0} else {1}},
-            SettingRow {kind:"ratio",key:"ratio",title:"Editor width",label:"Balance",minimum:30,maximum:70,reset:50,value:p.ratio},
-            SettingRow {kind:"note",title:"Drag the divider to resize your panes. Double-click to balance them."}
+            SettingRow {kind:"segments",key:"position",title:if narrow {"Preview"} else {"Preview position"},width:340,
+                options:["Left","Right","Top","Bottom"],
+                icons:if narrow {[]} else {["rectangle.lefthalf.filled","rectangle.righthalf.filled","rectangle.tophalf.filled","rectangle.bottomhalf.filled"]},
+                value:(if p.vertical {2u64} else {0})+if p.reverse {0} else {1}},
+            SettingRow {kind:"ratio",key:"ratio",title:if p.vertical {"Editor height"} else {"Editor width"},label:"Balance",minimum:20,maximum:80,reset:50,value:p.ratio},
+            setting_switch("sync","Synchronize scrolling",p.sync),
+            SettingRow {kind:"note",title:"Drag the dotted grip to move Preview or click for options. Drag the divider to resize, or double-click it to balance the panes."},
+            SettingRow {kind:"section",title:"Windows"},
+            SettingRow {kind:"segments",key:"separate",title:if narrow {"Pop out"} else {"Separate window"},width:243,
+                options:["None","Editor","Preview"],value:if detached=="write" {1} else if detached=="read" {2} else {0},enabled:!starting},
+            SettingRow {kind:"note",title:if starting {"Open a document to move a pane to a separate window."} else {"Close the separate window to bring the panes back together."}}
         ]
     }
     if page=="Shortcuts" {return binding_rows(settings)}
@@ -52,6 +69,7 @@ priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32
     let x=w-15.0-width
     label(mut v,"label",item.title,15.0,0.0,x-20.0,h,13.0,t.ink,ui.FACE_REGULAR)
     if item.kind=="segments" {settings_segments(mut v,t,item,x,width)}
+    if item.kind=="copy" {settings_button(mut v,t,"copy",item.label,x,9.0,width,true,Action {op:"copyAgent",index:item.value})}
 }
 
 priv fn linux_appearance(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,columns:u64) {
@@ -79,7 +97,23 @@ priv fn linux_appearance(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,columns:u64
         }
     }
     let y=48.0+108.0*rows.to_f32()
-    v.stack("builder",at(0.0,y,w,linux_builder_height(s.settings.builder,w))) {mut v =>
+    let prefs=s.settings.prefs
+    fill(mut v,"systemBackground",0.0,y,w,126.0,t.panel,10.0)
+    v.stack("follow",at(0.0,y,w,42.0)) {mut v =>
+        settings_toggle(mut v,t,setting_switch("follow","Follow system appearance",prefs.theme=="System"),w)
+    }
+    for i in 0..2 {
+        let name=if i==0 {prefs.light_theme.clone()} else {prefs.dark_theme.clone()}
+        let top=y+42.0*(i+1).to_f32()
+        fill(mut v,"rule$i",14.0,top,w-28.0,1.0,t.line,0.0)
+        label(mut v,"mode$i",if i==0 {"Light"} else {"Dark"},15.0,top,46.0,42.0,13.0,t.ink,ui.FACE_REGULAR)
+        let pair=named_theme(s.settings.library,name) ?? t.clone()
+        fill(mut v,"tile$i",69.0,top+12.0,18.0,18.0,pair.accent,5.0)
+        label(mut v,"theme$i",name,96.0,top,w-186.0,42.0,13.0,t.ink,ui.FACE_MEDIUM)
+        settings_button(mut v,t,"prev$i","‹",w-80.0,top+7.0,30.0,true,Action {op:"appearance:pair",index:i*2})
+        settings_button(mut v,t,"next$i","›",w-44.0,top+7.0,30.0,true,Action {op:"appearance:pair",index:i*2+1})
+    }
+    v.stack("builder",at(0.0,y+144.0,w,linux_builder_height(s.settings.builder,w))) {mut v =>
         linux_builder(mut v,s,t,w)
     }
 }
@@ -140,7 +174,7 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
     let left=(area-width)*0.5
     let t=s.palette
     let page=s.settings.nav.page
-    let rows=linux_settings_rows(page,s.settings,width<450.0)
+    let rows=linux_settings_rows(page,s.settings,width<510.0,s.detached,s.starting)
     let height:f32=16.0
     for row in rows {height+=setting_height(row,width)}
     let columns:u64=if width>560.0 && s.settings.library.len()>2 {3} else {2}
@@ -148,7 +182,7 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
         let count=s.settings.library.len()
         let size=columns*2
         let offset=if s.settings.gallery_offset<count {s.settings.gallery_offset/size*size} else {0u64}
-        height=48.0+108.0*std.num.min(2u64,(count-offset+columns-1)/columns).to_f32()+linux_builder_height(s.settings.builder,width)
+        height=192.0+108.0*std.num.min(2u64,(count-offset+columns-1)/columns).to_f32()+linux_builder_height(s.settings.builder,width)
     }
     let bg=v.style(ui.Style {bg:.Some(color(t.paper))})
     v.stack("settings",ui.Box {h:.Fill,style:bg}) {mut v =>
@@ -173,6 +207,7 @@ priv fn draw_settings(s:Linux,mut v:ui.View<Action>) {
             }
         }
         label(mut v,"title",page,side+88.0,0.0,area-105.0,54.0,17.0,t.ink,ui.FACE_BOLD)
+        if page=="General" && s.copied_until!=0 {label(mut v,"copied","Copied",w-75.0,0.0,68.0,54.0,12.0,t.muted,ui.FACE_MEDIUM)}
         if s.settings.warning!="" {
             label(mut v,"warning",s.settings.warning,10.0,h-42.0,side-16.0,32.0,12.0,t.accent,ui.FACE_MEDIUM)
         }

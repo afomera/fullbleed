@@ -15,9 +15,12 @@ priv fn desktop_path(action:str,start:str) -> Option<str> needs {std.sys.Env,std
     let picker=std.sys.Env.var("FULLBLEED_FILE_DIALOG") ?? ""
     if picker=="path" {return .None}
     let kde=desktop.contains("KDE")
-    let save=action=="saveAs"
+    let save=action=="saveAs" || action=="export" || action=="print"
     let folder=action=="folder"
-    let title=if save {"Save Markdown As"} else if folder {"Open Folder"} else {"Open Markdown"}
+    let title=if action=="export" {"Export HTML"} else if action=="print" {"Save as PDF"}
+        else if save {"Save Markdown As"} else if folder {"Open Folder"} else {"Open Markdown"}
+    let kind=if action=="export" {"HTML"} else if action=="print" {"PDF"} else {"Markdown"}
+    let pattern=if action=="export" {"*.html *.htm"} else if action=="print" {"*.pdf"} else {"*.md *.markdown *.mdown *.mkd *.txt"}
     let initial=if save {start.clone()} else {
         let dir=std.path.parent(start) ?? "/"
         if dir=="/" {dir.clone()} else {"$dir/"}
@@ -29,7 +32,7 @@ priv fn desktop_path(action:str,start:str) -> Option<str> needs {std.sys.Env,std
             std.sys.arg(mut cmd,title)
             std.sys.arg(mut cmd,if folder {"--getexistingdirectory"} else if save {"--getsavefilename"} else {"--getopenfilename"})
             std.sys.arg(mut cmd,initial)
-            if !folder {std.sys.arg(mut cmd,"Markdown (*.md *.markdown *.mdown *.mkd *.txt);;All files (*)")}
+            if !folder {std.sys.arg(mut cmd,"$kind ($pattern);;All files (*)")}
         } else {
             std.sys.arg(mut cmd,"--file-selection")
             std.sys.arg(mut cmd,"--title=$title")
@@ -40,7 +43,7 @@ priv fn desktop_path(action:str,start:str) -> Option<str> needs {std.sys.Env,std
                     std.sys.arg(mut cmd,"--save")
                     std.sys.arg(mut cmd,"--confirm-overwrite")
                 }
-                std.sys.arg(mut cmd,"--file-filter=Markdown | *.md *.markdown *.mdown *.mkd *.txt")
+                std.sys.arg(mut cmd,"--file-filter=$kind | $pattern")
                 std.sys.arg(mut cmd,"--file-filter=All files | *")
             }
         }

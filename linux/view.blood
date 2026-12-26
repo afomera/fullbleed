@@ -14,8 +14,8 @@ priv fn control(mut v:ui.View<Action>,op:str,title:str,t:Theme,active:bool,prima
 priv fn source_inset(s:Linux) -> f32 {if s.settings.prefs.numbers {48.0} else {22.0}}
 
 priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
-    let bg=v.style(ui.Style {bg:.Some(color(t.editor))})
-    let area=v.open_stack("source",ui.Box {w:fixed(w),h:.Fill,style:bg})
+    let bg=v.style(ui.Style {bg:.Some(color(t.editor)),clip_children:true})
+    let area=v.open_stack("source",ui.Box {w:fixed(w),h:fixed(h),style:bg})
     let caret=row_at(s.rows,s.d.sel.caret)
     let a=std.num.min(s.d.sel.anchor,s.d.sel.caret)
     let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
@@ -25,7 +25,7 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     let count=capacity(h)
     let bottom=std.num.min(top+count,s.rows.len())
     for i in top..bottom {
-        let r=s.rows[i]
+        let r=source_view_row(s,s.rows[i])
         let y=26.0+(i-top).to_f32()*22.0
         let active=i==caret
         if s.settings.prefs.current && active {fill(mut v,"active",0.0,y,w,22.0,current_bg(t),0.0)}
@@ -34,13 +34,13 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             label(mut v,"no$i","${r.line}",x,y,44.0,22.0,12.0,if active {t.accent} else {t.muted},ui.FACE_MONO)
         }
         if s.tool=="find" {find_marks(mut v,s,t,r,y,i)}
-        if a<b && a<=r.end && b>r.start {
+        if a<b && a<=r.end && b>r.start && (r.start<r.end || s.d.source_left==0) {
             let left=column(text,r,a)
             let right=column(text,r,b)
             fill(mut v,"sel$i",source_inset(s)+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
         }
         source_spans(mut v,s,t,r,y,cell)
-        if active && a==b && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && !s.syntax.menu.open {
+        if active && a==b && b>=r.start && b<=r.end && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && s.tool!="export" && s.tool!="print" && !s.syntax.menu.open {
             fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
@@ -48,11 +48,23 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         let thumb=std.num.max(22.0f32,h*count.to_f32()/s.rows.len().to_f32())
         fill(mut v,"scrollbar",w-6.0,(h-thumb)*top.to_f32()/(s.rows.len()-count).to_f32(),4.0,thumb,t.hover,2.0)
     }
+    if !s.settings.prefs.wrap && s.longest>s.cols {
+        let track=std.num.max(24.0f32,w-source_inset(s)-12.0)
+        let thumb=std.num.max(22.0f32,track*s.cols.to_f32()/s.longest.to_f32())
+        let left=source_inset(s)+(track-thumb)*s.d.source_left.to_f32()/(s.longest-s.cols).to_f32()
+        fill(mut v,"horizontal",left,h-6.0,thumb,4.0,t.muted,2.0)
+    }
     v.end(move area)
     v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
         if e.kind is .Key {key:k,repeat:_} {return key_action(k,e.mods)}
         if e.kind is .Text {text:value} {return .Send(Action {op:"insert",text:value.clone()})}
-        if e.kind is .Wheel {dx:_,dy:dy,precise:_} {
+        if e.kind is .Wheel {dx:dx,dy:dy,precise:_} {
+            if !s.settings.prefs.wrap && (dx!=0.0 || e.mods.shift) {
+                let delta=if dx!=0.0 {dx} else {dy}
+                let n=std.num.max(1u64,((if delta<0.0 {0.0-delta} else {delta})/cell).to_u64())
+                return .Send(Action {op:if delta>0.0 {"scrollRight"} else {"scrollLeft"},index:n})
+            }
+            if dy==0.0 {return .Pass}
             return .Send(Action {op:if dy>0.0 {"scrollDown"} else {"scrollUp"},index:std.num.max(1u64,((if dy<0.0 {0.0-dy} else {dy})/22.0).to_u64())})
         }
         if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"release"})}
@@ -75,6 +87,10 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
                 let marks=["heading","bold","italic","strike","quote","list","task","code","link","table","fence"]
                 let names=["H2","B","I","S","Quote","List","Task","Code","Link","Table","Block"]
                 let remaining=w-115.0
+                if table_at(s.page.tables,s.rows[row_at(s.rows,s.d.sel.caret)].line).is_some() {
+                    control(mut v,"formatTable","Format Table",t,true,false)
+                    remaining-=127.0
+                }
                 for i in 0..marks.len() {
                     remaining-=v.measure_text(names[i],ui.Font.sized(13.0,ui.FACE_BOLD))+22.0
                     if remaining<0.0 {break}
@@ -92,7 +108,7 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
                 v.field("query",if s.tool=="folder" {"Folder path"} else {"File path"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
                     |move value| Action {op:"query",text:move value})
                 v.key(.Enter,ui.Mods {},Action {op:"submit"})
-                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if save {"Save"} else {"Open"},t,true,false)
+                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if save {"Save"} else if s.tool=="export" || s.tool=="print" {"Export"} else {"Open"},t,true,false)
             }
             control(mut v,"hide","Done",t,false,false)
         }
@@ -100,32 +116,8 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
     fill(mut v,"toolsRule",left,toolbar_bottom(s)+44.0,w,1.0,t.line,0.0)
 }
 
-priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
-    let t=s.palette
-    let center=x+if s.settings.prefs.reverse {w-1.0-source_width(s,w)} else {source_width(s,w)}
-    let st=v.style(ui.Style {overlay:true,blocks_input:true})
-    v.stack("divider",at(center-9.0,y,19.0,h)) {mut v =>
-        v.stack("grip",ui.Box {h:.Fill,style:st}) {mut v =>
-            let top=h*0.5-19.0
-            fill(mut v,"edge",0.0,top,19.0,38.0,t.line,9.5)
-            fill(mut v,"face",1.0,top+1.0,17.0,36.0,t.panel,8.5)
-            for i in 0..6 {
-                fill(mut v,"dot$i",6.0+(i%2).to_f32()*5.0,top+12.0+(i/2).to_f32()*5.5,2.2,2.2,t.muted,1.1)
-            }
-        }
-        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
-            if e.kind is .Down {button:.Left,clicks:n} {return .Send(Action {op:if n==2 {"balance"} else {"grip"}})}
-            if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"endGrip"})}
-            if e.kind is .Move && s.resizing {
-                let ratio=std.num.max(0.3f32,std.num.min(0.7f32,(e.rect.x+e.x-x)/w))
-                return .Send(Action {op:"resize",index:((if s.settings.prefs.reverse {1.0-ratio} else {ratio})*1000.0).to_u64()})
-            }
-            .Pass
-        })
-    }
-}
-
 priv fn draw(s:Linux,mut v:ui.View<Action>) {
+    if !s.theme_link.items.is_empty() {draw_theme_link(s,mut v);return}
     let t=s.palette
     if s.settings.open {draw_settings(s,mut v);return}
     let w=v.width()
@@ -146,6 +138,7 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
     let compact=body<=if editing {493.0} else {409.0}
     let status_title=compact && !s.d.status.is_empty()
     let sw=source_width(s,body)
+    let vertical=s.settings.prefs.vertical
     let bh=std.num.max(h-top-42.0,1.0f32)
     let bar=v.style(ui.Style {bg:.Some(color(t.bar))})
     let line=v.style(ui.Style {bg:.Some(color(t.line))})
@@ -183,33 +176,35 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
         if show_tabs(s) {tab_strip(mut v,s,t,body,left,55.0)}
         if s.tool!="" {tools_row(mut v,s,left,body)}
         v.stack("body",at(left,top,body,bh)) {mut v =>
-            v.row("panes",ui.Box {h:.Fill}) {mut v =>
-                let split=s.mode=="split"
-                let reverse=split && s.settings.prefs.reverse
-                if s.mode=="visual" {visual_editor(mut v,s,t,body,bh)}
-                else {
-                    let pw=if split {body-sw-1.0} else {body}
-                    if reverse {
-                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:.Fill}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures)}
-                        v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})
+            let split=s.mode=="split"
+            let reverse=split && s.settings.prefs.reverse
+            let sh=source_height(s,bh)
+            let pw=if split && !vertical {body-sw-1.0} else {body}
+            let ph=if split && vertical {bh-sh-1.0} else {bh}
+            let group=if split && vertical {v.open_col("panes",ui.Box {h:.Fill})} else {v.open_row("panes",ui.Box {h:.Fill})}
+            if s.mode=="visual" {visual_editor(mut v,s,t,body,bh)}
+            else {
+                for i in 0..(if split {2u64} else {1u64}) {
+                    if i==1 {
+                        v.rect("rule",ui.Box {w:if vertical {.Fill} else {fixed(1.0)},h:if vertical {fixed(1.0)} else {.Fill},style:line})
                     }
-                    if s.mode!="read" {source(mut v,s,t,sw,bh)}
-                    if split && !reverse {v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})}
-                    if s.mode!="write" && !reverse {
-                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:.Fill}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures)}
-                    }
+                    if s.mode=="read" || (split && (i==0)==reverse) {
+                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:fixed(ph)}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures)}
+                    } else {source(mut v,s,t,sw,sh)}
                 }
             }
+            v.end(move group)
         }
-        if s.mode=="split" {grip(mut v,s,left,top,body,bh)}
+        if s.mode=="split" && !s.confirm {grip(mut v,s,left,top,body,bh)}
         if left>0.0 {resize_edge(mut v,s,1,left,h,w-right)}
         if right>0.0 {resize_edge(mut v,s,2,end,h,w-left)}
         let y=h-42.0
         fill(mut v,"bottomRule",left,y,body,1.0,t.line,0.0)
-        layout_switcher(mut v,t,left,y,s.mode,false)
+        if s.detached.is_empty() {layout_switcher(mut v,t,left,y,s.mode,vertical)}
+        else {button(mut v,t,"dock","rectangle.split.2x1","Dock Panes",left+12.0,y+6.0,127.0,true)}
         if editing {
             button(mut v,t,"flipEditor","arrow.left.arrow.right",if body<432.0 {""} else if s.mode=="visual" {"Visual"} else {"Source"},
-                left+251.0,y+6.0,if body<432.0 {30.0} else {90.0},false)
+                left+if s.detached.is_empty() {251.0} else {142.0},y+6.0,if body<432.0 {30.0} else {90.0},false)
         }
         let index=row_at(s.rows,s.d.sel.caret)
         let cur=s.rows[index]
@@ -229,10 +224,12 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
         }
         button(mut v,t,"outline","list.bullet.indent","",end-81.0,y+6.0,32.0,right>0.0)
         button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.tool=="find")
-        if s.popup.kind=="slash" {slash_panel(mut v,s,t,w,h)}
+        if s.panes.menu && s.mode=="split" {pane_menu(mut v,s,left,top,body,bh)}
+        if s.detached!="write" && s.popup.kind=="slash" {slash_panel(mut v,s,t,w,h)}
         if s.popup.kind=="folder" {style_panel(mut v,s,t,left,w,h)}
-        if s.syntax.menu.open {language_panel(mut v,s,t,w,h)}
-        if s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
+        if !external_picker(s) && s.syntax.menu.open {language_panel(mut v,s,t,w,h)}
+        if !s.picture_pane && s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
+        if !s.picture_pane {note_tip(mut v,s,w,h)}
     }
 }
 

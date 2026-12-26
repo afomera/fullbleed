@@ -111,7 +111,7 @@ priv fn reveal_hit(mut s:Linux) {
 }
 
 priv fn linux_scan(mut s:Linux,reveal:bool) {
-    if s.mode=="read" {s.mode="split"}
+    if s.mode=="read" && s.detached!="write" {s.mode="split"}
     s.find.revision=s.d.doc.rev()
     let origin=s.find.origin
     find_scan(mut s.find.bar,s.d.doc.text(),origin)

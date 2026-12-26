@@ -1,6 +1,17 @@
 namespace fullbleed
 
 priv struct Linux {
+    note:NoteTip=NoteTip {}
+    theme_link:ThemeLink=ThemeLink {}
+    copied_until:u64=0
+    access:u64=0
+    instance:u64=0
+    listener:AgentListener=AgentListener {}
+    channel:AgentChannel=AgentChannel {}
+    detached:str=""
+    picture_pane:bool=false
+    pane_w:f32=620.0
+    pane_h:f32=680.0
     d:Draft
     palette:Theme
     starting:bool=false
@@ -30,17 +41,16 @@ priv struct Linux {
     cell:f32=8.5
     bold_mono:u8=ui.FACE_MONO
     resizing:bool=false
+    panes:PaneState=PaneState {}
     rows:Vec<Row> =[]
     words:u64=0
     top:u64=0
     cols:u64=0
+    row_limit:u64=0
+    longest:u64=0
     dragging:bool=false
     confirm:bool=false
     pending:Vec<Action> =[]
-}
-
-priv fn source_width(s:Linux,w:f32) -> f32 {
-    if s.mode=="split" {(w-1.0)*s.ratio} else {w}
 }
 
 priv fn capacity(h:f32) -> u64 {
@@ -50,15 +60,18 @@ priv fn capacity(h:f32) -> u64 {
 priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
     if s.syntax.menu.open {ensure_languages(mut s.syntax)}
     s.syntax.code_numbers=s.settings.prefs.code_numbers
-    let width=source_width(s,w-panel_width(s,w))
+    let width=if s.detached=="write" {s.pane_w} else {source_width(s,w-panel_width(s,w))}
     let cols=std.num.max(1u64,(std.num.max(20.0f32,width-source_inset(s)-37.0)/s.cell).to_u64())
     let dirty=s.rows.is_empty() || s.page.generation!=s.d.doc.rev()
-    if dirty || cols!=s.cols {
-        s.rows=wrap_source(s.d.doc.text(),cols)
-        s.cols=cols
+    let limit=if s.settings.prefs.wrap {cols} else {std.u64.MAX}
+    let resized=s.cols!=cols || limit!=s.row_limit
+    if dirty || limit!=s.row_limit {
+        s.rows=source_rows(s.d.doc.text(),limit,mut s.longest)
+        s.row_limit=limit
     }
+    s.cols=cols
     if dirty {
-        s.page=presented_page(s.d.doc.to_str(),s.d.doc.rev(),false,[])
+        s.page=metadata_page(mut s)
         s.offsets=[]
         let i:u64=0
         for run in s.page.runs {
@@ -69,7 +82,7 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
         refresh_syntax(mut s.syntax,s.page,s.d.doc,s.offsets)
         s.words=word_count(s.d.doc.text())
     }
-    let count=capacity(h-content_top(s)-42.0)
+    let count=capacity(if s.detached=="write" {s.pane_h} else {source_height(s,h-content_top(s)-42.0)})
     if reveal {
         let i=row_at(s.rows,s.d.sel.caret)
         if s.top>i {s.top=i}
@@ -77,6 +90,15 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
     }
     s.top=std.num.min(s.top,s.rows.len()-std.num.min(s.rows.len(),count))
     refresh_linux_find(mut s)
+    if s.settings.prefs.wrap {s.d.source_left=0}
+    else {
+        if reveal || resized {
+            let row=s.rows[row_at(s.rows,s.d.sel.caret)]
+            let col=column(s.d.doc.text(),row,s.d.sel.caret)
+            s.d.source_left=source_reveal(s.d.source_left,col,s.cols)
+        }
+        s.d.source_left=std.num.min(s.d.source_left,s.longest-std.num.min(s.cols,s.longest))
+    }
 }
 
 priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Action> {
@@ -88,11 +110,30 @@ priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Ac
     move cmds
 }
 
-priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process} {
+priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process,PictureHost,std.sys.Clock} {
+    if !s.theme_link.items.is_empty() {return theme_link_action(mut s,a)}
+    s.note=NoteTip {}
+    if a.op=="noteTip" {
+        s.note=NoteTip {text:a.text.clone(),x:a.index.to_f32(),y:a.target.to_f32()}
+        return true
+    }
     let op=a.op
+    if op=="copyAgent" && s.settings.open {copy_linux_agent(mut s,a.index,win);return true}
+    if op!="paneMenu" {s.panes.menu=false}
+    if op!="dropHint" {s.panes.drop=""}
+    if op=="dropPreview" && a.text=="detachRead" && !s.confirm {return separate_action(mut s,Action {op:"popPreview"})}
+    if op=="desktopDrop" {open_drop(mut s,a,win);return true}
+    if op=="agent" {
+        let req=std.json.decode<std.json.Value>(a.text) ?? std.json.Value.Null
+        let answer=linux_agent_request(mut s,req)
+        agent_reply(mut s.channel,move answer)
+        if !s.starting {tab_title(s,win)}
+        return true
+    }
     if slash_action(mut s,a) {return true}
     if picture_action(mut s,a) {return true}
     if s.popup.kind=="folder" {return library_action(mut s,a,win)}
+    if !s.confirm && !s.starting && separate_action(mut s,a) {return true}
     if !s.confirm && settings_action(mut s,a) {return true}
     if s.starting {
         if op=="toggleStart" {
@@ -122,9 +163,14 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
             if op=="open" {open_note(mut s,path,win)}
             else {add_location(mut s,path)}
         }
-    } else if linux_find_action(mut s,a) {return true}
+    } else if op=="followLink" || op=="editParagraph" {reading_action(mut s,a,win);return true}
+    else if export_action(mut s,a,win) {return true}
+    else if metadata_action(mut s,a) {return true}
+    else if linux_find_action(mut s,a) {return true}
     else if tab_action(mut s,a,win) {return true}
     else if library_action(mut s,a,win) {return true}
+    else if pane_action(mut s,a) {return true}
+    else if op=="formatTable" {format_current_table(mut s)}
     else if op=="swap" || op=="stats" {
         if op=="stats" {s.settings.prefs.stats=!s.settings.prefs.stats}
         else {s.settings.prefs.reverse=!s.settings.prefs.reverse}
@@ -137,7 +183,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         s.mode=if op=="edit" || op=="flipEditor" {s.editor.clone()} else {op.clone()}
         s.dragging=false
     } else if op=="jump" {
-        if s.mode=="read" {s.mode="split"}
+        if s.mode=="read" && s.detached!="write" {s.mode="split"}
         for r in s.rows {
             if r.line==a.index {select_to(mut s.d,r.start,false);break}
         }
@@ -152,17 +198,15 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     else if op=="copyCode" {
         if win.clipboard_write(a.text) {s.d.status="Copied"}
     } else if op=="mark" {
-        if s.mode=="read" {s.mode="split"}
+        if s.mode=="read" && s.detached!="write" {s.mode="split"}
         format_selection(mut s.d,a.text)
-    } else if op=="grip" {s.resizing=true}
-    else if op=="balance" {s.ratio=0.5;s.resizing=false;save_settings(mut s)}
-    else if op=="resize" {
-        s.ratio=a.index.to_f32()/1000.0
-    } else if op=="endGrip" {if s.resizing {s.resizing=false;save_settings(mut s)}}
-    else if op=="scrollDown" {s.top+=a.index}
+    } else if op=="scrollDown" {s.top+=a.index}
     else if op=="scrollUp" {s.top-=std.num.min(s.top,a.index)}
+    else if op=="scrollRight" {s.d.source_left+=std.num.min(s.longest,a.index)}
+    else if op=="scrollLeft" {s.d.source_left-=std.num.min(s.d.source_left,a.index)}
     else if op=="place" || op=="extend" {
-        let pos=offset(s.d.doc.text(),s.rows[std.num.min(a.index,s.rows.len()-1)],a.target)
+        let r=source_view_row(s,s.rows[std.num.min(a.index,s.rows.len()-1)])
+        let pos=offset(s.d.doc.text(),r,a.target)
         select_to(mut s.d,pos,op=="extend")
         s.dragging=true
     } else if op=="release" {s.dragging=false}
@@ -190,7 +234,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     true
 }
 
-priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,std.sys.Process} {
+priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,std.sys.Process,std.sys.Clock,std.os.Libc,DesktopInput,DesktopTheme} {
     let palette=std.json.decode<Theme>(linux_theme()) ?? return 1
     // pkg/ui derives the Wayland application ID from the initial title.
     let win=ui.Window.open(1260.0,830.0,"FullBleed",.Dark,.Standard {min_w_pt:540.0,min_h_pt:300.0})
@@ -204,6 +248,19 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
     let s=Linux {d:move d,palette:move palette,cwd,home}
     if !s.d.path.starts_with("/") {s.d.path=std.path.join(s.cwd,s.d.path)}
     init_settings(mut s)
+    if s.d.untitled && paths.len()==1 && paths[0].starts_with("fullbleed:") {
+        s.theme_link=theme_link_offer(s.settings.library,paths[0]) ?? {
+            std.sys.Stdio.eprintln("Unknown FullBleed theme link")
+            return 1
+        }
+    }
+    s.instance=std.sys.Clock.now()
+    let socket=agent_socket_path()
+    defer {
+        close_client(mut s.channel)
+        let _=agent_access(mut s.listener.sockets.slice_mut(0,2),socket,false)
+    }
+    let check_at=0u64
     s.starting=s.d.untitled && s.settings.prefs.start_screen
     if s.starting {
         let data=std.enc.base64_decode_vec(launch_art(),.Standard) ?? []
@@ -211,6 +268,15 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
     } else {tab_title(s,win)}
     s.library=restore_library(s.settings.dir)
     record_note(mut s)
+    for i in 1..paths.len() {
+        let other=expand_path(s,paths[i])
+        if lookup_file(s,other).is_some() {continue}
+        let next=load_draft(other) ?? {s.d.status="Could not open ${paths[i]}";continue}
+        load_tab(mut s,move next,true)
+        record_note(mut s)
+        tab_title(s,win)
+    }
+    s.tabs.switched=false
     let measured=win.measure_text("M",14.0,ui.FACE_REGULAR,"monospace")
     if measured>0.0 {s.cell=measured}
     // Keep the same cell advance for bold headings and the caret.
@@ -218,17 +284,47 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
     if bold==s.cell && win.font(ui.FACE_USER+2u8,"DejaVu Sans Mono",ui.FACE_BOLD) {
         s.bold_mono=ui.FACE_USER+2u8
     }
+    let pane=ui.Window.headless(.Dark)
+    defer {if pane.is_open() {pane.close()}}
+    let secondary=ui.Scene.new<Action>(620.0,680.0)
     let focus=true
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
         let vp=scene.vp()
+        let now=std.sys.Clock.now()
+        if s.copied_until!=0 && now>=s.copied_until {s.copied_until=0;scene.invalidate()}
+        if s.settings.prefs.theme=="System" && now>=check_at {
+            check_at=now+400000000
+            let night=DesktopTheme.scheme()==1
+            if s.settings.night!=night {
+                s.settings.night=night
+                apply_linux_palette(mut s)
+                scene.invalidate()
+                secondary.invalidate()
+            }
+        } else if s.settings.prefs.theme!="System" {check_at=0}
         if s.logo_job!=0 && poll_logo(mut s,mut win) {scene.invalidate()}
         refresh(mut s,vp.w,vp.h,false)
-        if update_pictures(mut s,mut win) {scene.invalidate()}
+        let images=if s.picture_pane {update_pictures(mut s,mut pane)} else {update_pictures(mut s,mut win)}
+        if images {scene.invalidate()}
         if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,false)}
+        queue_drops(mut s)
+        linux_access(mut s,socket)
+        if s.access>0 && s.theme_link.items.is_empty() && s.pending.is_empty() && poll_channel(s.listener,mut s.channel) {
+            let text=s.channel.input.to_str() ?? ""
+            s.pending.push(Action {op:"agent",text:move text})
+        }
         let batch=std.mem.take(mut s.pending)
         for a in batch {
-            if !language_action(mut s,a,scene) && !dispatch(mut s,a,win) {return 0}
+            let previous_rev=s.d.doc.rev()
+            let consumed=if s.detached=="read" {language_action(mut s,a,secondary)} else {language_action(mut s,a,scene)}
+            if !consumed && !dispatch(mut s,a,win) {return 0}
+            if a.op=="noteTip" {continue}
+            if !s.detached.is_empty() {
+                if s.tabs.switched {s.mode=if s.detached=="read" {"write"} else {"read"}}
+                else if s.mode!="write" && s.detached=="read" || s.mode!="read" && s.detached=="write" {s.detached=""}
+                let _=prepare_detached(mut s,mut win,mut pane,mut secondary)
+            } else if pane.is_open() {let _=prepare_detached(mut s,mut win,mut pane,mut secondary)}
             update_slash(mut s,a)
             if s.starting && (s.sidebar || !s.d.untitled || !s.d.status.is_empty()) {s.starting=false;tab_title(s,win)}
             if !s.starting && !s.logo.is_none() {win.release_image(s.logo);s.logo=ui.ImageId.none()}
@@ -236,19 +332,24 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
                 if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0}
             }
             focus=true
-            let reveal=!s.tabs.switched && !a.op.starts_with("scroll") && a.op!="release"
+            let reveal=!s.tabs.switched && !a.op.starts_with("scroll") && a.op!="release" && !a.op.starts_with("pane") && !a.op.starts_with("drop") && a.op!="swap"
             refresh(mut s,vp.w,vp.h,reveal)
+            if format_on_exit(mut s,a.op,previous_rev) {refresh(mut s,vp.w,vp.h,reveal)}
             // Two tabs can use identical relative URLs in different folders.
-            if s.pictures.path!=s.d.path {let _=update_pictures(mut s,mut win)}
+            if !s.picture_pane && s.pictures.path!=s.d.path {let _=update_pictures(mut s,mut win)}
             if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,reveal)}
             s.tabs.switched=false
         }
         if !batch.is_empty() {scene.invalidate()}
         let kind=scene.step_host_with(s,mut win,draw)
+        let prior_top=s.top
+        let editor_height=if s.detached=="write" {s.pane_h} else {source_height(s,vp.h-content_top(s)-42.0)}
+        if s.detached!="read" {sync_panes(mut s,mut scene,editor_height)}
+        pane_pointer(s,scene,mut win)
         if focus && !s.starting && !s.settings.open && s.popup.kind!="folder" {
             let id=if s.syntax.menu.open {language_field()}
                 else if s.tool=="find" {linux_find_field(s.find)}
-                else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" {ui.key("main").child("tools").child("bar").child("query")}
+                else if s.tool=="open" || s.tool=="folder" || s.tool=="saveAs" || s.tool=="export" || s.tool=="print" {ui.key("main").child("tools").child("bar").child("query")}
                 else {ui.key("main").child("body").child("panes").child("source")}
             scene.input_with(mut s,.Focus {id},draw,queue)
             if s.tool=="find" && s.find.bar.focus {
@@ -261,7 +362,20 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
         if !(kind is .Idle) || win.has_pending_submit() || (!active && (win.core.last_present_flags & 1u64)!=0) {
             let _=win.present(mut scene,kind,active)
         }
-        let wait:u64=if scene.wants_frame_now() {0} else {75}
+        if pane.is_open() {
+            detached_frame(mut s,mut pane,mut secondary,mut events.slice_mut(0,48),images || !batch.is_empty() || prior_top!=s.top)
+            if s.detached=="read" {
+                sync_panes(mut s,mut secondary,editor_height)
+                if prior_top!=s.top {scene.invalidate()}
+            }
+            let outside=secondary.vp()
+            if s.pane_w!=outside.w || s.pane_h!=outside.h {
+                s.pane_w=outside.w
+                s.pane_h=outside.h
+                secondary.invalidate()
+            }
+        }
+        let wait:u64=if scene.wants_frame_now() || !s.pending.is_empty() {0} else if pane.is_open() || s.channel.client>=0 {12} else {75}
         if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},draw,queue) {
             s.pending.push(Action {op:"quit"})
         }
@@ -269,11 +383,21 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
 }
 
 pub fn main() -> u8 {
-    provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys,PictureHost} {
+    provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys,PictureHost,DesktopInput,DesktopTheme,std.os.Libc} {
         let args=std.os.args()
-        if args.len()>1 || (!args.is_empty() && args[0].starts_with("-")) {
-            std.sys.Stdio.eprintln("Usage: fullbleed [document.md]")
-            return if args.len()==1 && args[0]=="--help" {0} else {1}
+        if args.len()==1 && args[0].starts_with("fullbleed:") {
+            let empty=draft("Untitled.md","",true)
+            empty.untitled=true
+            return run_linux(move empty,args)
+        }
+        if !args.is_empty() {
+            let op=args[0].replace("-","_")
+            if op=="open" || args[0]=="--" {
+                let _=args.try_remove(0)
+                if args.is_empty() && op!="open" {return cli_fail("Expected a document path.")}
+            } else if op=="mcp" || args[0].starts_with("-") || tool_for(op,true).is_some() {
+                return cli_commands(args)
+            }
         }
         let path=if args.is_empty() {"Untitled.md"} else {args[0].clone()}
         let d=if args.is_empty() {draft(path,"",true)} else {load_draft(path) ?? {
@@ -281,6 +405,6 @@ pub fn main() -> u8 {
             return 1
         }}
         d.untitled=args.is_empty()
-        run_linux(move d)
+        run_linux(move d,args)
     }
 }

@@ -1,0 +1,237 @@
+namespace fullbleed
+
+// Disclosures use the shared parser's UTF-16 offsets. Keep byte offsets for
+// editor selections, even when a multibyte heading precedes the disclosure.
+priv fn metadata_toggle(mut d:Draft,offset:u64) {
+    for i in 0..d.disclosures.len() {
+        if d.disclosures[i]==offset {
+            let _=d.disclosures.try_remove(i)
+            return
+        }
+    }
+    d.disclosures.push(offset)
+}
+
+priv fn metadata_page(mut s:Linux) -> Page {
+    let page=presented_page(s.d.doc.to_str(),s.d.doc.rev(),s.d.editing_properties,s.d.disclosures)
+    if page.runs.is_empty() || page.runs[0].kind!="properties" {s.d.editing_properties=false}
+    move page
+}
+
+priv fn metadata_action(mut s:Linux,a:Action) -> bool {
+    if a.op=="disclosure" {
+        if a.index>=s.page.runs.len() || a.index>=s.offsets.len() {return true}
+        let r=s.page.runs[a.index]
+        if r.kind!="properties" && r.kind!="details" {return true}
+        if r.kind=="properties" {
+            s.d.editing_properties=false
+            if s.mode=="visual" {select_to(mut s.d,0,false)}
+        } else if s.mode=="visual" {
+            // Anchor reflow at the disclosure the user just clicked, even
+            // when the old caret was inside the text being collapsed.
+            select_to(mut s.d,s.offsets[a.index],false)
+        }
+        let start=units(s.d.doc.text()[0..s.offsets[a.index]])
+        metadata_toggle(mut s.d,start)
+        s.pictures.rev=std.u64.MAX
+    } else if a.op=="editProperties" {
+        let meta=front_bounds(s.d.doc.text(),s.d.editing_properties) ?? return true
+        if s.d.disclosures.contains(0) {metadata_toggle(mut s.d,0)}
+        s.d.editing_properties=!s.d.editing_properties
+        select_to(mut s.d,if s.d.editing_properties {meta.start} else {meta.after},false)
+    } else {
+        if s.d.editing_properties && (a.op=="split" || a.op=="write" || a.op=="read" || a.op=="flipEditor") {
+            s.d.editing_properties=false
+            s.rows=[]
+            s.visual.lines=[]
+        }
+        return false
+    }
+    // Redraw without making a synthetic edit or dirtying the document.
+    s.rows=[]
+    s.visual.lines=[]
+    s.dragging=false
+    true
+}
+
+priv struct MetadataLabel {text:str,x:f32,y:f32,width:f32,key:bool}
+priv struct MetadataLayout {
+    labels:Vec<MetadataLabel> =[]
+    height:f32=0.0
+    folded:bool=false
+    editing:bool=false
+    bounds:FrontMatter=FrontMatter {start:0,end:0,after:0,lines:0}
+}
+
+priv fn metadata_label(mut plan:MetadataLayout,value:str,x:f32,y:f32,width:f32,key:bool) -> f32 {
+    let text=value.replace("\u{2028}","\n")
+    let cols=std.num.max(1u64,(std.num.max(width,1.0f32)/8.25).to_u64())
+    let top=y
+    for row in wrap_source(text,cols) {
+        plan.labels.push(MetadataLabel {text:text[row.start..row.end].clone(),x,y:top,width,key})
+        top+=21.0
+    }
+    top
+}
+
+// The key/value summary has no source length. Use a single layout in both
+// renderers so wrapped values and nested YAML leave the same space for prose.
+priv fn metadata_layout(page:Page,w:f32,visual:bool) -> MetadataLayout {
+    let plan=MetadataLayout {height:42.0,folded:page.runs[0].text.starts_with("▸"),editing:visual && page.editing_properties}
+    if plan.folded || plan.editing {return move plan}
+    let inset=if w<240.0 {8.0f32} else {16.0f32}
+    let right=w-inset
+    let y=50.0f32
+    for i in 1..page.runs.len() {
+        let r=page.runs[i]
+        if r.kind=="propertyEnd" {break}
+        if r.kind=="propertyGap" && r.arg=="record" {y+=7.0}
+        if r.kind!="propertyKey" || i+1>=page.runs.len() {continue}
+        let depth=(std.num.parse_u64(r.arg) ?? 0).to_f32()
+        let left=inset+std.num.min(depth*16.0,w*0.18)
+        let value=page.runs[i+1].text
+        let paired=!value.is_empty() && !r.text.is_empty()
+        let side=paired && w>=310.0
+        let split=std.num.min(180.0f32,w*0.36)+left
+        let bottom=y
+        if !r.text.is_empty() {
+            bottom=metadata_label(mut plan,r.text,left,y,if side {split-left-10.0} else {right-left},true)
+        }
+        if !value.is_empty() {
+            let x=if side {split} else {left}
+            let shown=if paired && value.starts_with("   ") {value[3..value.len()].clone()} else {value.clone()}
+            bottom=std.num.max(bottom,metadata_label(mut plan,shown,x,if side {y} else {bottom},right-x,false))
+        }
+        y=bottom+4.0
+    }
+    plan.height=y+7.0
+    move plan
+}
+
+priv fn summary_button(mut v:ui.View<Action>,t:Theme,r:Run,i:u64,w:f32) {
+    let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover))})
+    v.stack("summary",ui.Box {style:st,h:.Fill}) {mut v =>
+        v.on_click(Action {op:"disclosure",index:i})
+        label(mut v,"title",r.text,6.0,0.0,w-10.0,29.0,15.0,t.ink,ui.FACE_USER+1u8)
+    }
+}
+
+priv fn metadata_card(mut v:ui.View<Action>,plan:MetadataLayout,t:Theme,w:f32) {
+    let bg=v.style(ui.Style {radius:10.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.panel))})
+    let edit=if plan.editing {62.0f32} else {90.0f32}
+    let title=w-edit-18.0
+    v.stack("properties",ui.Box {style:bg,w:fixed(w),h:fixed(plan.height)}) {mut v =>
+        let st=v.style(ui.Style {radius:6.0,hover_bg:.Some(color(t.hover))})
+        v.stack("heading",at(6.0,5.0,title,32.0)) {mut v =>
+            v.stack("toggle",ui.Box {style:st,h:.Fill}) {mut v =>
+                v.on_click(Action {op:"disclosure"})
+                icon(mut v,"arrow",if plan.folded {"chevron.right"} else {"chevron.down"},5.0,9.0,14.0,t.muted)
+                label(mut v,"title","Properties",27.0,0.0,title-29.0,32.0,14.0,t.ink,ui.FACE_USER+1u8)
+            }
+        }
+        if plan.editing || plan.bounds.after>0 {
+            v.stack("edit",at(w-edit-6.0,5.0,edit,32.0)) {mut v =>
+                v.stack("button",ui.Box {style:st,h:.Fill}) {mut v =>
+                    v.on_click(Action {op:"editProperties"})
+                    label(mut v,"title",if plan.editing {"Done"} else {"Edit YAML"},9.0,0.0,edit-12.0,32.0,13.0,t.accent,ui.FACE_SEMIBOLD)
+                }
+            }
+        }
+        if !plan.labels.is_empty() {fill(mut v,"rule",1.0,41.0,w-2.0,1.0,t.line,0.0)}
+        for i in 0..plan.labels.len() {
+            let part=plan.labels[i]
+            label(mut v,"label$i",part.text,part.x,part.y,part.width,21.0,13.5,
+                if part.key {t.muted} else {t.ink},if part.key {ui.FACE_SEMIBOLD} else {ui.FACE_MONO})
+        }
+    }
+}
+
+// Only raw YAML gets visual spans, so clicks on the summary never acquire
+// a text caret. Keep both delimiter lines out of the editing surface.
+priv fn visual_metadata(mut layout:VisualState,s:Linux,win:ui.Window) -> u64 needs {ui.WindowHost} {
+    if s.page.runs.is_empty() || s.page.runs[0].kind!="properties" {return 0}
+    let text=s.d.doc.text()
+    let bounds=front_bounds(text,s.d.editing_properties) ?? return 0
+    layout.metadata=metadata_layout(s.page,layout.width-48.0,true)
+    layout.metadata.bounds=bounds
+    layout.total+=layout.metadata.height
+    if layout.metadata.editing {
+        let first=bounds.start
+        let number=1u64
+        while first<=bounds.end {
+            let end=std.num.min(text.find_from("\n",first) ?? bounds.end,bounds.end)
+            visual_line(mut layout,s,win,3,first,end,number)
+            number+=1
+            first=end+1
+        }
+    }
+    layout.total+=12.0
+    let i=0u64
+    while i<s.rows.len() && s.rows[i].start<bounds.after {i+=1}
+    i
+}
+
+// Do not allow navigation or a cross-card selection to delete a fence.
+// In particular, Return in YAML must not continue a Markdown list.
+priv fn metadata_input(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost} {
+    let op=a.op
+    let b=s.visual.metadata.bounds
+    let lo=std.num.min(s.d.sel.anchor,s.d.sel.caret)
+    let hi=std.num.max(s.d.sel.anchor,s.d.sel.caret)
+    let yaml=s.d.editing_properties && lo>=b.start && hi<=b.end
+    if op=="all" {
+        s.d.sel=if yaml {ui.doc.Selection {anchor:b.start,caret:b.end}}
+            else {ui.doc.Selection {anchor:b.after,caret:s.d.doc.len()}}
+        return true
+    }
+    let typing=op=="insert" || op=="tab" || op=="space" || op=="enter" || op=="paste"
+    if !typing && op!="delete" && op!="back" && op!="cut" && op!="mark" {return false}
+    if yaml {
+        if op=="back" && lo==hi && lo==b.start {return true}
+        if op=="delete" && lo==hi && hi==b.end {return true}
+        if !typing {return op=="mark"}
+    } else {
+        if op=="back" && lo==hi && lo<=b.after {return true}
+        if lo<b.after {
+            if hi!=lo || !typing {return true}
+            select_to(mut s.d,b.after,false)
+        }
+        if !typing || b.after!=s.d.doc.len() || s.d.doc.text().ends_with("\n") {return false}
+    }
+    let value=if op=="paste" {win.clipboard_read() ?? return true}
+        else if op=="tab" {"  "} else if op=="space" {" "} else if op=="enter" {"\n"} else {a.text.clone()}
+    if !yaml {insert(mut s.d,if op=="enter" {"\n"} else {"\n$value"})}
+    else if b.start==b.end && s.d.doc.text().byte(b.end)!=10 {
+        insert(mut s.d,"$value\n")
+        select_to(mut s.d,s.d.sel.caret-1,false)
+    } else {insert(mut s.d,value)}
+    true
+}
+
+test "Linux properties and nested disclosures share source offsets without dirtying the draft" {
+    provide {SyntaxHost} {
+        let text="---\ntitle: 🩸\ntags: [A, B]\n---\n\n<details>\n<summary>More</summary>\n\ninside\n</details>\n"
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("/tmp/meta.md",text.clone(),false),mode:"visual",palette:move t}
+        refresh(mut s,1000.0,500.0,false)
+        assert !metadata_layout(s.page,360.0,true).labels.is_empty()
+        assert metadata_action(mut s,Action {op:"disclosure"})
+        refresh(mut s,1000.0,500.0,false)
+        assert metadata_layout(s.page,360.0,true).folded
+        assert metadata_action(mut s,Action {op:"editProperties"})
+        refresh(mut s,1000.0,500.0,false)
+        assert s.d.sel.caret==4 && s.d.editing_properties && s.d.disclosures.is_empty()
+        assert metadata_action(mut s,Action {op:"editProperties"})
+        refresh(mut s,1000.0,500.0,false)
+        let summary=0u64
+        let body=0u64
+        for i in 0..s.page.runs.len() {
+            if s.page.runs[i].kind=="details" {summary=i}
+            if s.page.runs[i].text=="inside" {body=i}
+        }
+        assert summary>0 && body>summary && s.page.runs[body].folded
+        assert metadata_action(mut s,Action {op:"disclosure",index:summary})
+        refresh(mut s,1000.0,500.0,false)
+        assert !s.page.runs[body].folded && !s.d.dirty && s.d.doc.text()==text
+    }
+}

@@ -11,6 +11,7 @@ typedef struct {
     char *url;
     guint limit;
     gint done, cancelled, invalid;
+    gboolean figure;
 } Picture;
 
 static size_t receive(void *data, size_t unit, size_t count, void *userdata) {
@@ -47,15 +48,21 @@ static void bounds(GdkPixbufLoader *loader, int w, int h, Picture *p) {
         gdk_pixbuf_loader_set_size(loader, 1, 1);
     } else if (MAX(w,h) > 2048) {
         gdk_pixbuf_loader_set_size(loader, MAX(1,w*2048/MAX(w,h)), MAX(1,h*2048/MAX(w,h)));
+    } else if (p->figure) {
+        // Keep small labels sharp on high-density displays and when zoomed.
+        int side = MIN(2048, MAX(w,h)*2);
+        gdk_pixbuf_loader_set_size(loader, MAX(1,w*side/MAX(w,h)), MAX(1,h*side/MAX(w,h)));
     }
 }
 
-// Explicit raster codecs only. Never hand arbitrary markup to SVG loaders.
+// Only FullBleed's own generated artwork can reach the SVG loader. Files
+// and network responses always go through the explicit raster allowlist.
 static void decode(Picture *p) {
     const guint8 *data = p->input->data;
     guint len = p->input->len;
     if (len < 12) return;
     const char *type =
+        p->figure ? "svg" :
         !memcmp(data,"\x89PNG\r\n\x1a\n",8) ? "png" :
         !memcmp(data,"\xff\xd8\xff",3) ? "jpeg" :
         !memcmp(data,"RIFF",4) && !memcmp(data+8,"WEBP",4) ? "webp" :
@@ -77,18 +84,19 @@ static void decode(Picture *p) {
 static gpointer worker(gpointer arg) {
     Picture *p = arg;
     if ((!p->url || fetch(p)) && !g_atomic_int_get(&p->cancelled)) decode(p);
-    g_byte_array_unref(p->input);
+    if (!p->result || p->figure) g_clear_pointer(&p->input,g_byte_array_unref);
     g_free(p->url);
     g_atomic_int_set(&p->done,1);
     return NULL;
 }
 
-uint64_t fb_picture_start(const guint8 *data, uint64_t len, uint64_t remote, uint64_t limit) {
+uint64_t fb_picture_start(const guint8 *data, uint64_t len, uint64_t source, uint64_t limit) {
     if (!len || len > limit || limit > G_MAXUINT) return 0;
     Picture *p = g_new0(Picture,1);
     p->limit = limit;
     p->input = g_byte_array_new();
-    if (remote) p->url = g_strndup((const char *)data,len);
+    p->figure = source == 2;
+    if (source == 1) p->url = g_strndup((const char *)data,len);
     else g_byte_array_append(p->input,data,len);
     GThread *thread = g_thread_try_new("image",worker,p,NULL);
     if (!thread) {g_byte_array_unref(p->input);g_free(p->url);g_free(p);return 0;}
@@ -99,15 +107,39 @@ uint64_t fb_picture_start(const guint8 *data, uint64_t len, uint64_t remote, uin
 uint64_t fb_picture_poll(Picture *p, uint64_t cancel, uint64_t *size, uint64_t n) {
     if (cancel) g_atomic_int_set(&p->cancelled,1);
     if (!g_atomic_int_get(&p->done)) return 0;
-    if (p->result && n==2) {
+    if (p->result && n>=2) {
         size[0] = gdk_pixbuf_get_width(p->result);
         size[1] = gdk_pixbuf_get_height(p->result);
+        if (n>=3) size[2] = p->input ? p->input->len : 0;
     }
     return 1;
 }
 
+void fb_picture_source(Picture *p, guint8 *dst, uint64_t capacity) {
+    if (p->input && p->input->len==capacity) memcpy(dst,p->input->data,capacity);
+}
+
+// Re-encode the exact raster we decoded earlier. Never copy arbitrary
+// original bytes, metadata or animated frames into a shared document.
+uint64_t fb_picture_png(const guint8 *src, uint64_t len, guint8 *dst, uint64_t cap) {
+    if (!len || len>G_MAXUINT) return 0;
+    GByteArray input = {(guint8 *)src,(guint)len};
+    Picture p = {.input=&input};
+    decode(&p);
+    if (!p.result) return 0;
+    gchar *data = NULL;
+    gsize n = 0;
+    if (gdk_pixbuf_save_to_buffer(p.result,&data,&n,"png",NULL,"compression","2",NULL) && n<=cap)
+        memcpy(dst,data,n);
+    else n = 0;
+    g_free(data);
+    g_object_unref(p.result);
+    return n;
+}
+
 // Exactly one take follows a completed poll, even for discarded work.
 void fb_picture_take(Picture *p, guint8 *rgba, uint64_t capacity) {
+    g_clear_pointer(&p->input,g_byte_array_unref);
     if (p->result) {
         int stride = gdk_pixbuf_get_rowstride(p->result), row = gdk_pixbuf_get_width(p->result)*4;
         int h = gdk_pixbuf_get_height(p->result);

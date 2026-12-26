@@ -11,6 +11,8 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"openFolder",title:"Open folder",chord:"O"},
         LinuxCommand {op:"save",title:"Save",chord:"s"},
         LinuxCommand {op:"saveAs",title:"Save as…",chord:"S"},
+        LinuxCommand {op:"export",title:"Export HTML…",chord:"E"},
+        LinuxCommand {op:"print",title:"Save as PDF…",chord:"p"},
         LinuxCommand {op:"new",title:"New document",chord:"n"},
         LinuxCommand {op:"newTab",title:"New tab",chord:"t"},
         LinuxCommand {op:"close",title:"Close tab",chord:"w"},
@@ -24,6 +26,9 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"sidebar",title:"Toggle sidebar",chord:"B"},
         LinuxCommand {op:"format",title:"Formatting toolbar",chord:"F"},
         LinuxCommand {op:"swap",title:"Swap panes",chord:"R"},
+        LinuxCommand {op:"popPreview",title:"Pop out Preview",chord:"P"},
+        LinuxCommand {op:"popEditor",title:"Pop out Editor",chord:"W"},
+        LinuxCommand {op:"dock",title:"Dock panes",chord:"D"},
         LinuxCommand {op:"stats",title:"Document statistics",chord:"/"},
         LinuxCommand {op:"mark:bold",title:"Bold",chord:"b"},
         LinuxCommand {op:"mark:italic",title:"Italic",chord:"i"},
@@ -31,6 +36,7 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"mark:link",title:"Link",chord:"k"},
         LinuxCommand {op:"mark:code",title:"Inline code",chord:"e"},
         LinuxCommand {op:"codePicker",title:"Code block language",chord:"L"},
+        LinuxCommand {op:"formatTable",title:"Format Table",chord:"M"},
         LinuxCommand {op:"mark:callout:NOTE",title:"Note callout",chord:"A"}
     ]
 }

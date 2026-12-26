@@ -138,8 +138,8 @@ site-deploy:
 	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
 
 # Linux uses the shared Markdown engine and pkg/ui with its own window host.
-LINUX_SHARED := widgets start sidebar location_model tab_strip image_policy settingsnav settings_widgets grammar highlight language_catalog \
-	commands quickview find_widgets colorpicker contrast theme_builder appearance_shared \
+LINUX_SHARED := agent_cli agent_common agent_transport mcp widgets start sidebar location_model tab_strip image_policy settingsnav settings_widgets grammar highlight language_catalog \
+	commands quickview find_widgets colorpicker contrast theme_builder appearance_shared pane_layout table_format \
 	markdown_model markdown html blocks properties emoji diagrams \
 	architecture architecture_blocks architecture_layout charts math math_grid \
 	plan_gantt plan_git planning relations svg
@@ -157,6 +157,7 @@ linux-install: linux
 	install -Dm755 .build/linux/fullbleed "$(DESTDIR)$(LINUX_PREFIX)/bin/fullbleed"
 	install -Dm644 site/assets/app.png "$(DESTDIR)$(LINUX_PREFIX)/share/icons/hicolor/64x64/apps/fullbleed.png"
 	install -Dm644 linux/fullbleed.desktop "$(DESTDIR)$(LINUX_PREFIX)/share/applications/fullbleed.desktop"
+	install -Dm644 linux/fullbleed-themes.desktop "$(DESTDIR)$(LINUX_PREFIX)/share/applications/fullbleed-themes.desktop"
 	if [ -z "$(DESTDIR)" ] && command -v update-desktop-database >/dev/null; then \
 		update-desktop-database "$(LINUX_PREFIX)/share/applications"; \
 	fi
@@ -172,6 +173,7 @@ linux-docker: $(GRAMMAR)
 	mkdir -p .build/linux
 	docker run --rm -v "$(CURDIR)/Makefile:/work/Makefile:ro" \
 		-v "$(CURDIR)/blood:/work/blood:ro" -v "$(CURDIR)/linux:/work/linux:ro" \
+		-v "$(CURDIR)/icons:/work/icons:ro" \
 		-v "$(CURDIR)/themes:/work/themes:ro" -v "$(CURDIR)/site/themes:/work/site/themes:ro" \
 		-v "$(CURDIR)/site/assets/app.png:/work/site/assets/app.png:ro" -v "$(CURDIR)/.build/linux:/work/.build/linux" \
 		fullbleed-linux:dev make linux-test linux-smoke

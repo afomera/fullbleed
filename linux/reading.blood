@@ -1,0 +1,92 @@
+namespace fullbleed
+
+priv struct NoteTip {text:str="",x:f32=0.0,y:f32=0.0}
+
+priv fn reference_hit(mut v:ui.View<Action>,r:Run,p:Page,index:u64) {
+    let note=if r.kind=="footnote" {field_text(p.notes,r.arg)} else {""}
+    v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+        if !note.is_empty() {
+            if e.kind is .Move {
+                return .Send(Action {op:"noteTip",text:note.clone(),index:std.num.max(0.0f32,e.rect.x).to_u64(),target:std.num.max(0.0f32,e.rect.y).to_u64()})
+            }
+            if e.kind is .Leave || e.kind is .Cancel {return .Send(Action {op:"noteTip"})}
+        }
+        if e.kind is .Down {button:.Left,clicks:_} {return .Send(Action {op:"followLink",index})}
+        .Pass
+    })
+}
+
+priv fn note_tip(mut v:ui.View<Action>,s:Linux,w:f32,h:f32) {
+    let tip=s.note
+    if tip.text.is_empty() {return}
+    let width=std.num.min(310.0f32,w-24.0)
+    let rows=wrap_source(tip.text,((width-24.0)/7.5).to_u64())
+    let count=std.num.min(rows.len(),std.num.min(8u64,((h-50.0)/19.0).to_u64()))
+    let height=18.0+19.0*count.to_f32()
+    let x=std.num.clamp(tip.x-15.0,12.0,w-width-12.0)
+    let y=if tip.y+height+40.0<h {tip.y+28.0} else {std.num.max(8.0f32,tip.y-height-10.0)}
+    v.stack("footnote",at(x,y,width,height)) {mut v =>
+        v.decorative()
+        fill(mut v,"edge",0.0,0.0,width,height,s.palette.line,9.0)
+        fill(mut v,"card",1.0,1.0,width-2.0,height-2.0,s.palette.panel,8.0)
+        for i in 0..count {
+            let row=rows[i]
+            let value=tip.text[row.start..row.end].clone()
+            if i+1==count && count<rows.len() {value.push("…")}
+            label(mut v,"note$i",value,12.0,9.0+i.to_f32()*19.0,width-24.0,19.0,13.0,s.palette.ink,ui.FACE_USER)
+        }
+    }
+}
+
+priv fn linked_run(s:Linux,r:Run) -> Option<u64> {
+    if r.kind=="footnote" {
+        for i in 0..s.page.runs.len() {
+            let it=s.page.runs[i]
+            if it.kind=="definition" && it.arg==r.arg {return .Some(i)}
+        }
+    } else if r.arg.starts_with("#") {
+        let anchor=unescape_path(r.arg[1..r.arg.len()].clone())
+        for heading in s.page.headings {
+            if !std.text.eq_fold(heading.title.replace(" ","-"),anchor) {continue}
+            for row in s.rows {
+                if row.line!=heading.line {continue}
+                for i in 0..s.offsets.len() {if s.offsets[i]>=row.start {return .Some(i)}}
+                break
+            }
+        }
+    }
+    .None
+}
+
+priv fn reading_action(mut s:Linux,a:Action,win:ui.Window) needs {std.sys.Process,std.sys.Fs,ui.WindowHost} {
+    if a.index>=s.page.runs.len() || a.index>=s.offsets.len() {return}
+    if a.op=="editParagraph" {
+        if s.detached=="" && s.mode=="read" {s.mode="write"}
+        select_to(mut s.d,s.offsets[a.index],false)
+        return
+    }
+    let r=s.page.runs[a.index]
+    if linked_run(s,r) is .Some(index) {
+        select_to(mut s.d,s.offsets[index],false)
+        if s.mode!="visual" {s.panes.jump=index}
+        return
+    }
+    if r.kind!="link" || r.arg.is_empty() || r.arg.len()>4096 {return}
+    let url=r.arg
+    for ch in url.chars() {if ch<32 || ch==127 {return}}
+    if remote_source(url) || url.starts_with("mailto:") {
+        let cmd=std.sys.command("gio")
+        std.sys.arg(mut cmd,"open")
+        std.sys.arg(mut cmd,url)
+        if (try std.sys.Process.run_status(cmd)).ok() is .Some(result) {
+            if result.status is .Code {code:0} {return}
+        }
+        s.d.status="Could not open the link"
+    } else {
+        let path=picture_file(url,s.d.path,s.home)
+        let parts=file_name(path).split(".")
+        if !url.contains(":") && path.starts_with("/") && parts.len()>1 && markdown_extension(std.text.ascii_lower_str(parts[parts.len()-1])) && (std.sys.Fs.exists(path) ?? false) {
+            open_note(mut s,path,win)
+        } else {s.d.status="Link target unavailable"}
+    }
+}

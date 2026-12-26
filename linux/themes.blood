@@ -32,8 +32,32 @@ priv fn linux_store_palette(dir:str,entry:Theme) -> bool needs {std.sys.Fs} {
     false
 }
 
+priv fn cycle_palette(mut settings:LinuxSettings,dark:bool,forward:bool) {
+    let current=if dark {settings.prefs.dark_theme.clone()} else {settings.prefs.light_theme.clone()}
+    let choices:Vec<str> =[]
+    let index=0u64
+    for entry in settings.library {
+        if entry.dark!=dark {continue}
+        if entry.name==current {index=choices.len()}
+        choices.push(entry.name.clone())
+    }
+    let n=choices.len()
+    if n==0 {return}
+    let next=if forward {(index+1)%n} else {(index+n-1)%n}
+    if dark {settings.prefs.dark_theme=choices[next].clone()}
+    else {settings.prefs.light_theme=choices[next].clone()}
+}
+
 priv fn linux_theme_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
     let op=a.op
+    if op=="appearance:pair" || (op=="setting" && a.text=="follow") {
+        if op=="appearance:pair" {cycle_palette(mut s.settings,a.index>=2,a.index%2==1)}
+        s.settings.prefs.theme=if op=="setting" && a.index==0 {s.palette.name.clone()} else {"System"}
+        s.settings.builder=AppearanceState {}
+        apply_linux_palette(mut s)
+        save_settings(mut s)
+        return true
+    }
     if op=="appearance:choose" || op=="reloadThemes" {
         s.settings.builder=AppearanceState {}
         return false
@@ -95,5 +119,33 @@ test "Linux custom palettes validate colors, preserve the original and reload by
         assert linux_theme_action(mut s,Action {op:"appearance:save"})
         assert !s.settings.builder.error.is_empty()
         assert s.settings.library.len()==count+1
+    }
+}
+
+priv extern service DesktopTheme {
+    fn scheme() -> u64 = "fb_desktop_scheme"
+}
+
+test "Linux follows a saved light and dark pair without losing a missing custom selection" {
+    provide {std.sys.MemFs} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("test.md","",false),palette:move t}
+        s.settings.dir="/app"
+        reload_themes(mut s)
+        assert linux_theme_action(mut s,Action {op:"setting",text:"follow",index:1})
+        assert !s.palette.dark && load_preferences("/app").theme=="System"
+        assert linux_theme_action(mut s,Action {op:"appearance:pair",index:1})
+        let day=s.palette.name.clone()
+        s.settings.night=true
+        apply_linux_palette(mut s)
+        assert s.palette.dark && s.palette.name=="Dark"
+        s.settings.prefs.dark_theme="Missing"
+        apply_linux_palette(mut s)
+        assert s.palette.name=="Dark" && s.settings.prefs.dark_theme=="Missing"
+        s.settings.night=false
+        apply_linux_palette(mut s)
+        assert s.palette.name==day
+        assert linux_theme_action(mut s,Action {op:"setting",text:"follow",index:0})
+        assert load_preferences("/app").theme==day
     }
 }

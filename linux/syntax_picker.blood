@@ -66,7 +66,7 @@ priv fn language_panel(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     let syntax=s.syntax
     let m=syntax.menu.clone()
     if m.run==std.u64.MAX {
-        let anchor=slash_anchor(s,w)
+        let anchor=slash_anchor(s,w,h)
         m.x=anchor.x
         m.y=anchor.y
     }
@@ -107,7 +107,11 @@ priv fn language_panel(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
                         let st=v.style(ui.Style {radius:6.0,bg:if i==active {.Some(color(t.selected))} else {.None},hover_bg:.Some(color(t.hover))})
                         v.stack("row$i",ui.Box {h:fixed(26.0),style:st}) {mut v =>
                             v.on_click(Action {op:"pickLanguage",index:results[i]})
-                            label(mut v,"name",row[0],8.0,0.0,157.0,26.0,13.0,t.ink,ui.FACE_MEDIUM)
+                            let key=if row.len()>2 {row[2]} else {row[1]}
+                            if m.run==std.u64.MAX && !s.detached.is_empty() {
+                                language_icon(mut v,LanguageBadges {},t,key,7.0,5.0)
+                            } else {language_icon(mut v,s.pictures.badges,t,key,7.0,5.0)}
+                            label(mut v,"name",row[0],29.0,0.0,137.0,26.0,13.0,t.ink,ui.FACE_MEDIUM)
                             label(mut v,"key",row[1],170.0,0.0,60.0,26.0,11.0,t.muted,ui.FACE_MONO)
                         }
                     }

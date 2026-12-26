@@ -53,12 +53,21 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
     let inset:f32=if align!="" {1.0} else if task {5.25} else {4.0}
     let box=ui.Box {align:.Center,pad:ui.Insets {top:inset,bottom:inset},
         min_h:if align!="" {23.0} else {0.0},
-        justify:if align=="r" {.End} else if align=="c" {.Center} else {.Start}}
+        justify:if align=="r" {.End} else if align=="c" || p.runs[start].kind=="equation" {.Center} else {.Start}}
     let row=v.open_row_ix(line,box)
     for j in start..end {
         let r=p.runs[j]
         let k=r.kind
         if r.folded || k=="hide" || k=="comment" || k=="yaml" || k=="editProperties" || k=="quote" {continue}
+        if k=="details" {
+            let span=std.num.min(room,v.measure_text(r.text,ui.Font.sized(15.0,ui.FACE_USER+1u8))+16.0)
+            v.stack("details$j",ui.Box.fixed(span,29.0)) {mut v =>
+                summary_button(mut v,t,r,j,span)
+            }
+            room-=span
+            part+=1
+            continue
+        }
         if k=="task" {
             checkbox(mut v,t,r.arg=="yes",j)
             room-=26.0
@@ -72,8 +81,9 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
             row=v.open_row_ix(line,box)
             continue
         }
-        if k=="image" {
-            let size=picture_size(pictures,r.arg,std.num.max(1.0f32,w),440.0)
+        let figure=figure_size(pictures,r,w)
+        if k=="image" || figure.is_some() {
+            let size=figure ?? picture_size(pictures,r.arg,std.num.max(1.0f32,w),440.0)
             if part>0 && room<size.w {
                 v.end(move row)
                 line+=1
@@ -104,10 +114,12 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
                 let span=text[i..i+n]
                 let width=v.measure_text(span,font)+pad
                 room-=width
-                if k=="footnote" {
-                    v.col("part$part",ui.Box {w:fixed(width),h:fixed(24.0)}) {mut v =>
+                if k=="footnote" || k=="link" {
+                    v.stack("part$part",ui.Box {w:fixed(width),h:fixed(if k=="footnote" {24.0} else {size+4.0})}) {mut v =>
                         v.text("reference",span,st)
+                        if k=="link" {fill(mut v,"underline",0.0,size+3.0,width,1.0,ink,0.0)}
                     }
+                    reference_hit(mut v,r,p,j)
                 } else if r.marked || r.strike || key || mono {
                     let bg=v.style(ui.Style {radius:if key {5.0} else {1.0},
                         bg:if r.marked {.Some(color(marked_bg(t)))} else if key {.Some(color(t.hover))}
@@ -138,6 +150,7 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
 priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictures:LinuxPictures) {
     let i=start
     while i<end {
+        if p.runs[i].folded || p.runs[i].kind=="detailsEnd" {i+=1;continue}
         if (p.runs[i].kind=="table" || p.runs[i].kind=="row") && !p.runs[i].folded {
             if table_row_index(p.layout.cells,i) is .Some(first) {
                 i=preview_table_row(mut v,p,t,w,first,pictures)
@@ -150,71 +163,28 @@ priv fn prose(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,pictu
         if i==a {v.spacer("gap$a",fixed(1.0),fixed(14.0))}
         else {
             v.col("line$a",ui.Box {}) {mut v => paragraph(mut v,p,t,a,i,w,"",pictures)}
+            v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+                if e.kind is .Down {button:.Left,clicks:2} {return .Send(Action {op:"editParagraph",index:a})}
+                .Pass
+            })
         }
         i+=1
     }
 }
 
-// The small native flow renderer accepts only unbranched LR chains. Keep
-// source visible for graphs whose direction or labels it cannot represent.
-priv fn chain(text:str) -> Vec<Vertex> {
-    let lines=text.trim().split("\n")
-    if lines.len()<2 || (lines[0]!="flowchart LR" && lines[0]!="graph LR") {return []}
-    let nodes:Vec<Vertex> =[]
-    let edges:Vec<Edge> =[]
-    for i in 1..lines.len() {
-        let line=lines[i].trim()
-        if line=="" {continue}
-        if !flow_line(mut nodes,mut edges,line) || nodes.len()>8 {return []}
-    }
-    if nodes.len()<2 || edges.len()+1!=nodes.len() {return []}
-    for i in 0..edges.len() {
-        let e=edges[i]
-        if e.src!=i || e.dst!=i+1 || e.dashed || !e.arrow || e.label!="" {return []}
-    }
-    move nodes
-}
-
-priv fn diagram(mut v:ui.View<Action>,nodes:Vec<Vertex>,t:Theme,w:f32) {
-    let gap:f32=60.0
-    let width=(w-gap*(nodes.len()-1).to_f32())/nodes.len().to_f32()
-    let bg=v.style(ui.Style {radius:11.0,border_w:1.2,border:.Some(color(t.accent)),bg:.Some(color(t.selected))})
-    v.stack("chart",ui.Box {h:fixed(128.0)}) {mut v =>
-        for i in 0..nodes.len() {
-            let x=(width+gap)*i.to_f32()+40.0
-            v.stack("node$i",at(x,39.0,width,50.0)) {mut v =>
-                v.stack("block",ui.Box {h:.Fill,style:bg}) {mut v =>
-                    let measure=v.measure_text(nodes[i].label,ui.Font.sized(16.0,ui.FACE_USER))
-                    let left=std.num.max(6.0f32,(width-measure)*0.5)
-                    label(mut v,"label",nodes[i].label,left,0.0,width-left-4.0,50.0,16.0,t.ink,ui.FACE_USER)
-                }
-            }
-            if i>0 {
-                fill(mut v,"edge$i",x-gap,63.25,gap-6.0,1.5,t.muted,0.0)
-                v.stack("arrow$i",at(x-10.0,58.0,10.0,12.0)) {mut v =>
-                    v.canvas_static("end",ui.Size {w:10.0,h:12.0}) {mut c =>
-                        c.tri_solid(pt(0.0,1.0),pt(9.0,6.0),pt(0.0,11.0),color(t.muted),0u32)
-                    }
-                }
-            }
-        }
-    }
-}
-
-priv fn language_badge(mut v:ui.View<Action>,key:str,t:Theme,x:f32,y:f32,span:f32,lang:str,diagram:bool,run:u64) {
+priv fn language_badge(mut v:ui.View<Action>,key:str,t:Theme,x:f32,y:f32,span:f32,lang:str,tag:str,run:u64,badges:LanguageBadges) {
     let btn=v.style(ui.Style {radius:5.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.hover))})
     v.stack(key,at(x,y,span,25.0)) {mut v =>
         v.stack("shape",ui.Box {h:.Fill,style:btn}) {mut v =>
             v.on_click(Action {op:"languages",index:run,anchor:v.scope_id()})
-            if diagram {icon(mut v,"logo","mermaid",3.0,4.0,16.0,"#ff4379")}
-            else {fill(mut v,"dot",8.0,8.5,8.0,8.0,t.accent,4.0)}
+            language_icon(mut v,badges,t,tag,4.0,4.5)
             label(mut v,"lang",lang,23.0,0.0,span-43.0,25.0,13.0,t.ink,ui.FACE_BOLD)
             if span>54.0 {label(mut v,"arrow","⌄",span-17.0,-2.0,15.0,25.0,13.0,t.muted,ui.FACE_REGULAR)}
         }
     }
 }
 
-priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,syntax:LinuxSyntax) {
+priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,syntax:LinuxSyntax,pictures:LinuxPictures) {
     let r=p.runs[card.end-1]
     let lang=syntax_title(syntax,r.arg)
     let bg=v.style(ui.Style {radius:11.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.code))})
@@ -222,7 +192,13 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,synt
     v.col("card",ui.Box {style:bg}) {mut v =>
         v.stack("header",ui.Box {h:fixed(39.0),style:cap}) {mut v =>
             let span=std.num.max(0.0f32,std.num.min(w-101.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+48.0))
-            language_badge(mut v,"badge",t,10.0,7.0,span,lang,card.diagram,card.first)
+            language_badge(mut v,"badge",t,10.0,7.0,span,lang,r.arg,card.first,pictures.badges)
+            if card.diagram && w>span+142.0 {
+                v.stack("edit",at(w-130.0,5.0,48.0,29.0)) {mut v =>
+                    v.on_click(Action {op:"editFigure",index:card.end-1})
+                    label(mut v,"title","Edit",8.0,0.0,40.0,29.0,12.0,t.muted,ui.FACE_MEDIUM)
+                }
+            }
             v.stack("copy",at(w-78.0,4.0,73.0,31.0)) {mut v =>
                 v.row("target",ui.Box {h:.Fill}) {mut v =>
                     v.on_click(Action {op:"copyCode",text:r.text.clone()})
@@ -232,9 +208,10 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,synt
             }
             fill(mut v,"rule",0.0,38.0,w,1.0,t.line,0.0)
         }
-        let nodes:Vec<Vertex> =if card.diagram {chain(r.text)} else {[]}
-        if !nodes.is_empty() && w>nodes.len().to_f32()*133.0 {
-            diagram(mut v,nodes,t,w-80.0)
+        if figure_size(pictures,r,w) is .Some(size) {
+            v.row("figure",ui.Box {justify:.Center,pad:ui.Insets {top:14.0,bottom:14.0}}) {mut v =>
+                v.stack("art",ui.Box.fixed(size.w,size.h)) {mut v => picture_view(mut v,pictures,r,t,size,true)}
+            }
         } else {
             v.col("code",ui.Box {pad:ui.Insets.all(14.0)}) {mut v =>
                 let lines=r.text.split("\n")
@@ -269,8 +246,12 @@ priv fn preview(mut v:ui.View<Action>,page:Page,t:Theme,width:f32,syntax:LinuxSy
             for card in page.layout.cards {
                 if card.first<i {continue}
                 prose(mut v,page,t,i,card.first,w,pictures)
-                v.col("block${card.first}",ui.Box {pad:ui.Insets {top:if card.code {5.0} else {14.0},bottom:4.0}}) {mut v =>
-                    if card.code {code_card(mut v,page,t,card,w,syntax)}
+                let pad=if card.first==0 && page.runs[0].kind=="properties" {2.0f32} else if card.code {5.0f32} else {14.0f32}
+                v.col("block${card.first}",ui.Box {pad:ui.Insets {top:pad,bottom:4.0}}) {mut v =>
+                    if card.first==0 && page.runs[0].kind=="properties" {
+                        let plan=metadata_layout(page,w,false)
+                        metadata_card(mut v,plan,t,w)
+                    } else if card.code {code_card(mut v,page,t,card,w,syntax,pictures)}
                     else {
                         let tint=tone_color(card.tone,t)
                         let st=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(hex(tint),0.028)),

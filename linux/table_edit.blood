@@ -51,3 +51,62 @@ priv fn table_delete(mut s:Linux,index:u64,back:bool) -> bool {
     insert(mut s.d,"")
     true
 }
+
+// The shared formatter speaks UTF-16 units. Preserve the direction of the
+// original UTF-8 selection, even when the user has moved below the table.
+priv fn apply_table_plan(mut d:Draft,table:TableLines) -> bool {
+    let start=std.num.min(d.sel.anchor,d.sel.caret)
+    let end=std.num.max(d.sel.anchor,d.sel.caret)
+    let backward=d.sel.caret<d.sel.anchor
+    let body=d.doc.text()
+    let plan=table_plan(body,table,units(body[0..start]),units(body[start..end])) ?? return false
+    let a=byte_at_unit(body,plan.start)
+    let b=byte_at_unit(body,plan.start+plan.length)
+    let extra=if d.crlf {std.bytes.count_byte(body,10u8)} else {0u64}
+    if body.len()-(b-a)+plan.text.len()+extra>4194304 {d.status="Table would exceed 4 MiB";return false}
+    let rev=d.doc.rev()
+    apply_edit(mut d,.Replace {selection:ui.doc.Selection {anchor:a,caret:b},text:move plan.text})
+    if d.doc.rev()==rev {return false}
+    let left=byte_at_unit(d.doc.text(),plan.caret)
+    let right=byte_at_unit(d.doc.text(),plan.caret+plan.selected)
+    d.sel=if backward {ui.doc.Selection {anchor:right,caret:left}} else {ui.doc.Selection {anchor:left,caret:right}}
+    true
+}
+
+priv fn format_current_table(mut s:Linux) {
+    let line=s.rows[row_at(s.rows,s.d.sel.caret)].line
+    let table=table_at(s.page.tables,line) ?? {s.d.status="Place the cursor in a table";return}
+    if s.mode=="read" && s.detached.is_empty() {s.mode="split"}
+    let _=apply_table_plan(mut s.d,table)
+}
+
+priv fn format_on_exit(mut s:Linux,op:str,previous:u64) -> bool {
+    if !s.settings.prefs.align_tables || s.tabs.switched || s.settings.open || s.confirm {return false}
+    if s.mode=="read" && s.detached!="write" {return false}
+    let changed=s.d.doc.rev()!=previous
+    let line=s.rows[row_at(s.rows,s.d.sel.caret)].line
+    let skip=op=="formatTable" || op=="undo" || op=="redo" || op.starts_with("find:")
+    let table=table_transition(mut s.d.edited_table,line,s.page.tables,changed,skip) ?? return false
+    apply_table_plan(mut s.d,table)
+}
+
+test "Linux formatting preserves Unicode, destination and reverse selections" {
+    let text="🩸\n\nName|Value\n:---|---:\n短|1\n\nAfter"
+    let table=TableLines {first:3,last:5}
+    let d=draft("/test.md",text.clone(),false)
+    d.sel=ui.doc.Selection {anchor:text.len(),caret:text.len()-5}
+    assert apply_table_plan(mut d,table)
+    assert d.doc.text().contains("| Name | Value |")
+    assert d.doc.text()[d.sel.caret..d.sel.anchor]=="After"
+    apply_edit(mut d,.Undo)
+    assert d.doc.text()==text && !d.dirty
+}
+
+test "Linux automatic table formatting arms only on changes and skips history" {
+    let tables:Vec<TableLines> =[TableLines {first:2,last:4}]
+    let active:u64=0
+    assert table_transition(mut active,3,tables,false,false).is_none() && active==0
+    assert table_transition(mut active,4,tables,true,false).is_none() && active==2
+    assert table_transition(mut active,5,tables,false,false).is_some() && active==0
+    assert table_transition(mut active,4,tables,true,true).is_none() && active==0
+}

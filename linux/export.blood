@@ -1,0 +1,202 @@
+namespace fullbleed
+
+// Emit only our layout's visible text and trusted drawing instructions.
+// Raw HTML, document CSS, file: URLs and remote image loads never reach
+// the PDF renderer, even when external images are enabled in the editor.
+priv fn export_image(r:Run,pics:LinuxPictures,room:u64) -> Option<str> needs {PictureHost} {
+    let j=picture_index(pics,r.arg) ?? return .None
+    let image=pics.items[j]
+    if image.image.is_none() || image.compressed.is_empty() || image.figure || room==0 {return .None}
+    let buf:Vec<u8> =Vec.filled(std.num.min(room,image.w*image.h*5+8192),0)
+    let len=PictureHost.png(image.compressed,mut buf)
+    if len==0 || len>buf.len() {return .None}
+    let encoded:Vec<u8> =Vec.filled(std.enc.base64_encoded_len(len,.Standard),0)
+    let _=std.enc.base64_encode_into(buf[0..len],.Standard,mut encoded)
+    let data=std.text.from_utf8_slice(encoded) ?? return .None
+    .Some("<img alt=\"${xml_label(r.text)}\" src=\"data:image/png;base64,$data\">")
+}
+
+priv fn export_inline(r:Run,t:Theme,pics:LinuxPictures,used:u64) -> str needs {PictureHost} {
+    let k=r.kind
+    if r.folded || k=="hide" || k=="comment" || k=="detailsEnd" {return ""}
+    if generated_figure(r) {return tint_figure(r.rendered,t)}
+    let text=xml_label(r.text)
+    let href=xml_label(r.arg)
+    if k=="image" {
+        let limit=48u64*1024*1024
+        if used<limit && export_image(r,pics,limit-used) is .Some(tag) {return move tag}
+        if text.is_empty() {text="Image"}
+        if remote_source(r.arg) {return "<a href=\"$href\">[$text]</a>"}
+        return "[$text]"
+    }
+    if k=="link" && (remote_source(r.arg) || r.arg.starts_with("mailto:") || r.arg.starts_with("#")) {
+        text="<a href=\"$href\">$text</a>"
+    }
+    if k=="inline" {text="<code>$text</code>"}
+    if k=="keycap" {text="<kbd>$text</kbd>"}
+    if k=="footnote" {text="<sup>$text</sup>"}
+    if r.marked {text="<mark>$text</mark>"}
+    if r.strike {text="<del>$text</del>"}
+    if r.italic {text="<em>$text</em>"}
+    if r.bold {text="<strong>$text</strong>"}
+    move text
+}
+
+priv fn export_code(mut html:str,r:Run,i:u64,syntax:LinuxSyntax,t:Theme) {
+    if generated_figure(r) {html.push(tint_figure(r.rendered,t));return}
+    html.push("<pre><code>")
+    if syntax_block(syntax,i) is .Some(j) && syntax.blocks[j].text==r.text {
+        let pos=0u64
+        while pos<r.text.len() {
+            let token=token_at(syntax.blocks[j],pos)
+            let ink=tone_color(token.tone,t)
+            let value=xml_label(r.text[pos..token.end].clone())
+            html.push("<span style=\"color:$ink\">$value</span>")
+            pos=token.end
+        }
+    } else {html.push(xml_label(r.text))}
+    html.push("</code></pre>\n")
+}
+
+priv fn export_table(mut html:str,p:Page,first:u64,t:Theme,pics:LinuxPictures) -> u64 needs {PictureHost} {
+    html.push("<table>")
+    let i=first
+    while i<p.runs.len() && (i==first || p.runs[i].kind=="row") {
+        let start=table_row_index(p.layout.cells,i) ?? {i+=1;break}
+        let tag=if i==first {"th"} else {"td"}
+        html.push("<tr>")
+        for j in start..start+p.layout.cells[start].columns {
+            let cell=p.layout.cells[j]
+            let align=if cell.align=="c" {"center"} else if cell.align=="r" {"right"} else {"left"}
+            html.push("<$tag style=\"text-align:$align\">")
+            for a in cell.first..cell.end-1 {html.push(export_inline(p.runs[a],t,pics,html.len()))}
+            html.push("</$tag>")
+            i=cell.end
+        }
+        html.push("</tr>")
+        if i<p.runs.len() && p.runs[i].kind=="break" {i+=1}
+    }
+    html.push("</table>\n")
+    i
+}
+
+priv fn linux_html(p:Page,syntax:LinuxSyntax,title:str,pics:LinuxPictures) -> str needs {PictureHost} {
+    let t=std.json.decode<Theme>(linux_light_theme()) ?? return ""
+    let html="<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${xml_label(title)}</title>"
+    html.push("<style>@page{margin:18mm}body{max-width:48rem;margin:auto;padding:1em;color:#292630;font:16px/1.55 sans-serif;overflow-wrap:anywhere}a,code{color:#b81639}h1,h2,h3,h4{line-height:1.15;break-after:avoid}p{margin:.45em 0}code,kbd,pre,dl,th,tr:nth-child(odd){background:#f6f5f7}pre,dl{padding:1em;border-radius:8px}pre{white-space:pre-wrap}pre code{color:inherit}dt{font-weight:bold;float:left;clear:left}dd{margin-left:38%;white-space:pre-wrap}blockquote{margin:0;padding-left:1em;border-left:3px solid #c83250}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:.45em}tr{break-inside:avoid}svg,img{max-width:100%;height:auto;vertical-align:middle}</style></head><body>\n")
+    let i=0u64
+    let tag=""
+    while i<p.runs.len() {
+        let r=p.runs[i]
+        let k=r.kind
+        i+=1
+        if r.folded || k=="hide" || k=="comment" || k=="detailsEnd" || k=="quoteEnd" {continue}
+        if k=="break" {
+            if !tag.is_empty() {html.push("</$tag>\n");tag=""}
+        } else if k=="properties" {
+            html.push("<dl>")
+            while i<p.runs.len() && p.runs[i].kind!="propertyEnd" {
+                let entry=p.runs[i]
+                if !entry.folded && entry.kind=="propertyKey" {html.push("<dt>${xml_label(entry.text)}</dt>")}
+                if !entry.folded && entry.kind=="propertyValue" {html.push("<dd>${xml_label(entry.text)}<br></dd>")}
+                i+=1
+            }
+            html.push("</dl>\n")
+            i+=1
+        } else if k=="language" {html.push("<small>${xml_label(r.text)}</small>")}
+        else if k=="code" || k=="diagram" {export_code(mut html,r,i-1,syntax,t)}
+        else if k=="table" {i=export_table(mut html,p,i-1,t,pics)}
+        else if k=="rule" {html.push("<hr>")}
+        else {
+            if tag.is_empty() {
+                tag=if k=="quote" || k=="alert" {"blockquote"} else if r.size==33 {"h1"}
+                    else if r.size==24 {"h2"} else if r.size==20 {"h3"} else if r.size==17 {"h4"} else {"p"}
+                html.push("<$tag>")
+            }
+            html.push(export_inline(r,t,pics,html.len()))
+        }
+    }
+    if !tag.is_empty() {html.push("</$tag>")}
+    html.push("</body></html>\n")
+    move html
+}
+
+priv fn export_write(path:str,bytes:[u8],replace:bool) -> bool needs {std.sys.Fs} {
+    if replace && (std.sys.Fs.exists(path) ?? return false) {
+        std.sys.Fs.write_atomic(path,bytes) ?? return false
+        return true
+    }
+    let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384u32) ?? return false
+    let written=try std.sys.Fs.write_all(fd,bytes)
+    let closed=try std.sys.Fs.close(move fd)
+    if written.is_ok() && closed.is_ok() {return true}
+    let _=try std.sys.Fs.remove(path)
+    false
+}
+
+priv fn linux_pdf(html:str) -> Option<Vec<u8>> needs {std.sys.Process,std.sys.Fs} {
+    let (pid,nonce)=std.sys.Fs.temp_seed("fullbleed")
+    let path="/tmp/fullbleed-$pid-$nonce.html"
+    if !export_write(path,html,false) {return .None}
+    let cmd=std.sys.command("weasyprint")
+    cmd.timeout_ns=30000000000
+    std.sys.arg(mut cmd,path)
+    std.sys.arg(mut cmd,"-")
+    let result=try std.sys.run_bytes(cmd,67108864)
+    let _=try std.sys.Fs.remove(path)
+    let .Ok(pdf)=result else {return .None}
+    if pdf.truncated || pdf.timed_out || !(pdf.status is .Code {code:0}) {return .None}
+    if pdf.stdout.len()<5 || pdf.stdout[0]!=37 || pdf.stdout[1]!=80 || pdf.stdout[2]!=68 || pdf.stdout[3]!=70 {return .None}
+    .Some(move pdf.stdout)
+}
+
+priv fn export_name(path:str,ext:str) -> str {
+    let name=file_name(path)
+    let end=path.len()
+    for i in 1..name.len() {if name.byte(i)==46 {end=path.len()-name.len()+i}}
+    "${path[0..end]}.$ext"
+}
+
+priv fn export_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,std.sys.Env,std.sys.Process,ui.WindowHost,PictureHost} {
+    let inline_path=a.op=="submit"
+    let op=if inline_path {s.tool.clone()} else {a.op.clone()}
+    if op!="export" && op!="print" {return false}
+    let ext=if op=="print" {"pdf"} else {"html"}
+    let path=""
+    if inline_path {
+        if s.query.is_empty() {return true}
+        path=expand_path(s,s.query)
+    } else {
+        let start=export_name(s.d.path,ext)
+        path=desktop_path(op,start) ?? {s.tool=op.clone();s.query=move start;return true}
+    }
+    if path.is_empty() {return true}
+    path=std.path.normalize(path)
+    if path==s.d.path || other_tab_open(s,path) {s.d.status="Already open in a tab";return true}
+    let lower=std.text.ascii_lower_str(path)
+    if !lower.ends_with(".$ext") && !(op=="export" && lower.ends_with(".htm")) {
+        s.d.status="Choose a .$ext file name"
+        return true
+    }
+    if inline_path && (std.sys.Fs.exists(path) ?? true) {s.d.status="Choose a new file name";return true}
+    let html=linux_html(s.page,s.syntax,file_name(s.d.path),s.pictures)
+    let ok=if op=="print" {
+        let bytes=linux_pdf(html) ?? {s.d.status="PDF export failed. Check WeasyPrint is installed.";return true}
+        export_write(path,bytes,!inline_path)
+    } else {!html.is_empty() && export_write(path,html,!inline_path)}
+    if !ok {s.d.status="Export failed";return true}
+    s.d.status="Exported ${file_name(path)}"
+    s.tool=""
+    s.query=""
+    true
+}
+
+test "Linux export preserves visible metadata, table alignment and formatting without active content" {
+    let source="---\ntitle: A & B\n---\n# Heading\n\n| Left | Right |\n| --- | ---: |\n| **Word** | 1 |\n\n[x](javascript:alert)\n\n```html\n<script>bad</script>\n```\n"
+    let p=presented_page(source,1,false,[])
+    let html=provide {PictureHost} {linux_html(p,LinuxSyntax {},"<test>",LinuxPictures {})}
+    assert html.contains("A &amp; B") && html.contains("<h1>") && html.contains("<strong>Word</strong>")
+    assert html.contains("<td style=\"text-align:right\">1</td>") && html.contains("&lt;script&gt;")
+    assert !html.contains("<script>") && !html.contains("javascript:")
+    assert export_name("/dir.md/A.fine.note.md","pdf")=="/dir.md/A.fine.note.pdf"
+}

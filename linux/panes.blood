@@ -1,0 +1,155 @@
+namespace fullbleed
+
+priv struct PaneState {
+    jump:u64=std.u64.MAX
+    drop:str=""
+    menu:bool=false
+    tracking:bool=false
+    tab:u64=0
+    top:u64=0
+    rows:u64=0
+    offset:f32=0.0
+    extent:f32=0.0
+}
+
+priv fn source_width(s:Linux,w:f32) -> f32 {
+    if s.mode=="split" && !s.settings.prefs.vertical {(w-1.0)*s.ratio} else {w}
+}
+
+priv fn source_height(s:Linux,h:f32) -> f32 {
+    if s.mode=="split" && s.settings.prefs.vertical {(h-1.0)*s.ratio} else {h}
+}
+
+// Mirror the scroll target (not the animated position), and remember the
+// resulting pair to keep rounding in the source's row grid from feeding back.
+priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,editor_height:f32) {
+    if (s.panes.jump==std.u64.MAX && (!s.settings.prefs.sync || (s.mode!="split" && s.detached.is_empty()))) || s.settings.open || s.confirm {
+        s.panes.tracking=false
+        return
+    }
+    let root=if s.detached=="read" {ui.key("main")} else {ui.key("main").child("body").child("panes")}
+    let id=root.child("preview${s.tabs.id}").child("preview")
+    let frame=scene.rect_of(id) ?? return
+    let page=scene.rect_of(id.child("page")) ?? return
+    let extent=std.num.max(0.0f32,page.h-frame.h)
+    let count=capacity(editor_height)
+    let rows=s.rows.len()-std.num.min(count,s.rows.len())
+    let offset=scene.scroll_of(id)
+    if s.panes.jump!=std.u64.MAX {
+        let index=s.panes.jump
+        s.panes.jump=std.u64.MAX
+        let line=scene.rect_of(id.child("page").child("line$index")) ?? return
+        let target=std.num.clamp(line.y-page.y-22.0,0.0f32,extent)
+        if scene.eph.scroll_by(id,target-offset,extent,scene.now_ns) {scene.invalidate()}
+    } else if rows==0 || extent<1.0 {s.panes.tracking=false;return}
+    else if !s.panes.tracking || s.panes.tab!=s.tabs.id || s.panes.rows!=rows || s.panes.top!=s.top || s.panes.extent!=extent {
+        let target=scroll_target(rows.to_f64(),extent.to_f64(),s.top.to_f64(),offset.to_f64(),1.0).to_f32()
+        if target!=offset && scene.eph.scroll_by(id,target-offset,extent,scene.now_ns) {scene.invalidate()}
+    } else if s.panes.offset!=offset {
+        let target=scroll_target(extent.to_f64(),rows.to_f64(),offset.to_f64(),s.top.to_f64(),1.0).to_u64()
+        if target!=s.top {s.top=target;scene.invalidate()}
+    }
+    s.panes.tracking=true
+    s.panes.tab=s.tabs.id
+    s.panes.rows=rows
+    s.panes.top=s.top
+    s.panes.extent=extent
+    s.panes.offset=scene.scroll_of(id)
+}
+
+priv fn pane_pointer(s:Linux,scene:ui.Scene<Action>,mut win:ui.Window) needs {ui.WindowHost} {
+    if s.mode!="split" || s.settings.open {return}
+    let id=scene.hovered()
+    if s.resizing || id==ui.key("main").child("divider").child("handle") {
+        let _=win.set_cursor(if s.settings.prefs.vertical {.ResizeNS} else {.ResizeEW})
+    } else if id==ui.key("main").child("grip").child("handle") {
+        let _=win.set_cursor(.Pointer)
+    }
+}
+
+priv fn pane_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
+    if a.op=="paneMenu" {s.panes.menu=!s.panes.menu;return true}
+    if a.op=="pane:close" {return true}
+    if a.op=="pane:begin" {s.resizing=true;return true}
+    if a.op=="pane:resize" {
+        if s.resizing {s.ratio=std.num.clamp(a.index,20,80).to_f32()/100.0}
+        return true
+    }
+    if a.op=="dropHint" {s.panes.drop=a.text.clone();return true}
+    if a.op=="pane:end" {
+        if !s.resizing {return true}
+        s.resizing=false
+    } else if a.op=="pane:balance" {s.resizing=false;s.ratio=0.5}
+    else if a.op=="pane:sync" {s.settings.prefs.sync=!s.settings.prefs.sync}
+    else if a.op=="dropPreview" {
+        s.settings.prefs.vertical=a.text=="top" || a.text=="bottom"
+        s.settings.prefs.reverse=a.text=="top" || a.text=="left"
+    } else {return false}
+    save_settings(mut s)
+    true
+}
+
+priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
+    let vertical=s.settings.prefs.vertical
+    let reverse=s.settings.prefs.reverse
+    let slot=ui.Rect {x,y,w,h}
+    let ratio=(s.ratio*100.0).to_f64()
+    let frames:Vec<f64> =Vec.filled(20,0.0)
+    split_frames(mut frames.slice_mut(0,20),PaneBox {x:x.to_f64(),y:0.0,w:w.to_f64(),h:h.to_f64()},ratio,vertical,reverse)
+    let bar=pane_rect(frames,3,y+h)
+    let st=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("divider",at(bar.x,bar.y,bar.w,bar.h)) {mut v =>
+        v.stack("handle",ui.Box {h:.Fill,style:st}) {mut v =>
+            v.describe(ui.SELECTABLE,"Resize panes. Double-click to balance.")
+        }
+        v.on_input(|move e:ui.InputEvent| -> ui.Reply<Action> {
+            if e.kind is .Down {button:.Left,clicks:n} {return .Send(Action {op:if n==2 {"pane:balance"} else {"pane:begin"}})}
+            if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"pane:end"})}
+            if !(e.kind is .Move) {return .Pass}
+            let value=drag_ratio((e.rect.x+e.x-x).to_f64(),(y+h-e.rect.y-e.y).to_f64(),w.to_f64(),h.to_f64(),vertical,reverse)
+            .Send(Action {op:"pane:resize",index:value.to_u64()})
+        })
+    }
+    move_preview(mut v,s.palette,slot,pane_rect(frames,4,y+h),vertical,ratio,s.panes.drop)
+}
+
+priv fn pane_menu(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
+    let t=s.palette
+    let p=s.settings.prefs
+    let pos=if p.reverse {1.0-s.ratio} else {s.ratio}
+    let center_x=x+w*if p.vertical {0.5} else {pos}
+    let center_y=y+h*if p.vertical {pos} else {0.5}
+    let left=std.num.clamp(center_x-146.0,8.0f32,v.width()-300.0)
+    let top=std.num.clamp(center_y-84.0,8.0f32,v.height()-176.0)
+    let layer=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.stack("paneMenu",ui.Box {h:.Fill,style:layer}) {mut v =>
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(Action {op:"pane:close"})
+        v.stack("origin",at(left,top,292.0,168.0)) {mut v =>
+            let card=v.style(ui.Style {radius:12.0,border_w:1.0,border:.Some(color(t.line)),bg:.Some(color(t.bar)),shadow_blur:18.0,shadow_alpha:0.24,shadow_dy:5.0})
+            v.stack("options",ui.Box {style:card,h:.Fill}) {mut v =>
+                label(mut v,"title","Preview position",15.0,7.0,245.0,24.0,12.5,t.ink,ui.FACE_SEMIBOLD)
+                let names=["Left","Right","Top","Bottom"]
+                let positions=["left","right","top","bottom"]
+                let active=preview_side(p.vertical,p.reverse)
+                for i in 0..4 {
+                    let side=positions[i]
+                    let selected=side==active
+                    let st=v.style(ui.Style {font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center),
+                        color:.Some(color(if selected {t.buttonText} else {t.ink})),pad:ui.Insets {top:6.0,bottom:6.0},
+                        bg:.Some(color(if selected {t.button} else {t.panel})),hover_bg:.Some(color(if selected {t.button} else {t.hover})),radius:6.0})
+                    v.stack("side$i",at(12.0+68.0*i.to_f32(),35.0,64.0,28.0)) {mut v =>
+                        v.button_box("button",names[i],.Fill,.Fill,st,Action {op:"dropPreview",text:side.clone()})
+                        v.describe(if selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"Preview position")
+                    }
+                }
+                let sync=if p.sync {"✓ Sync scrolling"} else {"Sync scrolling"}
+                settings_button(mut v,t,"sync",sync,12.0,75.0,130.0,true,Action {op:"pane:sync"})
+                settings_button(mut v,t,"balance","Balance panes",150.0,75.0,130.0,s.ratio!=0.5,Action {op:"pane:balance"})
+                fill(mut v,"line",12.0,114.0,268.0,1.0,t.line,0.0)
+                settings_button(mut v,t,"source","Pop out Editor",12.0,126.0,130.0,true,Action {op:"popEditor"})
+                settings_button(mut v,t,"preview","Pop out Preview",150.0,126.0,130.0,true,Action {op:"popPreview"})
+            }
+        }
+    }
+}

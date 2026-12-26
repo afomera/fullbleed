@@ -12,7 +12,13 @@ priv fn cell_width(text:str,i:u64,end:u64) -> u64 {
 }
 
 priv fn wrap_source(text:str,cols:u64) -> Vec<Row> {
+    let longest=0u64
+    source_rows(text,cols,mut longest)
+}
+
+priv fn source_rows(text:str,cols:u64,mut longest:u64) -> Vec<Row> {
     let rows:Vec<Row> =[]
+    longest=0
     let start:u64=0
     let i:u64=0
     let line:u64=1
@@ -22,6 +28,7 @@ priv fn wrap_source(text:str,cols:u64) -> Vec<Row> {
     while i<text.len() {
         let end=text.next_grapheme(i)
         if text.byte(i)==10 {
+            longest=std.num.max(longest,n)
             rows.push(Row {start,end:i,line,first})
             line+=1
             start=end
@@ -46,7 +53,27 @@ priv fn wrap_source(text:str,cols:u64) -> Vec<Row> {
         i=end
     }
     rows.push(Row {start,end:i,line,first})
+    longest=std.num.max(longest,n)
     move rows
+}
+
+// Crop the source by whole graphemes before painting it. The gutter stays
+// fixed, and text, selections, search matches and hit testing all use the
+// same byte window. A tab can straddle either viewport edge.
+priv fn source_slice(text:str,row:Row,left:u64,cols:u64) -> Row {
+    let visible=row
+    visible.start=offset(text,row,left)
+    visible.end=offset(text,visible,cols+2)
+    visible
+}
+
+priv fn source_view_row(s:Linux,row:Row) -> Row {
+    if s.settings.prefs.wrap {row}
+    else {source_slice(s.d.doc.text(),row,s.d.source_left,s.cols)}
+}
+
+priv fn source_reveal(left:u64,col:u64,cols:u64) -> u64 {
+    if col<left {col} else if col>left+cols {col-cols} else {left}
 }
 
 priv fn row_at(rows:Vec<Row>,pos:u64) -> u64 {
@@ -189,4 +216,38 @@ priv fn linux_markdown_key(mut s:Linux,a:Action) -> bool {
     insert(mut s.d,change.text)
     select_to(mut s.d,begin+byte_at_unit(change.text,change.caret-change.start),false)
     true
+}
+
+test "Linux unwrapped source pans by graphemes and retains logical line numbers" {
+    let longest=0u64
+    let text="abc\t🩸defg\ne\u{301}\n"
+    let rows=source_rows(text,std.u64.MAX,mut longest)
+    assert rows.len()==3 && rows[0].line==1 && rows[1].line==2 && rows[2].line==3
+    assert longest==column(text,rows[0],rows[0].end)
+    let mid=source_slice(text,rows[0],7,4)
+    assert mid.start==4 && text[mid.start..mid.end].starts_with("🩸")
+    assert offset(text,mid,0)==4 && offset(text,mid,2)==8
+    let short=source_slice(text,rows[1],7,4)
+    assert short.start==short.end && short.end==rows[1].end
+    assert source_reveal(1,12,4)==8 && source_reveal(8,4,4)==4 && source_reveal(3,5,4)==3
+}
+
+test "Linux Source keeps wrapping enabled by default and reveals a long line caret when unwrapped" {
+    provide {SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let text="0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ\nnext"
+        let s=Linux {d:draft("test.md",text.clone(),false),mode:"write",palette:move t}
+        refresh(mut s,320.0,400.0,false)
+        assert s.settings.prefs.wrap && s.rows.len()>2
+        s.settings.prefs.wrap=false
+        select_to(mut s.d,62,false)
+        refresh(mut s,320.0,400.0,true)
+        assert s.rows.len()==2 && s.d.source_left>0 && s.d.source_left+s.cols>=62
+        select_to(mut s.d,0,false)
+        refresh(mut s,320.0,400.0,true)
+        assert s.d.source_left==0
+        s.settings.prefs.wrap=true
+        refresh(mut s,320.0,400.0,false)
+        assert s.rows.len()>2 && s.d.doc.text()==text && !s.d.dirty
+    }
 }

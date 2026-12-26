@@ -12,7 +12,7 @@ cleanup() {
 trap cleanup EXIT
 export XDG_RUNTIME_DIR="$tmp"
 export XDG_CONFIG_HOME="$tmp/config"
-unset WAYLAND_DISPLAY DISPLAY
+unset WAYLAND_DISPLAY DISPLAY FULLBLEED_SOCKET
 Xvfb -displayfd 3 -screen 0 1320x880x24 -nolisten tcp 3>"$tmp/display" &
 server=$!
 timeout 15 sh -c 'until [ -s "$1" ]; do sleep .1; done' sh "$tmp/display"
@@ -32,6 +32,43 @@ timeout 10 sh -c 'until xdotool getwindowname "$1" | grep -q Untitled; do sleep 
 xdotool key ctrl+q
 wait "$pid"
 pid=
+
+# Isolate the real Unix socket and exercise the same CLI and MCP commands as macOS.
+mkdir -p "$XDG_CONFIG_HOME/fullbleed"
+prefs="$XDG_CONFIG_HOME/fullbleed/settings.json"
+printf '%s\n' '{"agent":"edit"}' > "$prefs"
+app=.build/linux/fullbleed
+"$app" open "$file" >"$tmp/agents.log" 2>&1 &
+pid=$!
+timeout 20 sh -c 'until [ -S "$XDG_RUNTIME_DIR/fullbleed/agent.sock" ]; do sleep .1; done'
+"$app" list | grep -Fq 'First flight.md'
+rev=$("$app" read | sed -n 's/.*"revision":"\([^"]*\)".*/\1/p')
+test -n "$rev"
+"$app" append --revision "$rev" --text 'Unsaved 🩸' > "$tmp/append"
+if "$app" append --revision "$rev" --text 'stale' 2>"$tmp/stale"; then exit 1; fi
+grep -q 'Stale revision' "$tmp/stale"
+init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+list='{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+read='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fullbleed_read","arguments":{}}}'
+printf '%s\n' "$init" "$list" "$read" | "$app" mcp >"$tmp/readonly"
+grep -q 'Unsaved 🩸' "$tmp/readonly"
+if grep -q fullbleed_append "$tmp/readonly"; then exit 1; fi
+rev=$(sed -n 's/.*"revision":"\([^"]*\)".*/\1/p' "$tmp/append")
+"$app" mcp --edit >"$tmp/edit" <<EOF
+$init
+$list
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fullbleed_replace","arguments":{"revision":"$rev","find":"Unsaved 🩸","text":"Edited by MCP"}}}
+EOF
+grep -q fullbleed_append "$tmp/edit"
+"$app" read | grep -Fq 'Edited by MCP'
+cmp linux/example.md "$file"
+"$app" theme-pair --light Light --dark Dark | grep -Fq '"appearance":"System"'
+"$app" theme-use --name Dark | grep -Fq '"appearance":"Dark"'
+kill "$pid"
+wait "$pid" || true
+pid=
+printf '%s\n' '{}' > "$prefs"
+echo 'Linux CLI, read-only MCP, revision-checked edits and theme pairing passed.'
 
 FULLBLEED_FILE_DIALOG=path .build/linux/fullbleed "$file" >"$tmp/log" 2>&1 &
 pid=$!

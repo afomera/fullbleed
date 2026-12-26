@@ -10,6 +10,10 @@ priv struct Draft {
     untitled:bool=false
     crlf:bool
     dirty:bool=false
+    editing_properties:bool=false
+    edited_table:u64=0
+    disclosures:Vec<u64> =[]
+    source_left:u64=0
     sel:ui.doc.Selection=ui.doc.Selection {}
     status:str=""
 }

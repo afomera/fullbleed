@@ -15,27 +15,28 @@ cmp blood/package.lock "$root/fetch/package.lock"
 
 rm -f "$workspace"/app/*.blood
 cp "$@" linux/*.blood "$workspace/app/"
-cp linux/images.c "$workspace/app/"
+cp linux/images.c linux/appearance.c "$workspace/app/"
 cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
+python3 linux/badges.py > "$workspace/app/badge_art.blood"
 {
     printf 'namespace fullbleed\npriv fn launch_art() -> str {"'
     if [ -f site/assets/app.png ]; then base64 <site/assets/app.png | tr -d '\n'; fi
     printf '"}\n'
 } > "$workspace/app/launch_art.blood"
 cd "$workspace"
-pixbuf=$(pkg-config --cflags-only-I gdk-pixbuf-2.0)
+pixbuf=$(pkg-config --cflags-only-I gdk-pixbuf-2.0 gio-2.0)
 includes=$(printf '%s\n' "$pixbuf" | awk '{ for(i=1;i<=NF;i++) printf "\"%s\",", $i }')
 cat > app/package.blood <<END
 Package {
     name: "fullbleed"
     entry: "fullbleed.main"
     ffi: .Some { value: Ffi {
-        symbols: ["fb_rx_*", "fb_syntax", "fb_picture_*"]
+        symbols: ["fb_rx_*", "fb_syntax", "fb_picture_*", "fb_desktop_*"]
         linux: Link {
-            c_sources: ["tables.c","images.c"]
+            c_sources: ["tables.c","images.c","appearance.c"]
             c_flags: [$includes]
-            libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0"]
+            libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0"]
         }
     }}
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
@@ -49,8 +50,9 @@ Workspace {
 }
 END
 
-# Re-stage when either the package list or the lock changes.
-if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock staged.lock; then
+# Keep desktop input support local to the generated 0.0.23 host.
+if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock staged.lock ||
+   ! cmp -s ../../../linux/desktop_input.patch staged.patch; then
     rm -rf pkg
     awk -F'"' '/hash: "blake3:/ {sub(/^blake3:/,"",$2); hash=$2} /path: "pkg\// {print hash,$2}' ../fetch/package.lock |
     while read -r hash dir; do
@@ -66,6 +68,8 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     sed -i '/test_deps: .*"verify"/d' pkg/ui/package.blood pkg/regex/package.blood
     rm -f pkg/ui/slab_motion_tests.blood pkg/ui/phase0_contract_tests.blood
     rm -f pkg/regex/fast_lit_tests.blood pkg/regex/regex_teddy_tests.blood
+    (cd ../../.. && git apply --directory=.build/linux/native linux/desktop_input.patch)
+    cp ../../../linux/desktop_input.patch staged.patch
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
 fi

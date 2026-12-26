@@ -1,0 +1,111 @@
+namespace fullbleed
+
+// Both windows present the same live draft. Docking must never close a tab.
+priv fn separate_action(mut s:Linux,a:Action) -> bool {
+    let next=if a.op=="setting" && a.text=="separate" {if a.index==1 {"write"} else if a.index==2 {"read"} else {""}}
+        else if a.op=="dock" {""} else if a.op=="popEditor" {"write"} else if a.op=="popPreview" {"read"} else {return false}
+    s.detached=if next==s.detached {""} else {next.clone()}
+    s.mode=if s.detached=="read" {"write"} else if s.detached=="write" {"read"} else {"split"}
+    s.dragging=false
+    s.resizing=false
+    s.tool=""
+    s.panes=PaneState {}
+    s.popup=Popover {}
+    s.syntax.menu=LanguageMenu {}
+    s.settings.open=false
+    true
+}
+
+priv fn external_picker(s:Linux) -> bool {
+    if s.syntax.menu.run==std.u64.MAX {s.detached=="write"} else {s.detached=="read"}
+}
+
+priv fn detached_view(s:Linux,mut v:ui.View<Action>) {
+    let w=v.width()
+    let h=v.height()
+    let t=s.palette
+    v.stack("main",ui.Box.fill()) {mut v =>
+        if s.settings.open || s.confirm {
+            label(mut v,"wait","Return to the main window",24.0,12.0,w-48.0,32.0,14.0,t.ink,ui.FACE_MEDIUM)
+            return
+        }
+        settings_shortcuts(mut v,s)
+        if s.detached=="read" {
+            v.stack("preview${s.tabs.id}",ui.Box.fill()) {mut v => preview(mut v,s.page,t,w,s.syntax,s.pictures)}
+            if s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
+            note_tip(mut v,s,w,h)
+        } else {
+            source(mut v,s,t,w,h)
+            if s.popup.kind=="slash" {slash_panel(mut v,s,t,w,h)}
+        }
+        if external_picker(s) && s.syntax.menu.open {language_panel(mut v,s,t,w,h)}
+    }
+}
+
+priv fn detached_frame(mut s:Linux,mut pane:ui.Window,mut scene:ui.Scene<Action>,mut events:[ui.engine.HostEvent],redraw:bool) needs {ui.WindowHost} {
+    if !pane.is_open() {return}
+    if redraw {
+        let name=if s.detached=="read" {"Preview"} else {"Source"}
+        let _=pane.set_title("$name • ${file_name(s.d.path)}")
+        scene.invalidate()
+    }
+    let kind=scene.step_host_with(s,mut pane,detached_view)
+    if redraw && !s.confirm && !s.settings.open {
+        if external_picker(s) && s.syntax.menu.open {scene.input_with(mut s,.Focus {id:language_field()},detached_view,queue)}
+        else if s.detached=="write" {scene.input_with(mut s,.Focus {id:ui.key("main").child("source")},detached_view,queue)}
+    }
+    let active=scene.wants_frame()
+    if !(kind is .Idle) || pane.has_pending_submit() || (!active && (pane.core.last_present_flags & 1u64)!=0) {
+        let _=pane.present(mut scene,kind,active)
+    }
+    if !pane.poll_inputs_with(0,mut events,mut scene,mut s,ui.OutlineText {},detached_view,queue) {
+        s.pending.push(Action {op:"dock"})
+    }
+}
+
+// Texture handles are local to a renderer. Never submit a handle to the other GPU surface.
+priv fn move_textures(mut p:LinuxPictures,mut old:ui.Window) needs {ui.WindowHost} {
+    if !p.badges.tiles.is_empty() {
+        for tile in p.badges.tiles {if !tile.is_none() {old.release_image(tile)}}
+        p.badges=LanguageBadges {}
+    }
+    for item in mut p.items {
+        if item.image.is_none() {continue}
+        old.release_image(item.image)
+        item.image=ui.ImageId.none()
+        item.requested=true
+        item.w=0
+        item.h=0
+    }
+    p.zoom=""
+}
+
+priv fn prepare_detached(mut s:Linux,mut win:ui.Window,mut pane:ui.Window,mut scene:ui.Scene<Action>) -> bool needs {ui.WindowHost} {
+    if !s.detached.is_empty() && !pane.is_open() {
+        pane=ui.Window.open(620.0,680.0,"FullBleed",if s.palette.dark {.Dark} else {.Light},
+            .Standard {min_w_pt:360.0,min_h_pt:300.0})
+        if pane.is_open() {
+            scene=ui.Scene.new<Action>(620.0,680.0)
+            let _=pane.font(ui.FACE_USER,"Inter",ui.FACE_REGULAR)
+            let _=pane.font(ui.FACE_USER+1u8,"Inter",ui.FACE_BOLD)
+            let _=pane.font(ui.FACE_USER+2u8,"DejaVu Sans Mono",ui.FACE_BOLD)
+        } else {
+            s.detached=""
+            s.mode="split"
+            s.d.status="Unable to open a second window"
+        }
+    }
+    if s.picture_pane!=(s.detached=="read") {
+        if s.picture_pane {move_textures(mut s.pictures,mut pane)}
+        else {move_textures(mut s.pictures,mut win)}
+        s.picture_pane=s.detached=="read"
+    }
+    if s.detached=="" {
+        if pane.is_open() {pane.close()}
+        return false
+    }
+    let vp=scene.vp()
+    s.pane_w=vp.w
+    s.pane_h=vp.h
+    true
+}

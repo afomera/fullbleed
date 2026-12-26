@@ -2,6 +2,9 @@ namespace fullbleed
 
 @derive(std.Json)
 priv struct LinuxPreferences {
+    agent:str="off"
+    light_theme:str="Light"
+    dark_theme:str="Dark"
     theme:str="Dark"
     editor:str="write"
     initial:str="split"
@@ -9,16 +12,21 @@ priv struct LinuxPreferences {
     remote_images:bool=true
     start_screen:bool=true
     slash:bool=true
+    align_tables:bool=false
     numbers:bool=true
+    wrap:bool=true
     code_numbers:bool=true
     current:bool=true
     stats:bool=true
     reverse:bool=false
+    vertical:bool=false
+    sync:bool=false
     ratio:u64=50
     bindings:Vec<str> =[]
 }
 
 priv struct LinuxSettings {
+    night:bool=false
     builder:AppearanceState=AppearanceState {}
     gallery_offset:u64=0
     dir:str=""
@@ -55,7 +63,7 @@ priv fn load_preferences(dir:str) -> LinuxPreferences needs {std.sys.Fs} {
     if p.initial!="write" && p.initial!="read" {p.initial="split"}
     if p.editor!="visual" {p.editor="write"}
     if shortcut_error(commands(p))!="" {p.bindings=[]}
-    p.ratio=std.num.clamp(p.ratio,30,70)
+    p.ratio=std.num.clamp(p.ratio,20,80)
     move p
 }
 
@@ -67,7 +75,7 @@ priv fn write_preferences(dir:str,p:LinuxPreferences) -> bool needs {std.sys.Fs}
 }
 
 priv fn save_settings(mut s:Linux) needs {std.sys.Fs} {
-    s.settings.prefs.ratio=std.num.clamp((s.ratio*100.0+0.5).to_u64(),30,70)
+    s.settings.prefs.ratio=std.num.clamp((s.ratio*100.0+0.5).to_u64(),20,80)
     s.settings.warning=if write_preferences(s.settings.dir,s.settings.prefs) {""} else {"Could not save settings"}
 }
 
@@ -95,11 +103,17 @@ priv fn discover_themes(dir:str) -> Vec<Theme> needs {std.sys.Fs} {
 priv fn reload_themes(mut s:Linux) needs {std.sys.Fs} {
     s.settings.library=discover_themes(s.settings.dir)
     linux_gallery(mut s.settings.library)
+    apply_linux_palette(mut s)
+}
+
+priv fn apply_linux_palette(mut s:Linux) {
+    let p=s.settings.prefs
+    let name=if p.theme!="System" {p.theme.clone()} else if s.settings.night {p.dark_theme.clone()} else {p.light_theme.clone()}
     for t in s.settings.library {
-        if t.name==s.settings.prefs.theme {s.palette=t.clone();return}
+        if t.name==name && (p.theme!="System" || t.dark==s.settings.night) {s.palette=t.clone();return}
     }
     // Keep the selected name if its JSON is temporarily missing or invalid.
-    s.palette=std.json.decode<Theme>(linux_theme()) ?? return
+    s.palette=std.json.decode<Theme>(if p.theme=="System" && !s.settings.night {linux_light_theme()} else {linux_theme()}) ?? return
 }
 
 priv fn init_settings(mut s:Linux) needs {std.sys.Env,std.sys.Fs} {
@@ -148,7 +162,9 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
         save_settings(mut s)
     } else if a.op=="setting" {
         let on=a.index!=0
-        if a.text=="editor" {
+        if a.text=="agent" {
+            s.settings.prefs.agent=if a.index==2 {"edit"} else if a.index==1 {"read"} else {"off"}
+        } else if a.text=="editor" {
             s.editor=if on {"visual"} else {"write"}
             s.settings.prefs.editor=s.editor.clone()
         } else if a.text=="initial" {
@@ -157,12 +173,25 @@ priv fn settings_action(mut s:Linux,a:Action) -> bool needs {std.sys.Fs} {
         else if a.text=="remote_images" {s.settings.prefs.remote_images=on}
         else if a.text=="start_screen" {s.settings.prefs.start_screen=on}
         else if a.text=="slash" {s.settings.prefs.slash=on}
+        else if a.text=="align_tables" {
+            s.settings.prefs.align_tables=on
+            if !on {
+                s.d.edited_table=0
+                for tab in mut s.tabs.others {tab.d.edited_table=0}
+                for tab in mut s.tabs.closed {tab.d.edited_table=0}
+            }
+        }
         else if a.text=="numbers" {s.settings.prefs.numbers=on}
+        else if a.text=="wrap" {s.settings.prefs.wrap=on}
         else if a.text=="code_numbers" {s.settings.prefs.code_numbers=on}
         else if a.text=="current" {s.settings.prefs.current=on}
         else if a.text=="stats" {s.settings.prefs.stats=on}
-        else if a.text=="reverse" {s.settings.prefs.reverse=!on}
-        else if a.text=="ratio" {s.ratio=std.num.clamp(a.index,30,70).to_f32()/100.0}
+        else if a.text=="position" {
+            s.settings.prefs.vertical=a.index>=2
+            s.settings.prefs.reverse=a.index%2==0
+        }
+        else if a.text=="sync" {s.settings.prefs.sync=on}
+        else if a.text=="ratio" {s.ratio=std.num.clamp(a.index,20,80).to_f32()/100.0}
         else {return true}
         save_settings(mut s)
     }
@@ -175,10 +204,10 @@ test "Linux preferences respect XDG, keep empty drafts editable and bound layout
     assert config_root("","")==""
     provide {std.sys.MemFs} {
         let dir="/config/fullbleed"
-        let p=LinuxPreferences {editor:"visual",theme:"Night",ratio:99,reverse:true,numbers:false}
+        let p=LinuxPreferences {editor:"visual",theme:"Night",ratio:99,reverse:true,vertical:true,sync:true,numbers:false,wrap:false}
         assert write_preferences(dir,p)
         let saved=load_preferences(dir)
-        assert saved.ratio==70 && saved.reverse && !saved.numbers && saved.theme=="Night"
+        assert saved.ratio==80 && saved.reverse && saved.vertical && saved.sync && !saved.numbers && saved.theme=="Night" && !saved.wrap
         assert initial_mode(saved,0)=="visual" && initial_mode(saved,1)=="split"
         std.sys.write_text("$dir/settings.json","{bad") ?? {assert false;return}
         assert load_preferences(dir).numbers
