@@ -1,0 +1,113 @@
+namespace fullbleed
+
+// Invoke the desktop picker directly. A missing helper offers the inline
+// path field. An explicit cancellation always leaves the draft alone.
+priv fn picked_path(output:str) -> str {
+    let end=output.len()
+    if output.ends_with("\n") {end-=1}
+    let path=output[0..end]
+    if !path.starts_with("/") || path.contains("\0") {return ""}
+    path.clone()
+}
+
+priv fn desktop_path(action:str,start:str) -> Option<str> needs {std.sys.Env,std.sys.Process} {
+    let desktop=std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
+    let picker=std.sys.Env.var("FULLBLEED_FILE_DIALOG") ?? ""
+    if picker=="path" {return .None}
+    let kde=desktop.contains("KDE")
+    let save=action=="saveAs"
+    let folder=action=="folder"
+    let title=if save {"Save Markdown As"} else if folder {"Open Folder"} else {"Open Markdown"}
+    let initial=if save {start.clone()} else {
+        let dir=std.path.parent(start) ?? "/"
+        if dir=="/" {dir.clone()} else {"$dir/"}
+    }
+    for use_kde in [kde,!kde] {
+        let cmd=std.sys.command(if use_kde {"kdialog"} else {"zenity"})
+        if use_kde {
+            std.sys.arg(mut cmd,"--title")
+            std.sys.arg(mut cmd,title)
+            std.sys.arg(mut cmd,if folder {"--getexistingdirectory"} else if save {"--getsavefilename"} else {"--getopenfilename"})
+            std.sys.arg(mut cmd,initial)
+            if !folder {std.sys.arg(mut cmd,"Markdown (*.md *.markdown *.mdown *.mkd *.txt);;All files (*)")}
+        } else {
+            std.sys.arg(mut cmd,"--file-selection")
+            std.sys.arg(mut cmd,"--title=$title")
+            std.sys.arg(mut cmd,"--filename=$initial")
+            if folder {std.sys.arg(mut cmd,"--directory")}
+            else {
+                if save {
+                    std.sys.arg(mut cmd,"--save")
+                    std.sys.arg(mut cmd,"--confirm-overwrite")
+                }
+                std.sys.arg(mut cmd,"--file-filter=Markdown | *.md *.markdown *.mdown *.mkd *.txt")
+                std.sys.arg(mut cmd,"--file-filter=All files | *")
+            }
+        }
+        let result=std.sys.Process.run_status(cmd) ?? continue
+        if result.status is .Code {code:0} {return .Some(picked_path(result.stdout))}
+        if result.status is .Code {code:1} {return .Some("")}
+    }
+    .None
+}
+
+priv fn request_path(mut s:Linux,action:str) -> str needs {std.sys.Env,std.sys.Process} {
+    if desktop_path(action,s.d.path) is .Some(path) {return move path}
+    s.tool=action.clone()
+    s.query=if action=="folder" {std.path.parent(s.d.path) ?? s.cwd.clone()} else if action=="saveAs" {s.d.path.clone()} else {""}
+    ""
+}
+
+// Save As keeps the live document, selection and undo history. Only adopt
+// the new path and its conflict baseline after writing successfully.
+priv fn write_copy(mut d:Draft,path:str,confirmed:bool) -> bool needs {std.sys.Fs} {
+    if path==d.path && !d.untitled {return save_draft(mut d)}
+    let target=load_draft(path) ?? {d.status="Cannot save to that file";return false}
+    if !target.fresh && !confirmed {d.status="Choose a new file name";return false}
+    if !write_body(mut target,disk_text(d)) {d.status=target.status.clone();return false}
+    d.path=path.clone()
+    d.original=target.original.clone()
+    d.fresh=false
+    d.untitled=false
+    d.dirty=false
+    d.status="Saved"
+    true
+}
+
+priv fn save_document(mut s:Linux,win:ui.Window,choose:bool) -> bool needs {std.sys.Fs,std.sys.Process,std.sys.Env,ui.WindowHost} {
+    let inline_path=s.tool=="saveAs"
+    let fresh=s.d.fresh
+    if choose || s.d.untitled || inline_path {
+        let path=if inline_path {expand_path(s,s.query)} else {request_path(mut s,"saveAs")}
+        if path.is_empty() {return false}
+        path=std.path.normalize(path)
+        if other_tab_open(s,path) {s.d.status="Already open in another tab";return false}
+        if !write_copy(mut s.d,path,!inline_path) {return false}
+        s.tool=""
+        s.query=""
+        let _=win.set_title("FullBleed • ${file_name(path)}")
+    } else if !save_draft(mut s.d) {return false}
+    if choose || fresh || inline_path {record_note(mut s);rebuild_library(mut s)}
+    true
+}
+
+test "Linux file dialogs preserve spaces and Unicode and reject nonlocal output" {
+    assert picked_path("/tmp/ Andréa's $ file.md \n")=="/tmp/ Andréa's $ file.md "
+    assert picked_path("relative.md\n")=="" && picked_path("")==""
+}
+
+test "Linux Save As keeps history, original file and overwrite protection" {
+    provide {std.sys.MemFs} {
+        let d=draft("/one.md","First\r\n",true)
+        assert save_draft(mut d)
+        insert(mut d,"New ")
+        assert write_copy(mut d,"/two.md",false)
+        assert d.path=="/two.md" && !d.dirty && d.crlf
+        assert (std.sys.Fs.read_text("/two.md") ?? "")=="New First\r\n"
+        apply_edit(mut d,.Undo)
+        assert d.dirty && d.doc.text()=="First\n"
+        assert !write_copy(mut d,"/one.md",false)
+        assert d.dirty && d.path=="/two.md"
+        assert (std.sys.Fs.read_text("/one.md") ?? "")=="First\r\n"
+    }
+}

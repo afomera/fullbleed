@@ -13,6 +13,17 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
     let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
     let caret=line.x
     let focused=active || (a<b && b>line.start && a<line.end)
+    if line.picture!=std.u64.MAX {
+        let size=ui.Size {w:s.visual.spans[line.first].width,h:h-10.0}
+        if a<b && focused {fill(mut v,"selection$i",line.x-3.0,y+2.0,size.w+6.0,h-4.0,t.accent,4.0)}
+        v.stack("picture$i",at(line.x,y+5.0,size.w,size.h)) {mut v =>
+            picture_view(mut v,s.pictures,s.page.runs[line.picture],t,size,false)
+        }
+        if active && a==b {
+            fill(mut v,"caret",if a==line.start {line.x-3.0} else {line.x+size.w+1.0},y+5.0,1.65,size.h,t.accent,0.8)
+        }
+        return
+    }
     if line.quote {
         let begin=i==0 || !s.visual.lines[i-1].quote
         let end=i+1==s.visual.lines.len() || !s.visual.lines[i+1].quote
@@ -101,6 +112,13 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     for i in 0..s.visual.lines.len() {
         let line=s.visual.lines[i]
         let y=line.y-scroll
+        if line.cell!=std.u64.MAX {
+            let top=line.grid_y-scroll
+            if top>=h {break}
+            if top+line.grid_h<=0.0 {continue}
+            if i==0 || s.visual.lines[i-1].grid_y!=line.grid_y {paint_grid(mut v,s,t,line,top,w)}
+            if y>=h {continue}
+        }
         if y+line.height<=0.0 {continue}
         if y>=h {break}
         visual_row(mut v,s,t,i,y,w,active==i)
@@ -119,9 +137,11 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         if e.kind is .Up {button:_} || e.kind is .Cancel {return .Send(Action {op:"release"})}
         let press=e.kind is .Down {button:.Left,clicks:_}
         if (press || (s.dragging && e.kind is .Move)) && !s.visual.lines.is_empty() {
-            let i=0u64
-            while i+1<s.visual.lines.len() && s.visual.lines[i+1].y<=e.y+scroll {i+=1}
+            let i=visual_target(s,e.x,e.y+scroll)
             let line=s.visual.lines[i]
+            if press && line.picture!=std.u64.MAX && e.x>=line.x && e.x<=line.x+s.visual.spans[line.first].width {
+                return .Send(Action {op:"picture",text:s.page.runs[line.picture].arg.clone()})
+            }
             if press && line.language!=std.u64.MAX && i!=active && e.x>w-104.0 && e.x<w-28.0 {
                 let run=std.num.min(line.language+2,s.page.runs.len()-1)
                 return .Send(Action {op:"copyCode",text:s.page.runs[run].text.clone()})

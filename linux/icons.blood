@@ -17,6 +17,12 @@ priv fn glyph(mut c:ui.canvas.Ctx,sym:str,ink:ui.Color) {
         stroke(mut c,[2.0,2.0,13.0,2.0,14.0,3.0,14.0,12.0,13.0,13.0,2.0,13.0,1.0,12.0,1.0,3.0,2.0,2.0],st)
         let x:f32=if sym=="sidebar.left" {5.0} else {7.5}
         c.line(pt(x,2.0),pt(x,13.0),st)
+    } else if sym=="plus" {
+        stroke(mut c,[2.0,8.0,14.0,8.0],st)
+        stroke(mut c,[8.0,2.0,8.0,14.0],st)
+    } else if sym=="xmark" {
+        stroke(mut c,[1.5,1.5,9.5,9.5],st)
+        stroke(mut c,[1.5,9.5,9.5,1.5],st)
     } else if sym=="eye" {
         c.quad_bezier(pt(0.8,7.5),pt(7.5,-2.0),pt(14.2,7.5),st)
         c.quad_bezier(pt(0.8,7.5),pt(7.5,17.0),pt(14.2,7.5),st)

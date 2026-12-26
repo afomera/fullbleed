@@ -18,5 +18,8 @@ RUN set -eux; case "$TARGETARCH" in \
     unzip -q /tmp/wgpu.zip 'include/*' 'lib/libwgpu_native.so' -d /usr/local; ldconfig; \
     rm /tmp/blood.tar.gz /tmp/wgpu.zip
 RUN apt-get update && apt-get install -y --no-install-recommends liblzma-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libcurl4-openssl-dev libgdk-pixbuf-2.0-dev webp-pixbuf-loader zenity dbus-x11 \
+    && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/blood:$PATH
 WORKDIR /work

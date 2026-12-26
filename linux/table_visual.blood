@@ -1,0 +1,141 @@
+namespace fullbleed
+
+// Each visual line still covers a single contiguous range of source bytes.
+// Cells wrap independently, so the visual order differs from source order
+// within a row. grid_y and grid_h are shared by every line in that row.
+priv fn finish_cell_line(mut layout:VisualState,source:VisualLine,x:f32,right:f32,align:str) {
+    let line=source.clone()
+    let free=std.num.max(0.0f32,right-x)
+    let shift=if align=="r" {free} else if align=="c" {free*0.5} else {0.0f32}
+    line.x+=shift
+    for j in line.first..line.last {layout.spans[j].x+=shift}
+    layout.lines.push(line)
+}
+
+priv fn visual_table_row(mut layout:VisualState,s:Linux,win:ui.Window,first:u64,start:u64,end:u64) needs {ui.WindowHost} {
+    let count=s.page.layout.cells[first].columns
+    let width=(layout.width-49.0)/count.to_f32()
+    let pad=cell_pad(width)
+    let top=layout.total
+    let first_line=layout.lines.len()
+    let raw=s.d.doc.text()
+    let ranges=pipe_cells(raw[start..end])
+    for j in 0..count {
+        let index=first+j
+        let c=s.page.layout.cells[index]
+        let left=25.0+width*j.to_f32()+pad
+        let right=std.num.max(left+1.0,left+width-pad*2.0-1.0)
+        if j>=ranges.len() {
+            let blank=VisualLine {cell:index,start:end,end,missing:j-ranges.len()+1,
+                first:layout.spans.len(),last:layout.spans.len(),x:left,y:top+8.0,height:23.0,grid_y:top}
+            finish_cell_line(mut layout,blank,left,right,c.align)
+            layout.total=std.num.max(layout.total,top+39.0)
+            continue
+        }
+        let x=left
+        let anchor=start+ranges[j].start
+        let limit=start+ranges[j].end
+        let line=VisualLine {cell:index,start:if j==0 {start} else {start+ranges[j].left},end:limit,
+            first:layout.spans.len(),last:layout.spans.len(),x:left,y:top+8.0,height:23.0,grid_y:top}
+        for run in c.first..c.end-1 {
+            let r=s.page.runs[run]
+            if r.kind=="hide" || r.folded {continue}
+            let a=std.num.max(anchor,s.offsets[run])
+            let b=std.num.min(limit,s.offsets[run+1])
+            if r.kind=="html" && r.text=="\u{2028}" {
+                line.end=a
+                finish_cell_line(mut layout,line,x,right,c.align)
+                line.start=b
+                line.end=limit
+                line.y+=line.height
+                line.first=line.last
+                x=left
+                continue
+            }
+            let mono=r.kind=="inline" || r.kind=="keycap"
+            let size=if mono {14.0f32} else {15.5f32}
+            let face=if mono {ui.FACE_MONO} else if r.bold {ui.FACE_USER+1u8} else {ui.FACE_USER}
+            while a<b {
+                let text=raw[a..b]
+                let n=visual_fit(win,text,right-x,size,face,false)
+                if n<text.len() {
+                    let word=n
+                    while word>0 && text.byte(word-1)!=32 {word-=1}
+                    if word>0 || x>left {n=word}
+                    else if n==0 {n=text.next_grapheme(0)}
+                }
+                if n>0 {
+                    let advance=v_measure(win,text[0..n],size,face)
+                    layout.spans.push(VisualSpan {run,start:a,end:a+n,x,width:advance,size,face})
+                    line.last+=1
+                    a+=n
+                    x+=advance
+                }
+                if a<b {
+                    line.end=a
+                    finish_cell_line(mut layout,line,x,right,c.align)
+                    line.start=a
+                    line.end=limit
+                    line.y+=line.height
+                    line.first=line.last
+                    x=left
+                }
+            }
+        }
+        // While typing, the parser temporarily treats a space at the end
+        // of a word as cell padding. Keep that space before the caret.
+        let pos=s.d.sel.caret
+        if pos>limit && pos<=start+ranges[j].right {
+            let advance=v_measure(win,raw[limit..pos],15.5,ui.FACE_USER)
+            layout.spans.push(VisualSpan {run:c.end-1,start:limit,end:pos,x,width:advance,size:15.5,face:ui.FACE_USER})
+            line.last+=1
+            line.end=pos
+            x+=advance
+        }
+        finish_cell_line(mut layout,line,x,right,c.align)
+        layout.total=std.num.max(layout.total,line.y+line.height+8.0)
+    }
+    let i=first_line
+    while i<layout.lines.len() {
+        let j=i+1
+        while j<layout.lines.len() && layout.lines[j].cell==layout.lines[i].cell {j+=1}
+        let shift=(layout.total-top-16.0-(j-i).to_f32()*23.0)*0.5
+        while i<j {
+            layout.lines[i].grid_h=layout.total-top
+            layout.lines[i].y+=shift
+            i+=1
+        }
+    }
+}
+
+priv fn paint_grid(mut v:ui.View<Action>,s:Linux,t:Theme,line:VisualLine,top:f32,w:f32) {
+    let cell=s.page.layout.cells[line.cell]
+    let h=line.grid_h
+    let width=(w-49.0)/cell.columns.to_f32()
+    fill(mut v,"band${line.cell}",24.0,top,w-48.0,h,table_background(t,cell),0.0)
+    if cell.row==0 {fill(mut v,"head${line.cell}",24.0,top,w-48.0,1.0,t.line,0.0)}
+    for i in 0..cell.columns+1 {
+        fill(mut v,"column${line.cell}-$i",24.0+width*i.to_f32(),top,1.0,h,t.line,0.0)
+    }
+    fill(mut v,"base${line.cell}",24.0,top+h-1.0,w-48.0,1.0,t.line,0.0)
+}
+
+priv fn visual_target(s:Linux,x:f32,y:f32) -> u64 {
+    let lines=s.visual.lines
+    let best=0u64
+    for i in 0..lines.len() {
+        let line=lines[i]
+        if line.cell==std.u64.MAX {
+            if line.y>y {break}
+            best=i
+            continue
+        }
+        if line.grid_y>y {break}
+        if line.grid_y+line.grid_h<=y {best=i;continue}
+        let cell=s.page.layout.cells[line.cell]
+        let width=(s.visual.width-49.0)/cell.columns.to_f32()
+        if cell.col>0 && x<24.0+width*cell.col.to_f32() {break}
+        if i==0 || lines[i-1].cell!=line.cell || line.y<=y {best=i}
+    }
+    best
+}

@@ -1,0 +1,65 @@
+namespace fullbleed
+
+// Shared disk and HTTP policy, plus ImageIO format checks. Check the bytes delivered by
+// URLSession too, since compressed and chunked responses can omit the length.
+priv const image_bytes:u64=24*1024*1024
+priv const image_slots:u64=6
+
+priv fn image_response(status:u64,declared:i64) -> bool {
+    status>=200 && status<300 && declared>=-1 && declared<=image_bytes.to_i64()
+}
+
+priv fn image_chunk(received:u64,incoming:u64) -> bool {
+    received<=image_bytes && incoming<=image_bytes-received
+}
+
+priv fn image_type(raw:[u8]) -> bool {
+    let uti=std.text.from_utf8_slice(raw) ?? return false
+    match uti {
+        "public.png" | "public.jpeg" | "org.webmproject.webp" | "public.webp" |
+        "com.compuserve.gif" | "public.avif" | "public.heic" | "public.heif" |
+        "public.tiff" | "com.microsoft.bmp" => true
+        _ => false
+    }
+}
+
+// Use the same URL components that the platform transport will use. Check
+// redirects again before following them, including embedded credentials.
+priv fn image_scheme(raw:[u8],host:[u8],credentials:bool) -> u64 {
+    if credentials {return 0}
+    let scheme=std.text.from_utf8_slice(raw) ?? return 0
+    if scheme.is_empty() && host.len()==0 {return 1}
+    if std.text.eq_fold(scheme,"file") {
+        let domain=std.text.from_utf8_slice(host) ?? return 0
+        return if domain.is_empty() || std.text.eq_fold(domain,"localhost") {2} else {0}
+    }
+    if host.len()>0 && (std.text.eq_fold(scheme,"https") || std.text.eq_fold(scheme,"http")) {return 3}
+    0
+}
+
+priv fn image_path(file:str,document:str) -> str {
+    if file.is_empty() || file.contains("\0") || file.contains("://") {return ""}
+    let name=std.text.ascii_lower_str(file)
+    let allowed=false
+    for ext in [".png",".jpg",".jpeg",".webp",".gif",".avif",".heic",".heif",".tiff",".tif",".bmp"] {
+        if name.ends_with(ext) && name.len()>ext.len() && name.byte(name.len()-ext.len()-1)!=47 {
+            allowed=true
+            break
+        }
+    }
+    if !allowed {return ""}
+    if file.starts_with("/") || file.starts_with("~") {return file.clone()}
+    if document.is_empty() {return ""}
+    std.path.join(std.path.parent(document) ?? return "",file)
+}
+
+priv struct PicturePlan {
+    label:str
+    fetch:bool
+}
+
+priv fn remote_picture(host:str,alt:str,auto_load:bool,clicked:bool,pending:bool,failed:bool,count:u64) -> PicturePlan {
+    let fetch=!pending && count<image_slots && (clicked || (auto_load && !failed))
+    let status=if pending || fetch {"Loading…"} else if failed {"Retry"} else {"Load image"}
+    PicturePlan {fetch,label:"$alt · $status ($host)"}
+}

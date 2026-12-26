@@ -138,7 +138,7 @@ site-deploy:
 	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
 
 # Linux uses the shared Markdown engine and pkg/ui with its own window host.
-LINUX_SHARED := widgets sidebar location_model settingsnav settings_widgets grammar highlight language_catalog \
+LINUX_SHARED := widgets sidebar location_model tab_strip image_policy settingsnav settings_widgets grammar highlight language_catalog \
 	markdown_model markdown html blocks properties emoji diagrams \
 	architecture architecture_blocks architecture_layout charts math math_grid \
 	plan_gantt plan_git planning relations svg

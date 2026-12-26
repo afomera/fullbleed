@@ -1,6 +1,7 @@
 namespace fullbleed
 
-priv fn content_top(s:Linux) -> f32 {if s.tool=="" {55.0} else {100.0}}
+priv fn toolbar_bottom(s:Linux) -> f32 {if show_tabs(s) {93.0} else {55.0}}
+priv fn content_top(s:Linux) -> f32 {toolbar_bottom(s)+if s.tool=="" {0.0} else {45.0}}
 priv fn sidebar_size(s:Linux,w:f32) -> f32 {
     if !s.sidebar {return 0.0}
     std.num.clamp(s.library.width.to_f32(),184.0,std.num.max(184.0f32,w-440.0-if s.outline {184.0} else {0.0}))
@@ -12,19 +13,20 @@ priv fn outline_size(s:Linux,w:f32) -> f32 {
 priv fn panel_width(s:Linux,w:f32) -> f32 {sidebar_size(s,w)+outline_size(s,w)}
 
 priv fn open_note(mut s:Linux,path:str,win:ui.Window) needs {std.sys.Fs,ui.WindowHost} {
-    if s.d.dirty {s.d.status="Save changes before opening another file";return}
-    let next=load_draft(path) ?? {s.d.status="Could not open file";return}
-    if next.fresh {s.d.status="File not found";return}
-    s.d=move next
-    s.rows=[]
-    s.top=0
-    s.editor=s.settings.prefs.editor.clone()
-    s.mode=initial_mode(s.settings.prefs,s.d.doc.len())
-    s.visual=VisualState {}
+    let key=std.path.normalize(path)
+    if lookup_file(s,key) is .Some(i) {
+        switch_tab(mut s,i)
+        s.tool=""
+        s.query=""
+    } else {
+        let another=s.settings.prefs.tabs && !pristine_tab(s)
+        if !another && s.d.dirty {s.d.status="Save this file or open a new tab";return}
+        let next=load_draft(key) ?? {s.d.status="Could not open file";return}
+        if next.fresh {s.d.status="File not found";return}
+        load_tab(mut s,move next,another)
+    }
     record_note(mut s)
-    s.tool=""
-    s.query=""
-    let _=win.set_title("FullBleed • ${file_name(path)}")
+    tab_title(s,win)
 }
 
 priv fn find_next(mut s:Linux) {

@@ -1,0 +1,236 @@
+namespace fullbleed
+
+priv extern service PictureHost {
+    fn start(data:[u8],remote:u64,limit:u64) -> u64 = "fb_picture_start"
+    fn poll(job:u64,cancel:u64,mut size:[u64]) -> u64 = "fb_picture_poll"
+    fn take(job:u64,mut rgba:[u8]) = "fb_picture_take"
+}
+
+priv struct Picture {
+    src:str
+    remote:bool
+    job:u64=0
+    image:ui.ImageId=ui.ImageId.none()
+    w:u64=0
+    h:u64=0
+    requested:bool=false
+    failed:bool=false
+}
+
+priv struct LinuxPictures {
+    path:str=""
+    rev:u64=std.u64.MAX
+    auto_load:bool=false
+    zoom:str=""
+    items:Vec<Picture> =[]
+    cancelled:Vec<u64> =[]
+}
+
+priv fn url_digit(c:u8) -> u8 {
+    if c>=48 && c<=57 {return c-48}
+    if c>=65 && c<=70 {return c-55}
+    if c>=97 && c<=102 {return c-87}
+    255
+}
+
+priv fn unescape_path(src:str) -> str {
+    if !src.contains("%") {return src.clone()}
+    let bytes:Vec<u8> =[]
+    let i=0u64
+    while i<src.len() {
+        if src.byte(i)==37 && i+2<src.len() {
+            let a=url_digit(src.byte(i+1))
+            let b=url_digit(src.byte(i+2))
+            if a<16 && b<16 {bytes.push(a*16+b);i+=3;continue}
+        }
+        bytes.push(src.byte(i))
+        i+=1
+    }
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+
+priv fn picture_file(src:str,path:str,home:str) -> str {
+    let value=src.clone()
+    if src.starts_with("file:///") {value=src[7..src.len()].clone()}
+    else if src.starts_with("file://localhost/") {value=src[16..src.len()].clone()}
+    else if src.starts_with("//") || src.contains("://") || src.starts_with("file:") {return ""}
+    let file=unescape_path(value)
+    if file.starts_with("~/") && !home.is_empty() {let tail=file[2..file.len()].clone();return image_path(std.path.join(home,tail),path)}
+    if file.starts_with("~") {return ""}
+    image_path(file,path)
+}
+
+priv fn remote_source(src:str) -> bool {
+    let url=std.text.ascii_lower_str(src)
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+priv fn start_picture(item:Picture,path:str,home:str) -> u64 needs {PictureHost,std.sys.Fs} {
+    if item.src.contains("\0") {return 0}
+    if item.remote {return PictureHost.start(item.src,1,image_bytes)}
+    let file=picture_file(item.src,path,home)
+    if file.is_empty() {return 0}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(file,image_bytes) ?? return 0
+    PictureHost.start(bytes,0,image_bytes)
+}
+
+priv fn picture_index(p:LinuxPictures,src:str) -> Option<u64> {
+    for i in 0..p.items.len() {if p.items[i].src==src {return .Some(i)}}
+    .None
+}
+
+// Retain handles across text edits. A tab switch drops even matching paths
+// because relative links resolve from the active document.
+priv fn sync_pictures(mut p:LinuxPictures,page:Page,path:str,auto_load:bool,mut win:ui.Window) needs {ui.WindowHost} {
+    let old=std.mem.take(mut p.items)
+    if p.path!=path {p.zoom=""}
+    for run in page.runs {
+        if run.kind!="image" || run.folded || run.arg.is_empty() || run.arg.len()>8192 {continue}
+        if picture_index(p,run.arg).is_some() {continue}
+        let keep=false
+        if p.path==path {
+            for i in 0..old.len() {
+                if old[i].src==run.arg {
+                    if !old[i].remote || auto_load || !p.auto_load || old[i].job==0 {
+                        p.items.push(old.remove(i) ?? continue)
+                        keep=true
+                    }
+                    break
+                }
+            }
+        }
+        if !keep {p.items.push(Picture {src:run.arg.clone(),remote:remote_source(run.arg)})}
+        if p.items.len()>=80 {break}
+    }
+    for item in old {
+        if item.job!=0 {p.cancelled.push(item.job)}
+        if !item.image.is_none() {win.release_image(item.image)}
+    }
+    p.auto_load=auto_load
+    p.path=path.clone()
+    p.rev=page.generation
+}
+
+priv fn update_pictures(mut s:Linux,mut win:ui.Window) -> bool needs {PictureHost,ui.WindowHost,std.sys.Fs} {
+    let auto_load=s.settings.prefs.remote_images
+    if s.pictures.rev!=s.page.generation || s.pictures.path!=s.d.path || auto_load!=s.pictures.auto_load {
+        sync_pictures(mut s.pictures,s.page,s.d.path,auto_load,mut win)
+    }
+    if s.pictures.items.is_empty() && s.pictures.cancelled.is_empty() {return false}
+    let size:Vec<u64> =[0,0]
+    let i=s.pictures.cancelled.len()
+    while i>0 {
+        i-=1
+        if PictureHost.poll(s.pictures.cancelled[i],1,mut size)!=0 {
+            let empty:Vec<u8> =[]
+            PictureHost.take(s.pictures.cancelled.remove(i) ?? continue,mut empty)
+        }
+    }
+    let used=0u64
+    let pending=s.pictures.cancelled.len()
+    let redraw=false
+    for item in s.pictures.items {
+        used+=item.w*item.h*4
+        if item.job!=0 {pending+=1}
+    }
+    for item in mut s.pictures.items {
+        if item.job==0 {
+            if pending>=2 || !item.image.is_none() || item.failed || s.mode=="write" {continue}
+            if item.remote && !auto_load && !item.requested {continue}
+            item.job=start_picture(item,s.d.path,s.home)
+            item.failed=item.job==0
+            item.requested=false
+            if !item.failed {pending+=1}
+            redraw=true
+            continue
+        }
+        size[0]=0
+        size[1]=0
+        if PictureHost.poll(item.job,0,mut size)==0 {continue}
+        let bytes=size[0]*size[1]*4
+        let keep=bytes>0 && used+bytes<=96*1024*1024
+        let rgba:Vec<u8> =Vec.filled(if keep {bytes} else {0},0)
+        PictureHost.take(item.job,mut rgba)
+        item.job=0
+        pending-=1
+        if keep {item.image=win.upload_image(rgba,size[0],size[1])}
+        item.failed=item.image.is_none()
+        if !item.failed {used+=bytes;item.w=size[0];item.h=size[1]}
+        redraw=true
+    }
+    if redraw {s.visual.width=0.0}
+    redraw
+}
+
+priv fn picture_action(mut s:Linux,a:Action) -> bool {
+    if s.pictures.zoom!="" {
+        if a.op=="hide" || a.op=="quit" {s.pictures.zoom=""}
+        return a.op!="quit"
+    }
+    if a.op!="picture" {return false}
+    if picture_index(s.pictures,a.text) is .Some(i) {
+        if !s.pictures.items[i].image.is_none() {s.pictures.zoom=a.text.clone()}
+        else {s.pictures.items[i].requested=true;s.pictures.items[i].failed=false}
+    }
+    true
+}
+
+priv fn picture_size(p:LinuxPictures,src:str,w:f32,h:f32) -> ui.Size {
+    if picture_index(p,src) is .Some(i) {
+        let item=p.items[i]
+        if !item.image.is_none() {
+            let factor=std.num.min(1.0f32,std.num.min(w/item.w.to_f32(),h/item.h.to_f32()))
+            return ui.Size {w:factor*item.w.to_f32(),h:factor*item.h.to_f32()}
+        }
+    }
+    ui.Size {w:std.num.min(w,360.0f32),h:34.0}
+}
+
+priv fn picture_view(mut v:ui.View<Action>,p:LinuxPictures,r:Run,t:Theme,size:ui.Size,interactive:bool) {
+    let status="Image unavailable"
+    if picture_index(p,r.arg) is .Some(i) {
+        let item=p.items[i]
+        if interactive {v.on_click(Action {op:"picture",text:r.arg.clone()})}
+        if !item.image.is_none() {v.image("image",size,item.image);return}
+        status=if item.failed {"Retry"} else if item.remote && !p.auto_load && item.job==0 {"Load image"} else {"Loading…"}
+    }
+    fill(mut v,"back",0.0,0.0,size.w,size.h,t.panel,7.0)
+    label(mut v,"caption",if r.text=="" {status.clone()} else {"$status  ·  ${r.text}"},10.0,0.0,
+        std.num.max(1.0f32,size.w-20.0),size.h,13.0,t.accent,ui.FACE_MEDIUM)
+}
+
+priv fn picture_overlay(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
+    let i=picture_index(s.pictures,s.pictures.zoom) ?? return
+    let size=picture_size(s.pictures,s.pictures.zoom,w-64.0,h-88.0)
+    let layer=v.style(ui.Style {overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0x08080d,0.91))})
+    v.stack("zoom",ui.Box {style:layer,h:.Fill}) {mut v =>
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(Action {op:"hide"})
+        v.key(.Escape,ui.Mods {},Action {op:"hide"})
+        v.stack("art",at((w-size.w)/2.0,(h-size.h)/2.0,size.w,size.h)) {mut v =>
+            v.image("image",size,s.pictures.items[i].image)
+        }
+        label(mut v,"close","×",w-37.0,5.0,32.0,32.0,24.0,"#ffffff",ui.FACE_MEDIUM)
+    }
+}
+
+test "Linux image sources resolve local links without treating network paths as files" {
+    let path="/work/notes/document.md"
+    assert picture_file("screen%20shot.png",path,"")=="/work/notes/screen shot.png"
+    assert picture_file("file:///tmp/logo.jpg",path,"")=="/tmp/logo.jpg"
+    assert picture_file("file://localhost/tmp/logo.jpg",path,"")=="/tmp/logo.jpg"
+    assert picture_file("~/art.gif",path,"/home/me")=="/home/me/art.gif"
+    for src in ["bad%00name.jpg","//example.org/a.png","file://remote/tmp/logo.png","https://site/img.png","readme.txt"] {
+        assert picture_file(src,path,"")==""
+    }
+    assert remote_source("HTTPS://example.org/image") && !remote_source("ftp://example.org/image.png")
+}
+
+test "Linux Markdown and HTML image syntax supply the same resource key" {
+    let page=presented_page("![first](a.png)\n\n<img src=\"a.png\" alt=\"second\">",7,false,[])
+    let found=0u64
+    for r in page.runs {
+        if r.kind=="image" && r.arg=="a.png" {found+=1}
+    }
+    assert found==2
+}

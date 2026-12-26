@@ -127,11 +127,7 @@ priv fn library_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sy
         s.sidebar=!s.sidebar
         if s.sidebar {rebuild_library(mut s)}
     } else if a.op=="outline" {s.outline=!s.outline}
-    else if a.op=="openFolder" {
-        s.sidebar=true
-        s.tool="folder"
-        s.query=std.path.parent(s.d.path) ?? s.cwd.clone()
-    } else if a.op=="refreshFolder" {rebuild_library(mut s)}
+    else if a.op=="refreshFolder" {rebuild_library(mut s)}
     else if a.op=="recent" {
         if a.index<s.library.recent.len() {
             let path=s.library.recent[a.index].clone()

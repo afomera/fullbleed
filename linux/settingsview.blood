@@ -9,6 +9,8 @@ priv fn linux_settings_rows(page:str,settings:LinuxSettings,narrow:bool) -> Vec<
                 options:["Edit","Split","Preview"],width:249,value:if p.initial=="read" {2} else if p.initial=="split" {1} else {0}},
             SettingRow {kind:"segments",key:"editor",title:if narrow {"Editor"} else {"Default editor"},
                 options:["Source","Visual"],width:166,value:if p.editor=="visual" {1} else {0}},
+            setting_switch("tabs","Open documents in tabs",p.tabs),
+            setting_switch("remote_images","Load remote images automatically",p.remote_images),
             SettingRow {kind:"note",title:"Empty documents always open in your default editor."},
             SettingRow {kind:"section",title:"Status bar"},
             setting_switch("stats","Show document statistics",p.stats)

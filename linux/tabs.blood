@@ -1,0 +1,331 @@
+namespace fullbleed
+
+// The live draft stays in Linux.d. Each parked draft owns its entire undo
+// history and selection. Layout and syntax caches are rebuilt on activation.
+priv struct LinuxTab {
+    d:Draft
+    mode:str
+    editor:str
+    top:u64=0
+    scroll:f32=0.0
+    id:u64
+}
+
+priv struct LinuxTabs {
+    others:Vec<LinuxTab> =[]
+    closed:Vec<LinuxTab> =[]
+    active:u64=0
+    id:u64=0
+    serial:u64=0
+    switched:bool=false
+    drop:u64=std.u64.MAX
+    quitting:bool=false
+    cursor:u64=0
+    previous:u64=std.u64.MAX
+}
+
+priv fn show_tabs(s:Linux) -> bool {s.settings.prefs.tabs || !s.tabs.others.is_empty()}
+
+priv fn pristine_tab(s:Linux) -> bool {
+    s.tabs.others.is_empty() && s.d.untitled && s.d.doc.rev()==0 && !s.d.dirty
+}
+
+priv fn tab_other(s:Linux,i:u64) -> u64 {if i<s.tabs.active {i} else {i-1}}
+
+priv fn lookup_file(s:Linux,path:str) -> Option<u64> {
+    let key=std.path.normalize(path)
+    if !s.d.untitled && std.path.normalize(s.d.path)==key {return .Some(s.tabs.active)}
+    for i in 0..s.tabs.others.len() {
+        let d=s.tabs.others[i].d
+        if !d.untitled && std.path.normalize(d.path)==key {
+            return .Some(if i<s.tabs.active {i} else {i+1})
+        }
+    }
+    .None
+}
+
+priv fn other_tab_open(s:Linux,path:str) -> bool {
+    (lookup_file(s,path) ?? s.tabs.active)!=s.tabs.active
+}
+
+priv fn take_live(mut s:Linux) -> LinuxTab {
+    LinuxTab {d:std.mem.replace(mut s.d,draft("","",true)),id:s.tabs.id,mode:s.mode.clone(),
+        editor:s.editor.clone(),top:s.top,scroll:s.visual.scroll}
+}
+
+priv fn set_live(mut s:Linux,move tab:LinuxTab) {
+    s.tabs.id=tab.id
+    s.d=move tab.d
+    s.mode=move tab.mode
+    s.editor=move tab.editor
+    s.rows=[]
+    s.top=tab.top
+    s.visual=VisualState {path:s.d.path.clone(),scroll:tab.scroll}
+    s.tabs.switched=true
+    s.tabs.drop=std.u64.MAX
+    s.dragging=false
+    s.tool=""
+    s.query=""
+}
+
+priv fn park_live(mut s:Linux) {
+    let tab=take_live(mut s)
+    s.tabs.others.insert(s.tabs.active,move tab) ?? ()
+}
+
+priv fn switch_tab(mut s:Linux,i:u64) {
+    if i==s.tabs.active || i>s.tabs.others.len() {return}
+    park_live(mut s)
+    let .Some(next)=s.tabs.others.try_remove(i) else {return}
+    s.tabs.active=i
+    set_live(mut s,move next)
+}
+
+priv fn reorder_tab(mut s:Linux,from:u64,to:u64) {
+    if from==to || from>s.tabs.others.len() || to>s.tabs.others.len() {return}
+    // Map the two slots around the live draft. Dragging the live tab only
+    // moves the gap in the parked array.
+    if from==s.tabs.active {s.tabs.active=to;return}
+    let old=tab_other(s,from)
+    if from<s.tabs.active && to>=s.tabs.active {s.tabs.active-=1}
+    else if from>s.tabs.active && to<=s.tabs.active {s.tabs.active+=1}
+    let dest=tab_other(s,to)
+    let .Some(moved)=s.tabs.others.try_remove(old) else {return}
+    s.tabs.others.insert(dest,move moved) ?? ()
+}
+
+priv fn append_tab(mut s:Linux,move tab:LinuxTab) {
+    park_live(mut s)
+    s.tabs.active=s.tabs.others.len()
+    set_live(mut s,move tab)
+}
+
+priv fn load_tab(mut s:Linux,move d:Draft,another:bool) {
+    s.tabs.serial+=1
+    let tab=LinuxTab {id:s.tabs.serial,mode:initial_mode(s.settings.prefs,d.doc.len()),
+        editor:s.settings.prefs.editor.clone(),d:move d}
+    if another {append_tab(mut s,move tab)} else {set_live(mut s,move tab)}
+}
+
+priv fn new_note(mut s:Linux,another:bool) {
+    let name=if another {"Untitled ${s.tabs.serial+2}.md"} else {"Untitled.md"}
+    let d=draft(std.path.join(s.cwd,name),"",true)
+    d.untitled=true
+    load_tab(mut s,move d,another)
+}
+
+priv fn close_tab(mut s:Linux,i:u64) {
+    if i>s.tabs.others.len() {return}
+    if i==s.tabs.active {
+        let current=take_live(mut s)
+        s.tabs.closed.push(move current)
+        if s.tabs.others.is_empty() {
+            new_note(mut s,false)
+        } else {
+            s.tabs.active=std.num.min(i,s.tabs.others.len()-1)
+            let .Some(next)=s.tabs.others.try_remove(s.tabs.active) else {return}
+            set_live(mut s,move next)
+        }
+    } else {
+        let slot=tab_other(s,i)
+        let .Some(old)=s.tabs.others.try_remove(slot) else {return}
+        s.tabs.closed.push(move old)
+        if i<s.tabs.active {s.tabs.active-=1}
+    }
+    if s.tabs.closed.len()>20 {let _=s.tabs.closed.try_remove(0)}
+}
+
+priv fn reopen_tab(mut s:Linux) {
+    let tab=s.tabs.closed.pop() ?? return
+    if !tab.d.untitled {
+        if lookup_file(s,tab.d.path) is .Some(i) {
+            if !tab.d.dirty {switch_tab(mut s,i);return}
+            // Reopening a discarded edit must never overwrite a second draft.
+            tab.d.untitled=true
+            tab.d.fresh=true
+        }
+    }
+    if pristine_tab(s) {set_live(mut s,move tab)} else {append_tab(mut s,move tab)}
+}
+
+priv fn tab_title(s:Linux,win:ui.Window) needs {ui.WindowHost} {
+    let _=win.set_title("FullBleed • ${file_name(s.d.path)}")
+}
+
+priv fn tab_dirty(s:Linux,i:u64) -> bool {
+    if i==s.tabs.active {s.d.dirty} else {s.tabs.others[tab_other(s,i)].d.dirty}
+}
+
+priv fn request_close(mut s:Linux,i:u64) {
+    if i>s.tabs.others.len() {return}
+    if !tab_dirty(s,i) {close_tab(mut s,i);return}
+    // Reveal an inactive draft for the prompt, then return to the original tab.
+    s.tabs.previous=s.tabs.active
+    switch_tab(mut s,i)
+    s.confirm=true
+    s.tabs.quitting=false
+}
+
+// A quit walks unsaved tabs without removing them. If the user cancels
+// partway through, even earlier drafts marked Discard are still editable.
+priv fn check_tabs(mut s:Linux,op:str) -> bool {
+    if s.confirm {
+        if op=="cancel" {
+            if !s.tabs.quitting {
+                let original=s.tabs.previous
+                switch_tab(mut s,original)
+            }
+            s.confirm=false
+            s.tabs.quitting=false
+            s.tool=""
+            s.query=""
+            return true
+        }
+        if op!="discard" && op!="saved" {return true}
+        s.confirm=false
+        if !s.tabs.quitting {
+            let i=s.tabs.active
+            let original=s.tabs.previous
+            switch_tab(mut s,original)
+            close_tab(mut s,i)
+            return true
+        }
+    } else if op=="quit" {
+        s.tabs.quitting=true
+        s.tabs.cursor=0
+    } else {return true}
+    while s.tabs.cursor<=s.tabs.others.len() {
+        let i=s.tabs.cursor
+        s.tabs.cursor+=1
+        if tab_dirty(s,i) {
+            switch_tab(mut s,i)
+            s.confirm=true
+            return true
+        }
+    }
+    false
+}
+
+priv fn tab_confirm(mut s:Linux,op:str,win:ui.Window) -> bool needs {std.sys.Fs,ui.WindowHost} {
+    let keep=check_tabs(mut s,op)
+    if keep && s.tabs.switched {tab_title(s,win)}
+    keep
+}
+
+priv fn tab_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {std.sys.Fs,ui.WindowHost} {
+    let op=a.op
+    if op=="new" || op=="newTab" {
+        let another=op=="newTab" || s.settings.prefs.tabs
+        if !another && s.d.dirty {s.d.status="Save this file or open a new tab";return true}
+        new_note(mut s,another)
+    } else if op=="selectTab" || op=="nextTab" || op=="prevTab" {
+        let count=s.tabs.others.len()+1
+        let i=if op=="selectTab" {a.index} else if op=="nextTab" {(s.tabs.active+1)%count} else {(s.tabs.active+count-1)%count}
+        switch_tab(mut s,i)
+    } else if op=="close" || op=="closeAt" {
+        let i=if op=="close" {s.tabs.active} else {a.index}
+        request_close(mut s,i)
+    } else if op=="reopen" {reopen_tab(mut s)}
+    else if op=="dragTab" {s.tabs.drop=a.target}
+    else if op=="dropTab" || op=="dragCancel" {
+        s.tabs.drop=std.u64.MAX
+        if op=="dropTab" {reorder_tab(mut s,a.index,a.target)}
+    } else {return false}
+    if s.tabs.switched {tab_title(s,win)}
+    true
+}
+
+priv fn tab_strip(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,x:f32,y:f32) {
+    let n=s.tabs.others.len()+1
+    let overflow=tab_width(n,w)*n.to_f32()>w-55.0
+    let room=if overflow {w-64.0} else {w}
+    let width=tab_width(n,room)
+    let count=std.num.min(n,std.num.max(1u64,((room-55.0)/width).to_u64()))
+    let first=std.num.min(n-count,s.tabs.active-std.num.min(s.tabs.active,count/2))
+    fill(mut v,"tabs",x,y,w,38.0,t.panel,0.0)
+    fill(mut v,"tabRule",x,y+37.0,w,1.0,t.line,0.0)
+    for i in first..first+count {
+        let on=i==s.tabs.active
+        let title=if on {file_name(s.d.path)} else {file_name(s.tabs.others[tab_other(s,i)].d.path)}
+        tab_cell(mut v,t,x,y,width,first,n,i,title,on,tab_dirty(s,i),s.tabs.drop==i)
+    }
+    if overflow {
+        button(mut v,t,"prevTab","chevron.left","",x+w-104.0,y+4.0,30.0,false)
+        button(mut v,t,"nextTab","chevron.right","",x+w-72.0,y+4.0,30.0,false)
+    }
+    button(mut v,t,"newTab","plus","",x+w-40.0,y+4.0,32.0,false)
+}
+
+test "Switching and reordering tabs retain modes, scroll, unsaved bytes and undo" {
+    let palette=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("/a.md","",false),palette:move palette,cwd:"/notes"}
+    insert(mut s.d,"café")
+    s.mode="visual"
+    s.visual.scroll=124.0
+    s.top=3
+    load_tab(mut s,draft("/b.md","second",false),true)
+    assert s.mode=="split" && s.top==0 && s.tabs.active==1
+    new_note(mut s,true)
+    assert s.d.untitled && s.d.fresh && s.tabs.active==2
+    assert other_tab_open(s,"/notes/../a.md")
+    reorder_tab(mut s,0,2)
+    assert s.tabs.active==1 && s.tabs.others[0].d.path=="/b.md"
+    reorder_tab(mut s,1,0)
+    assert s.tabs.active==0 && s.d.untitled
+    switch_tab(mut s,2)
+    assert s.mode=="visual" && s.visual.scroll==124.0 && s.top==3
+    assert s.d.doc.text()=="café" && s.d.sel.caret==5 && s.d.dirty
+    close_tab(mut s,1)
+    assert s.tabs.active==1 && s.d.path=="/a.md"
+    close_tab(mut s,1)
+    assert s.tabs.active==0 && s.d.untitled
+    reopen_tab(mut s)
+    assert s.d.path=="/a.md" && s.d.dirty
+    apply_edit(mut s.d,.Undo)
+    assert !s.d.dirty && s.d.doc.len()==0
+}
+
+test "Canceling a quit after a discard leaves every unsaved document intact" {
+    let palette=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("/a.md","",false),palette:move palette}
+    insert(mut s.d,"one")
+    load_tab(mut s,draft("/b.md","",false),true)
+    insert(mut s.d,"two")
+    assert check_tabs(mut s,"quit") && s.confirm && s.d.doc.text()=="one"
+    assert check_tabs(mut s,"discard") && s.confirm && s.d.doc.text()=="two"
+    assert check_tabs(mut s,"cancel") && !s.confirm && !s.tabs.quitting
+    assert s.d.dirty && s.tabs.others[0].d.dirty
+    assert check_tabs(mut s,"quit")
+    assert check_tabs(mut s,"discard")
+    assert !check_tabs(mut s,"discard")
+}
+
+test "A reopened draft does not steal the path of an open document" {
+    let palette=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("/a.md","",false),palette:move palette}
+    insert(mut s.d,"edited")
+    close_tab(mut s,0)
+    load_tab(mut s,draft("/a.md","reloaded",false),false)
+    reopen_tab(mut s)
+    assert s.d.untitled && s.d.dirty && s.d.doc.text()=="edited"
+    assert other_tab_open(s,"/a.md")
+    assert s.tabs.others[0].d.doc.text()=="reloaded"
+    for _ in 0..25 {close_tab(mut s,0)}
+    assert s.tabs.closed.len()==20
+}
+
+test "Closing a background draft preserves the active tab and reuses an untouched placeholder" {
+    let palette=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+    let s=Linux {d:draft("/draft.md","",false),palette:move palette}
+    insert(mut s.d,"dirty")
+    load_tab(mut s,draft("/read.md","hello",false),true)
+    request_close(mut s,0)
+    assert s.confirm && s.d.dirty
+    assert check_tabs(mut s,"cancel") && s.d.path=="/read.md" && s.tabs.others.len()==1
+    request_close(mut s,0)
+    assert check_tabs(mut s,"discard") && s.d.path=="/read.md" && s.tabs.others.is_empty()
+    request_close(mut s,0)
+    assert pristine_tab(s)
+    reopen_tab(mut s)
+    assert s.d.path=="/read.md" && s.tabs.others.is_empty()
+}

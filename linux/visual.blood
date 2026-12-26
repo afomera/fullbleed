@@ -25,12 +25,17 @@ priv struct VisualLine {
     height:f32
     task:u64=std.u64.MAX
     bullet:bool=false
+    picture:u64=std.u64.MAX
     quote:bool=false
     alert:u64=std.u64.MAX
     code:bool=false
     header:bool=false
     language:u64=std.u64.MAX
     number:u64=0
+    cell:u64=std.u64.MAX
+    grid_y:f32=0.0
+    grid_h:f32=0.0
+    missing:u64=0
 }
 
 priv struct VisualState {
@@ -43,6 +48,7 @@ priv struct VisualState {
     numbers:bool=false
     lines:Vec<VisualLine> =[]
     spans:Vec<VisualSpan> =[]
+    virtual_cell:u64=std.u64.MAX
 }
 
 priv fn visual_at(layout:VisualState,pos:u64) -> u64 {
@@ -52,6 +58,9 @@ priv fn visual_at(layout:VisualState,pos:u64) -> u64 {
         let mid=(low+high)/2
         if layout.lines[mid].start<=pos {low=mid} else {high=mid}
     }
+    // GFM pads a short row with empty cells. These share the same source
+    // position until the user types into one of them.
+    while low>0 && layout.lines[low].missing>0 && layout.lines[low].cell!=layout.virtual_cell {low-=1}
     low
 }
 
@@ -113,6 +122,14 @@ priv fn visual_line(mut layout:VisualState,s:Linux,win:ui.Window,first:u64,start
             x=line.x
         }
         if b<=a {continue}
+        if k=="image" && a==start && b==end && !r.folded {
+            let size=picture_size(s.pictures,r.arg,std.num.max(1.0f32,right-left),440.0)
+            line.picture=run
+            line.height=size.h+10.0
+            layout.spans.push(VisualSpan {run,start,end,x,width:size.w,size:15.0,face:ui.FACE_USER})
+            line.last+=1
+            continue
+        }
         if k=="task" || k=="bullet" {
             if k=="task" {line.task=run} else {line.bullet=true}
             line.x=x+26.0
@@ -192,10 +209,25 @@ priv fn visual_refresh(mut s:Linux,win:ui.Window,w:f32,h:f32,reveal:bool) needs 
         let i=0u64
         let j=0u64
         let number=0u64
+        let cell=0u64
         while i<s.rows.len() {
             let start=s.rows[i].start
             while i+1<s.rows.len() && !s.rows[i+1].first {i+=1}
             let end=s.rows[i].end
+            let cells=s.page.layout.cells
+            while cell<cells.len() && s.offsets[cells[cell].first-1]<start {cell+=1}
+            if cell<cells.len() && s.offsets[cells[cell].first-1]==start && cell+cells[cell].columns<=cells.len() {
+                visual_table_row(mut layout,s,win,cell,start,end)
+                // The header's last delimiter owns the separator line.
+                if cells[cell].row==0 && i+1<s.rows.len() {
+                    i+=1
+                    while i+1<s.rows.len() && !s.rows[i+1].first {i+=1}
+                }
+                cell+=cells[cell].columns
+                i+=1
+                number=0
+                continue
+            }
             while j+1<s.offsets.len() && s.offsets[j+1]<=start {j+=1}
             if j<s.page.runs.len() && (s.page.runs[j].kind=="code" || s.page.runs[j].kind=="diagram" || s.page.runs[j].kind=="yaml") {number+=1}
             else {number=0}
@@ -206,7 +238,7 @@ priv fn visual_refresh(mut s:Linux,win:ui.Window,w:f32,h:f32,reveal:bool) needs 
         s.visual=move layout
     }
     s.visual.height=height
-    if reveal || reflow {
+    if reveal || (reflow && !s.tabs.switched) {
         let line=s.visual.lines[visual_at(s.visual,s.d.sel.caret)]
         if line.y<s.visual.scroll {s.visual.scroll=std.num.max(0.0f32,line.y-12.0)}
         else if line.y+line.height>s.visual.scroll+height {

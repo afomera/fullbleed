@@ -1,0 +1,32 @@
+namespace fullbleed
+
+priv fn tab_width(n:u64,w:f32) -> f32 {
+    std.num.clamp((w-56.0)/n.to_f32(),104.0f32,195.0f32)
+}
+
+priv fn tab_cell(mut v:ui.View<Action>,t:Theme,x:f32,y:f32,width:f32,
+                 first:u64,total:u64,i:u64,title:str,on:bool,dirty:bool,drop:bool) {
+    let left=x+8.0+(i-first).to_f32()*width
+    let st=v.style(ui.Style {radius:6.0,bg:if on {.Some(color(t.hover))} else {.None},hover_bg:.Some(color(t.hover))})
+    v.stack("tab-$i",at(left,y+4.0,width-4.0,29.0)) {mut v =>
+        v.stack("body",ui.Box {h:.Fill,style:st}) {mut v =>
+            v.on_drag(|ev:ui.DragEvent| -> Option<Action> {
+                if ev.kind is .Cancel {return .Some(Action {op:"dragCancel"})}
+                if ev.kind is .Start {return .None}
+                if ev.kind is .End && ev.dx.abs()<4.0 {return .Some(Action {op:"selectTab",index:i})}
+                let pos=((ev.x-x-8.0)/width).to_i64()
+                let dest=std.num.min(total-1,first+std.num.max(0i64,pos).to_u64())
+                .Some(Action {op:if ev.kind is .End {"dropTab"} else {"dragTab"},index:i,target:dest})
+            })
+            label(mut v,"tabTitle",title,10.0,0.0,width-49.0,29.0,12.0,if on {t.ink} else {t.muted},ui.FACE_MEDIUM)
+            if dirty {fill(mut v,"dot",width-40.0,12.0,5.0,5.0,t.accent,3.0)}
+            v.stack("close",at(width-32.0,2.0,25.0,25.0)) {mut v =>
+                v.stack("target",ui.Box {h:.Fill}) {mut v =>
+                    v.on_click(Action {op:"closeAt",index:i})
+                    icon(mut v,"x","xmark",7.0,7.0,11.0,t.muted)
+                }
+            }
+        }
+    }
+    if drop {fill(mut v,"drop",left,y+33.0,width-4.0,2.0,t.accent,1.0)}
+}

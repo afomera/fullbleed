@@ -10,6 +10,11 @@ priv fn default_commands() -> Vec<LinuxCommand> {
         LinuxCommand {op:"open",title:"Open file",chord:"o"},
         LinuxCommand {op:"openFolder",title:"Open folder",chord:"O"},
         LinuxCommand {op:"save",title:"Save",chord:"s"},
+        LinuxCommand {op:"saveAs",title:"Save as…",chord:"S"},
+        LinuxCommand {op:"new",title:"New document",chord:"n"},
+        LinuxCommand {op:"newTab",title:"New tab",chord:"t"},
+        LinuxCommand {op:"close",title:"Close tab",chord:"w"},
+        LinuxCommand {op:"reopen",title:"Reopen closed tab",chord:"T"},
         LinuxCommand {op:"quit",title:"Quit",chord:"q"},
         LinuxCommand {op:"find",title:"Find",chord:"f"},
         LinuxCommand {op:"write",title:"Source",chord:"1"},
@@ -61,6 +66,10 @@ priv fn shortcut_key(mut v:ui.View<Action>,chord:str,a:Action) {
 }
 
 priv fn settings_shortcuts(mut v:ui.View<Action>,s:Linux) {
+    if !s.settings.open {
+        v.key(.Tab,ui.Mods {cmd:true},Action {op:"nextTab"})
+        v.key(.Tab,ui.Mods {cmd:true,shift:true},Action {op:"prevTab"})
+    }
     for c in commands(s.settings.prefs) {
         if s.settings.open && c.op!="settings" {continue}
         shortcut_key(mut v,c.chord,Action {op:c.op.clone()})
@@ -100,8 +109,9 @@ test "Linux shortcuts preserve editing keys, reject duplicate chords and permit 
     assert shortcut_error(commands(p))==""
     assert rebind(mut p,"save","c")=="Reserved for editing"
     assert rebind(mut p,"save","o")=="Already assigned"
-    assert rebind(mut p,"save","S")==""
-    assert display_chord(commands(p)[3].chord)=="Ctrl + Shift + S"
+    assert rebind(mut p,"save","S")=="Already assigned"
+    assert rebind(mut p,"save","K")==""
+    assert display_chord(commands(p)[3].chord)=="Ctrl + Shift + K"
     assert rebind(mut p,"open","s")==""
     assert rebind(mut p,"save","s")=="Already assigned"
     assert p.bindings.len()==2

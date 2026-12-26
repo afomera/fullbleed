@@ -16,6 +16,8 @@ priv struct Linux {
     library:Library=Library {}
     popup:Popover=Popover {}
     settings:LinuxSettings=LinuxSettings {}
+    tabs:LinuxTabs=LinuxTabs {}
+    pictures:LinuxPictures=LinuxPictures {}
     syntax:LinuxSyntax=LinuxSyntax {}
     visual:VisualState=VisualState {}
     tool:str=""
@@ -78,23 +80,26 @@ priv fn queue(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -> ui.Cmds<Ac
     move cmds
 }
 
-priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs} {
+priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHost,std.sys.Fs,std.sys.Env,std.sys.Process} {
     let op=a.op
+    if picture_action(mut s,a) {return true}
     if s.popup.kind=="folder" {return library_action(mut s,a,win)}
-    if settings_action(mut s,a) {return true}
-    if op=="save" || op=="saveFile" {
-        let fresh=s.d.fresh
-        if save_draft(mut s.d) {
-            if fresh {record_note(mut s);rebuild_library(mut s)}
-            if s.confirm {return false}
+    if !s.confirm && settings_action(mut s,a) {return true}
+    if op=="save" || op=="saveFile" || op=="saveAs" || (op=="submit" && s.tool=="saveAs") {
+        if save_document(mut s,win,op=="saveAs") && s.confirm {return tab_confirm(mut s,"saved",win)}
+    } else if s.tool=="saveAs" && (op=="hide" || op=="cancel") {
+        s.tool=""
+        s.query=""
+        if s.confirm {return tab_confirm(mut s,"cancel",win)}
+    } else if op=="quit" || s.confirm {return tab_confirm(mut s,op,win)}
+    else if op=="open" || op=="openFolder" {
+        let path=request_path(mut s,if op=="open" {"open"} else {"folder"})
+        if !path.is_empty() {
+            if op=="open" {open_note(mut s,path,win)}
+            else {add_location(mut s,path)}
         }
-    } else if op=="quit" {
-        if !s.d.dirty {return false}
-        s.confirm=true
-    } else if s.confirm {
-        if op=="discard" {return false}
-        if op=="cancel" {s.confirm=false}
-    } else if library_action(mut s,a,win) {return true}
+    } else if tab_action(mut s,a,win) {return true}
+    else if library_action(mut s,a,win) {return true}
     else if s.mode=="visual" && visual_action(mut s,a,win) {return true}
     else if op=="visual" || op=="write" {s.editor=op.clone();s.mode=op.clone();s.dragging=false}
     else if op=="edit" || op=="split" || op=="read" || op=="flipEditor" {
@@ -106,7 +111,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
         for r in s.rows {
             if r.line==a.index {select_to(mut s.d,r.start,false);break}
         }
-    } else if op=="open" || op=="find" || op=="format" || op=="hide" {
+    } else if op=="find" || op=="format" || op=="hide" {
         s.tool=if op=="hide" || op==s.tool {""} else {op.clone()}
         s.query=""
     } else if op=="submit" {
@@ -151,7 +156,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.WindowHos
     true
 }
 
-priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys} {
+priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.Stdio,std.sys.Env,SyntaxHost,std.sys.FsSys,PictureHost,std.sys.Process} {
     let palette=std.json.decode<Theme>(linux_theme()) ?? return 1
     let win=ui.Window.open(1260.0,830.0,"FullBleed • ${file_name(d.path)}",.Dark,.Standard {min_w_pt:540.0,min_h_pt:300.0})
     if !win.is_open() {std.sys.Stdio.eprintln("FullBleed could not open a window. Check the display and Vulkan driver.");return 2}
@@ -178,6 +183,7 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
     loop {
         let vp=scene.vp()
         refresh(mut s,vp.w,vp.h,false)
+        if update_pictures(mut s,mut win) {scene.invalidate()}
         if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,false)}
         let batch=std.mem.take(mut s.pending)
         for a in batch {
@@ -186,15 +192,18 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
                 if scene.rect_of(a.anchor) is .Some(rect) {s.popup.y=rect.y-16.0}
             }
             focus=true
-            let reveal=!a.op.starts_with("scroll") && a.op!="release"
+            let reveal=!s.tabs.switched && !a.op.starts_with("scroll") && a.op!="release"
             refresh(mut s,vp.w,vp.h,reveal)
+            // Two tabs can use identical relative URLs in different folders.
+            if s.pictures.path!=s.d.path {let _=update_pictures(mut s,mut win)}
             if s.mode=="visual" {visual_refresh(mut s,win,vp.w,vp.h,reveal)}
+            s.tabs.switched=false
         }
         if !batch.is_empty() {scene.invalidate()}
         let kind=scene.step_host_with(s,mut win,draw)
         if focus && !s.settings.open && s.popup.kind=="" {
             let id=if s.syntax.menu.open {language_field()}
-                else if s.tool=="open" || s.tool=="folder" || s.tool=="find" {ui.key("main").child("tools").child("bar").child("query")}
+                else if s.tool=="open" || s.tool=="folder" || s.tool=="find" || s.tool=="saveAs" {ui.key("main").child("tools").child("bar").child("query")}
                 else {ui.key("main").child("body").child("panes").child("source")}
             scene.input_with(mut s,.Focus {id},draw,queue)
             focus=false
@@ -211,17 +220,18 @@ priv fn run_linux(move d:Draft) -> u8 needs {std.sys.Fs,ui.WindowHost,std.sys.St
 }
 
 pub fn main() -> u8 {
-    provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys} {
+    provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys,PictureHost} {
         let args=std.os.args()
         if args.len()>1 || (!args.is_empty() && args[0].starts_with("-")) {
             std.sys.Stdio.eprintln("Usage: fullbleed [document.md]")
             return if args.len()==1 && args[0]=="--help" {0} else {1}
         }
         let path=if args.is_empty() {"Untitled.md"} else {args[0].clone()}
-        let d=load_draft(path) ?? {
+        let d=if args.is_empty() {draft(path,"",true)} else {load_draft(path) ?? {
             std.sys.Stdio.eprintln("Cannot open $path. Expected a regular UTF-8 file up to 4 MiB.")
             return 1
-        }
+        }}
+        d.untitled=args.is_empty()
         run_linux(move d)
     }
 }

@@ -7,6 +7,7 @@ priv struct Draft {
     path:str
     original:str
     fresh:bool
+    untitled:bool=false
     crlf:bool
     dirty:bool=false
     sel:ui.doc.Selection=ui.doc.Selection {}
@@ -35,6 +36,10 @@ priv fn disk_text(d:Draft) -> str {
 priv fn save_draft(mut d:Draft) -> bool needs {std.sys.Fs} {
     if !d.fresh && !d.dirty {return true}
     let body=disk_text(d)
+    write_body(mut d,move body)
+}
+
+priv fn write_body(mut d:Draft,move body:str) -> bool needs {std.sys.Fs} {
     if body.len()>4194304 {d.status="Over the 4 MiB limit";return false}
     d.status="Save failed"
     if d.fresh {
@@ -51,6 +56,7 @@ priv fn save_draft(mut d:Draft) -> bool needs {std.sys.Fs} {
     }
     d.original=move body
     d.fresh=false
+    d.untitled=false
     d.dirty=false
     d.status="Saved"
     true

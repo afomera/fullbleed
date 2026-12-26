@@ -1,0 +1,53 @@
+namespace fullbleed
+
+priv fn adjacent_cell(layout:VisualState,index:u64,reverse:bool) -> u64 {
+    let lines=layout.lines
+    let cell=lines[index].cell
+    let next=index
+    if reverse {
+        while next>0 && lines[next].cell==cell {next-=1}
+        if lines[next].cell!=std.u64.MAX {
+            while next>0 && lines[next-1].cell==lines[next].cell {next-=1}
+        }
+    } else {
+        while next+1<lines.len() && lines[next].cell==cell {next+=1}
+    }
+    next
+}
+
+priv fn cell_text(text:str) -> str {
+    text.replace("\r\n","\n").replace("\r","\n").replace("\n","<br>").replace("|","\\|")
+}
+
+// A missing cell gets real delimiters on the first edit, in the same
+// undo transaction. Clicking or tabbing through a short row is read-only.
+priv fn insert_cell_text(mut d:Draft,missing:u64,text:str) {
+    if missing==0 {insert(mut d,text);return}
+    let pos=d.sel.caret
+    let trailing=pos>0 && d.doc.text().byte(pos-1)==124
+    let value=if trailing {" "} else {" | "}
+    for _ in 1..missing {value.push(" | ")}
+    value.push(text)
+    let caret=pos+value.len()
+    if trailing {value.push(" |")}
+    insert(mut d,value)
+    select_to(mut d,caret,false)
+}
+
+// Never let Backspace or Delete eat a cell divider or alignment marker.
+// At a hard line break, one deletion removes the whole <br> tag.
+priv fn table_delete(mut s:Linux,index:u64,back:bool) -> bool {
+    let line=s.visual.lines[index]
+    let pos=s.d.sel.caret
+    if back && pos>visual_begin(s.visual,line) {return false}
+    if !back && pos<visual_end(s.visual,line) {return false}
+    if back && index==0 || !back && index+1==s.visual.lines.len() {return true}
+    let next=s.visual.lines[if back {index-1} else {index+1}]
+    if next.cell!=line.cell {return true}
+    let start=if back {next.end} else {line.end}
+    let end=if back {line.start} else {next.start}
+    if start==end {return false}
+    s.d.sel=ui.doc.Selection {anchor:start,caret:end}
+    insert(mut s.d,"")
+    true
+}

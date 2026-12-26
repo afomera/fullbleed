@@ -39,7 +39,7 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             fill(mut v,"sel$i",source_inset(s)+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
         }
         source_spans(mut v,s,t,r,y,cell)
-        if active && a==b && s.tool!="find" && s.tool!="open" && s.tool!="folder" && !s.syntax.menu.open {
+        if active && a==b && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && !s.syntax.menu.open {
             fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
@@ -67,7 +67,7 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
 
 priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
     let t=s.palette
-    v.stack("tools",at(left+14.0,55.0,w-28.0,44.0)) {mut v =>
+    v.stack("tools",at(left+14.0,toolbar_bottom(s),w-28.0,44.0)) {mut v =>
         v.row("bar",ui.Box {h:.Fill,align:.Center,gap:6.0}) {mut v =>
             if s.tool=="format" {
                 let marks=["heading","bold","italic","strike","quote","list","task","code","link","table","fence"]
@@ -86,16 +86,17 @@ priv fn tools_row(mut v:ui.View<Action>,s:Linux,left:f32,w:f32) {
                 v.spacer("rest",.Fill,fixed(1.0))
             } else {
                 let open=s.tool=="open"
+                let save=s.tool=="saveAs"
                 let st=v.style(ui.Style {bg:.Some(color(t.panel)),color:.Some(color(t.ink)),radius:6.0,pad:ui.Insets.all(6.0)})
-                v.field("query",if s.tool=="folder" {"Folder path"} else if open {"File path"} else {"Find in Markdown"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
+                v.field("query",if s.tool=="folder" {"Folder path"} else if open || save {"File path"} else {"Find in Markdown"},s.query,ui.FieldSpec {style:st,h:fixed(30.0)},
                     |move value| Action {op:"query",text:move value})
                 v.key(.Enter,ui.Mods {},Action {op:"submit"})
-                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if open {"Open"} else {"Next"},t,true,false)
+                control(mut v,"submit",if s.tool=="folder" {"Add Folder"} else if save {"Save"} else if open {"Open"} else {"Next"},t,true,false)
             }
             control(mut v,"hide","Done",t,false,false)
         }
     }
-    fill(mut v,"toolsRule",left,99.0,w,1.0,t.line,0.0)
+    fill(mut v,"toolsRule",left,toolbar_bottom(s)+44.0,w,1.0,t.line,0.0)
 }
 
 priv fn grip(mut v:ui.View<Action>,s:Linux,x:f32,y:f32,w:f32,h:f32) {
@@ -151,7 +152,7 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
                 v.text_box("title","Save changes to $name?",.Fill,.Hug,ink)
                 control(mut v,"cancel","Cancel",t,false,false)
                 control(mut v,"discard","Discard",t,false,false)
-                control(mut v,"save","Save and Quit",t,false,true)
+                control(mut v,"save",if s.tabs.quitting {"Save and Quit"} else {"Save and Close"},t,false,true)
             }
         } else {
             button(mut v,t,"sidebar","sidebar.left","",12.0,12.0,32.0,s.sidebar)
@@ -172,6 +173,7 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
             for item in s.page.headings {if item.line>ln {break};active=item.line}
             outline_panel(mut v,s.page.headings,active,t,end,right,h)
         }
+        if show_tabs(s) {tab_strip(mut v,s,t,body,left,55.0)}
         if s.tool!="" {tools_row(mut v,s,left,body)}
         v.stack("body",at(left,top,body,bh)) {mut v =>
             v.row("panes",ui.Box {h:.Fill}) {mut v =>
@@ -181,12 +183,14 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
                 else {
                     let pw=if split {body-sw-1.0} else {body}
                     if reverse {
-                        v.stack("previewLeft",ui.Box {w:fixed(pw),h:.Fill}) {mut v => preview(mut v,s.page,t,pw,s.syntax)}
+                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:.Fill}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures)}
                         v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})
                     }
                     if s.mode!="read" {source(mut v,s,t,sw,bh)}
                     if split && !reverse {v.rect("rule",ui.Box {w:fixed(1.0),h:.Fill,style:line})}
-                    if s.mode!="write" && !reverse {preview(mut v,s.page,t,pw,s.syntax)}
+                    if s.mode!="write" && !reverse {
+                        v.stack("preview${s.tabs.id}",ui.Box {w:fixed(pw),h:.Fill}) {mut v => preview(mut v,s.page,t,pw,s.syntax,s.pictures)}
+                    }
                 }
             }
         }
@@ -207,8 +211,9 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
             index-=1
             col+=column(s.d.doc.text(),s.rows[index],s.rows[index].end)
         }
-        let stats=if s.d.status!="" {s.d.status} else if body<if editing {780.0} else {690.0} {"${s.words} words"} else {
-            "${s.words} words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      100%"
+        let words=if s.words==1 {"1 word"} else {"${s.words} words"}
+        let stats=if s.d.status!="" {s.d.status} else if body<if editing {780.0} else {690.0} {words.clone()} else {
+            "$words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      100%"
         }
         let span=v.measure_text(stats,ui.Font.sized(11.5,ui.FACE_MEDIUM))
         let start=left+std.num.max(if editing {348.0f32} else {264.0f32},(body-span)*0.5)
@@ -219,6 +224,7 @@ priv fn draw(s:Linux,mut v:ui.View<Action>) {
         button(mut v,t,"find","magnifyingglass","",end-44.0,y+6.0,32.0,s.tool=="find")
         if s.popup.kind=="folder" {style_panel(mut v,s,t,left,w,h)}
         if s.syntax.menu.open {language_panel(mut v,s.syntax,t,w,h)}
+        if s.pictures.zoom!="" {picture_overlay(mut v,s,t,w,h)}
     }
 }
 

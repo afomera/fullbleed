@@ -15,16 +15,23 @@ cmp blood/package.lock "$root/fetch/package.lock"
 
 rm -f "$workspace"/app/*.blood
 cp "$@" linux/*.blood "$workspace/app/"
+cp linux/images.c "$workspace/app/"
 cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
 cd "$workspace"
-cat > app/package.blood <<'END'
+pixbuf=$(pkg-config --cflags-only-I gdk-pixbuf-2.0)
+includes=$(printf '%s\n' "$pixbuf" | awk '{ for(i=1;i<=NF;i++) printf "\"%s\",", $i }')
+cat > app/package.blood <<END
 Package {
     name: "fullbleed"
     entry: "fullbleed.main"
     ffi: .Some { value: Ffi {
-        symbols: ["fb_rx_*", "fb_syntax"]
-        linux: Link { c_sources: ["tables.c"], libs: ["lzma"] }
+        symbols: ["fb_rx_*", "fb_syntax", "fb_picture_*"]
+        linux: Link {
+            c_sources: ["tables.c","images.c"]
+            c_flags: [$includes]
+            libs: ["lzma","curl","gdk_pixbuf-2.0","gobject-2.0","glib-2.0"]
+        }
     }}
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
 }

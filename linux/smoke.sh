@@ -19,7 +19,7 @@ timeout 15 sh -c 'until [ -s "$1" ]; do sleep .1; done' sh "$tmp/display"
 export DISPLAY=":$(cat "$tmp/display")"
 file="$tmp/First flight.md"
 cp linux/example.md "$file"
-.build/linux/fullbleed "$file" >"$tmp/log" 2>&1 &
+FULLBLEED_FILE_DIALOG=path .build/linux/fullbleed "$file" >"$tmp/log" 2>&1 &
 pid=$!
 id=$(timeout 20 xdotool search --sync --onlyvisible --name 'FullBleed' | head -1)
 if [ -z "$id" ]; then cat "$tmp/log"; exit 1; fi
@@ -100,6 +100,19 @@ printf 'Hello\nWorld' >"$tmp/expected"
 diff -u "$tmp/expected" "$file"
 import -window "$id" .build/linux/edit.png
 
+# Opening and closing a tab must not change the active document's contents.
+xdotool key ctrl+t
+sleep .6
+xdotool getwindowname "$id" | grep -q Untitled
+xdotool key ctrl+w
+sleep .6
+xdotool getwindowname "$id" | grep -q 'First flight'
+xdotool key ctrl+shift+t
+sleep .6
+xdotool getwindowname "$id" | grep -q Untitled
+xdotool key ctrl+w
+sleep .6
+
 # A conflicting edit outside FullBleed must survive Ctrl+S.
 printf 'External change' >"$file"
 xdotool type '!'
@@ -107,4 +120,39 @@ xdotool key ctrl+s ctrl+q
 sleep .5
 kill -0 "$pid"
 test "$(cat "$file")" = 'External change'
-echo 'Linux sidebar, Visual and source editing, task toggle, undo, save, resize and conflict checks passed.'
+echo 'Linux sidebar, Visual and source editing, tabs, tasks, undo, save, resize and conflict checks passed.'
+
+# Exercise a real GTK chooser in the Docker image. Keep a separate HOME
+# so the helper cannot add fixtures to a developer's recent files.
+if command -v zenity >/dev/null; then
+    kill "$pid"
+    wait "$pid" || true
+    pid=
+    mkdir -p "$tmp/home"
+    export HOME="$tmp/home" XDG_DATA_HOME="$tmp/home/data" XDG_CACHE_HOME="$tmp/home/cache"
+    export GSK_RENDERER=cairo GTK_A11Y=none XDG_CURRENT_DESKTOP=GNOME
+    unset FULLBLEED_FILE_DIALOG
+    .build/linux/fullbleed "$file" >"$tmp/gtk.log" 2>&1 &
+    pid=$!
+    id=$(timeout 20 xdotool search --sync --onlyvisible --name 'First flight' | head -1)
+    xdotool windowfocus --sync "$id"
+    sleep 1
+    xdotool key ctrl+o
+    panel=$(timeout 15 xdotool search --sync --onlyvisible --name '^Open Markdown$' | head -1)
+    xdotool windowfocus --sync "$panel"
+    sleep .7
+    xdotool key Escape
+    sleep .8
+    xdotool windowfocus --sync "$id"
+    xdotool getwindowname "$id" | grep -q 'First flight'
+    xdotool key ctrl+shift+s
+    panel=$(timeout 15 xdotool search --sync --onlyvisible --name '^Save Markdown As$' | head -1)
+    xdotool windowfocus --sync "$panel"
+    sleep 1
+    xdotool key ctrl+a
+    xdotool type --delay 55 'Second flight.md'
+    xdotool key Return
+    timeout 15 sh -c 'until [ -s "$1" ]; do sleep .2; done' sh "$tmp/Second flight.md"
+    cmp "$file" "$tmp/Second flight.md"
+    echo 'Native GTK Open cancellation and Save As passed.'
+fi

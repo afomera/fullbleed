@@ -35,6 +35,9 @@ priv fn visual_word(layout:VisualState,line:VisualLine,text:str,pos:u64) -> ui.d
 }
 
 priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui.WindowHost} {
+    if line.picture!=std.u64.MAX {
+        return if x<line.x+s.visual.spans[line.first].width*0.5 {line.start} else {line.end}
+    }
     let raw=s.d.doc.text()
     for i in line.first..line.last {
         let part=s.visual.spans[i]
@@ -47,6 +50,7 @@ priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui
 }
 
 priv fn visual_x(s:Linux,win:ui.Window,line:VisualLine,pos:u64) -> f32 needs {ui.WindowHost} {
+    if line.picture!=std.u64.MAX && pos>line.start {return line.x+s.visual.spans[line.first].width}
     for i in line.first..line.last {
         let part=s.visual.spans[i]
         if pos<=part.start {return part.x}
@@ -61,6 +65,10 @@ priv fn visual_x(s:Linux,win:ui.Window,line:VisualLine,pos:u64) -> f32 needs {ui
 priv fn visual_step(layout:VisualState,text:str,pos:u64,right:bool) -> u64 {
     let i=visual_at(layout,pos)
     let line=layout.lines[i]
+    if line.picture!=std.u64.MAX {
+        if right && pos<line.end {return line.end}
+        if !right && pos>line.start {return line.start}
+    }
     if right {
         for j in line.first..line.last {
             let part=layout.spans[j]
@@ -92,6 +100,7 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
     if op=="visualPlace" || op=="visualExtend" || op=="visualWord" {
         let line=s.visual.lines[std.num.min(a.index,s.visual.lines.len()-1)]
         let pos=visual_hit(s,win,line,a.target.to_f32())
+        s.visual.virtual_cell=line.cell
         if op=="visualWord" {
             s.d.sel=visual_word(s.visual,line,s.d.doc.text(),pos)
             s.dragging=false
@@ -106,6 +115,46 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
     let line=s.visual.lines[index]
     let extend=a.index!=0
     let selected=s.d.sel.anchor!=pos
+    if line.picture!=std.u64.MAX && !selected {
+        if (op=="back" && pos>line.start) || (op=="delete" && pos<line.end) {
+            s.d.sel=ui.doc.Selection {anchor:line.start,caret:line.end}
+            insert(mut s.d,"")
+            return true
+        }
+    }
+    if line.cell!=std.u64.MAX {
+        if op=="tab" {
+            let next=adjacent_cell(s.visual,index,extend)
+            s.visual.virtual_cell=s.visual.lines[next].cell
+            select_to(mut s.d,visual_begin(s.visual,s.visual.lines[next]),false)
+            return true
+        }
+        if op=="up" || op=="down" {
+            let x=visual_x(s,win,line,pos)
+            let y=if op=="up" {
+                if index>0 && s.visual.lines[index-1].cell==line.cell {line.y-1.0}
+                else {line.grid_y-1.0}
+            } else {
+                if index+1<s.visual.lines.len() && s.visual.lines[index+1].cell==line.cell {line.y+line.height+1.0}
+                else {line.grid_y+line.grid_h+1.0}
+            }
+            let next=visual_target(s,x,y)
+            s.visual.virtual_cell=s.visual.lines[next].cell
+            select_to(mut s.d,visual_hit(s,win,s.visual.lines[next],x),extend)
+            return true
+        }
+        if !selected || s.visual.lines[visual_at(s.visual,s.d.sel.anchor)].cell==line.cell {
+            if op=="back" || op=="delete" {
+                if !selected && table_delete(mut s,index,op=="back") {return true}
+            } else if op=="enter" || op=="insert" || op=="space" || op=="paste" {
+                let text=if op=="paste" {win.clipboard_read() ?? return true}
+                    else if op=="enter" {"\n"} else if op=="space" {" "} else {a.text.clone()}
+                if !selected {select_to(mut s.d,std.num.clamp(pos,visual_begin(s.visual,line),visual_end(s.visual,line)),false)}
+                insert_cell_text(mut s.d,line.missing,cell_text(text))
+                return true
+            }
+        }
+    }
     if op=="enter" && !selected {
         let next=visual_return(s.visual,line,pos)
         select_to(mut s.d,next,false)

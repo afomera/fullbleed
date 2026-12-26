@@ -1,0 +1,47 @@
+namespace fullbleed
+
+// Keep the Markdown parser's cell ranges, banding and alignment in both
+// displays. The last run in each cell owns its hidden source delimiter.
+priv fn table_row_index(cells:Vec<TableCell>,marker:u64) -> Option<u64> {
+    let lo=0u64
+    let hi=cells.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if cells[mid].first<=marker {lo=mid+1} else {hi=mid}
+    }
+    if lo<cells.len() && cells[lo].first==marker+1 && lo+cells[lo].columns<=cells.len() {return .Some(lo)}
+    .None
+}
+
+priv fn table_background(t:Theme,cell:TableCell) -> str {
+    if cell.tone=="hover" {t.hover.clone()} else if cell.tone=="code" {t.code.clone()} else {t.paper.clone()}
+}
+
+priv fn cell_pad(width:f32) -> f32 {
+    std.num.max(1.0f32,std.num.min(11.0f32,(width-18.0)*0.20))
+}
+
+priv fn preview_table_row(mut v:ui.View<Action>,p:Page,t:Theme,w:f32,first:u64,pictures:LinuxPictures) -> u64 {
+    let cell=p.layout.cells[first]
+    let count=cell.columns
+    let width=(w-1.0)/count.to_f32()
+    let pad=cell_pad(width)
+    let grid=v.style(ui.Style {bg:.Some(color(t.line))})
+    let bg=v.style(ui.Style {bg:.Some(color(table_background(t,cell)))})
+    v.col("table$first",ui.Box {}) {mut v =>
+        if cell.row==0 {v.rect("top",ui.Box {h:fixed(1.0),style:grid})}
+        v.row("row",ui.Box {style:bg,align:.Center}) {mut v =>
+            for i in first..first+count {
+                let c=p.layout.cells[i]
+                v.rect("line$i",ui.Box {w:fixed(1.0),h:.Fill,style:grid})
+                v.col("column$i",ui.Box {w:fixed(width-1.0),min_h:39.0,
+                    pad:ui.Insets {top:8.0,bottom:8.0,left:pad,right:pad}}) {mut v =>
+                    paragraph(mut v,p,t,c.first,c.end-1,std.num.max(1.0f32,width-pad*2.0-1.0),c.align,pictures)
+                }
+            }
+            v.rect("end",ui.Box {w:fixed(1.0),h:.Fill,style:grid})
+        }
+        v.rect("bottom",ui.Box {h:fixed(1.0),style:grid})
+    }
+    p.layout.cells[first+count-1].end
+}

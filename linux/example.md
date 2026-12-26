@@ -20,3 +20,13 @@ pub fn main() -> u8 {
     0
 }
 ```
+
+## Release checklist
+
+| Feature | Owner | Status | Cases |
+| :--- | :--- | :---: | ---: |
+| **Visual editing** | Ada | Ready | 12 |
+| `Blood` syntax | Jun | In review | 7 |
+| Images and attachments | Inés | Ready | 104 |
+
+![FullBleed launch artwork](../site/assets/launch-dark.webp)
