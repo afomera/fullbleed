@@ -50,7 +50,7 @@ priv struct Heading { level:u64, line:u64, title:str }
 // The Markdown parser owns table boundaries. Line numbers match editor events
 // (one-based, inclusive), including the hidden delimiter row.
 @derive(Copy)
-priv struct TableLines {first:u64,last:u64}
+priv struct TableLines {first:u64,last:u64,rtl:bool=false,first_run:u64=0,end_run:u64=0}
 
 priv fn word_count(s:str) -> u64 {
     let total:u64=0
@@ -117,14 +117,45 @@ priv fn separator_width(value:str) -> u64 {
     3+left+right
 }
 
-priv fn table_alignment(separator:str) -> str {
+priv fn first_strong_rtl(text:str) -> Option<bool> {
+    for c in text.chars() {
+        let dir=ui.tokens.bidi_class(c)
+        if dir==ui.tokens.BIDI_L {return .Some(false)}
+        if dir==ui.tokens.BIDI_R || dir==ui.tokens.BIDI_AL {return .Some(true)}
+    }
+    .None
+}
+
+// A table belongs to its introduction. Standalone tables take their
+// direction from the header. Never infer a new column order from a body row.
+priv fn table_rtl(lines:Vec<str>,header:u64) -> bool {
+    let i=header
+    while i>0 {
+        i-=1
+        let text=lines[i].trim()
+        if text.is_empty() {continue}
+        if text.contains("|") || !fence_mark(text).is_empty() {break}
+        let start=if task_marker(text) ?? false {6u64} else {0u64}
+        if first_strong_rtl(text[start..text.len()]) is .Some(rtl) {return rtl}
+        break
+    }
+    first_strong_rtl(lines[header]) ?? false
+}
+
+// Explicit Markdown alignment is physical. Bare separators follow the
+// column header, falling back to the table for blank or numeric headers.
+priv fn table_alignment(header:str,separator:str,rtl:bool) -> str {
     let columns=""
-    for cell in separator.split("|") {
-        let spec=cell.trim()
-        if spec.is_empty() {continue}
-        if !spec.ends_with(":") {columns.push("l")}
-        else if spec.starts_with(":") {columns.push("c")}
-        else {columns.push("r")}
+    let cells=pipe_cells(header)
+    for cell in pipe_cells(separator) {
+        let spec=separator[cell.start..cell.end]
+        if spec.ends_with(":") {columns.push(if spec.starts_with(":") {"c"} else {"r"})}
+        else if spec.starts_with(":") {columns.push("l")}
+        else {
+            let title=cells[columns.len()]
+            let right=first_strong_rtl(header[title.start..title.end]) ?? rtl
+            columns.push(if right {"r"} else {"l"})
+        }
     }
     move columns
 }

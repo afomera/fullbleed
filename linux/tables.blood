@@ -18,7 +18,8 @@ priv fn preview_table_row(mut v:ui.View<Action>,p:Page,t:Theme,w:f32,first:u64,d
     v.col("table$first",ui.Box {}) {mut v =>
         if cell.row==0 {v.rect("top",ui.Box {h:fixed(1.0),style:grid})}
         v.row("row",ui.Box {style:bg,align:.Center}) {mut v =>
-            for i in first..first+count {
+            for col in 0..count {
+                let i=first+physical_column(p.layout.cells[first+col])
                 let c=p.layout.cells[i]
                 v.rect("line$i",ui.Box {w:fixed(1.0),h:.Fill,style:grid})
                 v.col("column$i",ui.Box {w:fixed(width-1.0),min_h:39.0,

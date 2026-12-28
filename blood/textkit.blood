@@ -7,6 +7,7 @@ priv extern service Typesetter {
     fn center_alignment() -> u64 = "fullbleed_align_center"
     fn right_alignment() -> u64 = "fullbleed_align_right"
     @objc("capitalizedString") fn capitalized(text:Cocoa) -> Cocoa
+    @objc_class("FullBleedTable") fn bidi_tables() -> Cocoa
     @objc_class("NSTextTable") fn tables() -> Cocoa
     @objc_class("NSTextTableBlock") fn table_blocks() -> Cocoa
     @objc("initWithTable:startingRow:rowSpan:startingColumn:columnSpan:")
@@ -297,7 +298,7 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
     }
     let table=Cocoa {}
     for cell in p.layout.cells {
-        if cell.row==0 && cell.col==0 {table=temporary(Typesetter.tables())}
+        if cell.row==0 && cell.col==0 {table=temporary(if p.bidi {Typesetter.bidi_tables()} else {Typesetter.tables()})}
         let style=cell_style(table,cell,z)
         Typesetter.spacing(style,2.0*z)
         Typesetter.align(style,if cell.align=="c" {center_alignment} else if cell.align=="r" {right_alignment} else {0})
@@ -332,10 +333,12 @@ priv fn clamped_range(range:CocoaRange,length:u64) -> CocoaRange {
 // Keep TextKit in charge of shaping, caret affinity and selection.
 priv fn align_bidi(source:Cocoa,shown:Cocoa) needs {Typesetter,Canvas,Foundation} {
     let rtl="\\p{bc=R}\\p{bc=AL}"
-    let query="(?m)^[^\\r\\n\\p{bc=L}$rtl]*[$rtl]"
-    let pattern=Typesetter.pattern(Typesetter.regex(),ns(query),0,0) ?? return
     let key=Typesetter.keys().paragraph
     for target in [source,shown] {
+        // The x in a checked task is Markdown syntax, not the first letter.
+        let marker=if target.raw==source.raw {"(?: *[-+*] \\[[xX]\\] )?"} else {""}
+        let query="(?m)^$marker[^\\r\\n\\p{bc=L}$rtl]*[$rtl]"
+        let pattern=Typesetter.pattern(Typesetter.regex(),ns(query),0,0) ?? return
         let text=Canvas.string(target)
         let matches=Typesetter.matches(pattern,text,0,CocoaRange {length:Canvas.length(text)})
         for i in 0..Canvas.count(matches) {
@@ -345,9 +348,53 @@ priv fn align_bidi(source:Cocoa,shown:Cocoa) needs {Typesetter,Canvas,Foundation
             // Preserve explicit table alignment and centered figures.
             if Typesetter.alignment(old)!=4 {continue} // NSTextAlignmentNatural
             let style=Foundation.pool(Typesetter.mutable_copy(old))
-            Typesetter.direction(style,1) // NSWritingDirectionRightToLeft
+            Typesetter.direction(style,1)
             Typesetter.align(style,Typesetter.right_alignment())
             Typesetter.attribute(target,key,style,line)
+        }
+    }
+}
+
+// Keep the logical source and all UTF-16 edit positions unchanged. The
+// table controls the paragraph and pipe direction, each cell its own text.
+priv fn align_source_tables(s:Sheet,p:Page,spans:[u64]) needs {Typesetter,Canvas,Foundation} {
+    if p.tables.is_empty() {return}
+    let text=Canvas.string(s.source)
+    let keys=Typesetter.keys()
+    let styles:Vec<Cocoa> =[]
+    for mode in 0..4 {
+        styles.push(Typesetter.singleton(Typesetter.arrays(),Typesetter.number(Typesetter.numbers(),mode.to_i64())))
+    }
+    for table in p.tables {
+        let start=spans[table.first_run*4]
+        let last=table.end_run-1
+        let len=spans[last*4]+spans[last*4+1]-start
+        let range=CocoaRange {start,length:len}
+        let style=paragraph(true,s.zoom)
+        Typesetter.direction(style,if table.rtl {1} else {0})
+        Typesetter.align(style,if table.rtl {Typesetter.right_alignment()} else {0})
+        Typesetter.attribute(s.source,keys.paragraph,style,range)
+        let raw=cocoa_text(Typesetter.substring(text,range))
+        let offset=start
+        for line in raw.split("\n") {
+            let length=units(line)
+            if length==0 {offset+=1;continue}
+            // NSWritingDirectionOverride on delimiters, embedding on values.
+            Typesetter.attribute(s.source,keys.writing,styles[if table.rtl {3} else {2}],CocoaRange {start:offset,length})
+            let pos=offset
+            let prev=0u64
+            for part in pipe_cells(line) {
+                pos+=units(line[prev..part.start])
+                let value=line[part.start..part.end]
+                let n=units(value)
+                if n>0 {
+                    let rtl=first_strong_rtl(value) ?? false
+                    Typesetter.attribute(s.source,keys.writing,styles[if rtl {1} else {0}],CocoaRange {start:pos,length:n})
+                }
+                pos+=n
+                prev=part.end
+            }
+            offset+=length+1
         }
     }
 }
@@ -420,7 +467,10 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
         pos+=r.n
     }
     install_layout(s,p,cards,spans,attachments,header,draft,numbers)
-    if p.bidi {align_bidi(source,shown)}
+    if p.bidi {
+        align_bidi(source,shown)
+        align_source_tables(s,p,spans)
+    }
     Typesetter.end(source)
     Typesetter.cards(e.preview,cards)
     let first=if split && start>0 {Canvas.attribute(shown,Typesetter.keys().font,0,0) ?? Cocoa {}} else {Cocoa {}}

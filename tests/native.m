@@ -280,18 +280,46 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_RESIZE_TEST"))step=83;
     else switch(step){
         case 700:
-            original=@"## مَرحبا\n\nهذا **FullBleed** 123 هنا.\n\nEnglish שלום\n\n- שלום עולם";
+            original=@"## مَرحبا\n\nهذا **FullBleed** 123 هنا.\n\nEnglish שלום\n\n- שלום עולם\n- [x] اكتمل\n- [ ] مشروع\n\n| الميزة | الحالة | Version | عدد |\n| --- | :--- | :---: | ---: |\n| تلقائي **HTML** | يسار | وسط | ימין |\n| עורך Markdown | בבדיקה | 0.5.0 | 42 |\n| Editing | Done | 0.5.0 | 23 |";
             insertAt(NSMakeRange(0,s.length),original);break;
-        case 701:
+        case 701:{
             for(NSTextView *view in @[sourceText,pageText]){
-                for(NSString *word in @[@"مَرحبا",@"هذا",@"English",@"עולם"]){
+                for(NSString *word in @[@"مَرحبا",@"هذا",@"English",@"עולם",@"اكتمل",@"مشروع"]){
                     NSRange range=[view.string rangeOfString:word];
                     CHECK(range.location!=NSNotFound,"missing mixed-direction text");
                     NSParagraphStyle *style=[view.textStorage attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:nil];
                     CHECK((style.alignment==NSTextAlignmentRight)!=[word isEqual:@"English"],"paragraph alignment");
                 }
             }
+            for(NSTextView *view in @[sourceText,pageText]){
+                NSLayoutManager *layout=view.layoutManager;
+                [layout ensureLayoutForTextContainer:view.textContainer];
+                CGFloat edge=CGFLOAT_MAX;
+                for(NSString *word in @[@"Editing",@"Done",@"23"]){
+                    NSRange at=[view.string rangeOfString:word options:NSBackwardsSearch];
+                    CHECK(at.location!=NSNotFound,"missing Latin table entry");
+                    NSRange glyphs=[layout glyphRangeForCharacterRange:at actualCharacterRange:NULL];
+                    NSRect box=[layout boundingRectForGlyphRange:glyphs inTextContainer:view.textContainer];
+                    CHECK(NSMaxX(box)<=edge && NSWidth(box)>0,"Latin row reversed the RTL table");
+                    NSUInteger hit=[layout characterIndexForPoint:NSMakePoint(NSMidX(box),NSMidY(box)) inTextContainer:view.textContainer fractionOfDistanceBetweenInsertionPoints:NULL];
+                    CHECK(NSLocationInRange(hit,at),"table click mapped to the wrong cell");
+                    edge=NSMinX(box);
+                }
+            }
+            CGFloat previousLeft=CGFLOAT_MAX;
+            for(NSString *word in @[@"تلقائي",@"يسار",@"وسط",@"ימין"]){
+                NSRange range=[pageText.string rangeOfString:word];
+                CHECK(range.location!=NSNotFound,"missing table cell");
+                NSParagraphStyle *style=[pageText.textStorage attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:nil];
+                NSTextAlignment expected=[word isEqual:@"يسار"]?NSTextAlignmentLeft:[word isEqual:@"وسط"]?NSTextAlignmentCenter:NSTextAlignmentRight;
+                CHECK(style.alignment==expected && style.textBlocks.count==1,"table direction preserves cell and explicit alignment");
+                NSUInteger glyph=[pageText.layoutManager glyphIndexForCharacterAtIndex:range.location];
+                NSRect line=[pageText.layoutManager lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+                CHECK(NSMaxX(line)<=previousLeft && line.size.width>0,"mixed-script table columns overlap");
+                previousLeft=NSMinX(line);
+            }
             ACT(@"visual");break;
+        }
         case 702:
             [pageText insertText:@"Editor" replacementRange:[pageText.string rangeOfString:@"FullBleed"]];break;
         case 703:

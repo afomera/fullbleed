@@ -1,5 +1,76 @@
 namespace fullbleed
 
+test "Physical cursor crosses a final opposite-direction word and exits the line" {
+    provide {ui.WindowHost,SyntaxHost} {
+        for raw in ["Hello שלום","שלום Linux","مرحبا 123"] {
+            let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+            let s=Linux {d:draft("directions.md",raw.clone(),false),palette:move t,mode:"visual"}
+            let win=ui.Window.headless(.Light)
+            refresh(mut s,1000.0,500.0,false)
+            visual_refresh(mut s,win,1000.0,500.0,false)
+            let right=raw.starts_with("Hello")
+            let row=s.rows[0]
+            let parts=source_parts(s,row)
+            let line=s.visual.lines[0]
+            let spans=s.visual.spans[line.first..line.last]
+            let at=0u64
+            let seen=0u64
+            while at!=raw.len() {
+                let next=flow_step(parts,raw,at,right) ?? {assert false;return}
+                assert (flow_step(spans,raw,at,right) ?? 0)==next
+                assert (flow_step(parts,raw,next,!right) ?? std.u64.MAX)==at
+                assert (source_x(s,row,parts,next)>source_x(s,row,parts,at))==right
+                seen+=1
+                assert seen<=raw.len()
+                at=next
+            }
+            assert seen==units(raw)
+            let edge=if right {1200.0f32} else {0.0f32}
+            assert source_point(s,row,edge)==raw.len()
+            assert visual_hit(s,win,line,edge)==raw.len()
+        }
+    }
+}
+
+test "Task state does not switch paragraph direction and cells honor Markdown alignment" {
+    provide {ui.WindowHost,SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let raw="- [x] اكتمل\n- [ ] مشروع\n- [X] English שלום\n\nالتفاصيل\n\n| الاسم | Left | Center | Right |\n| --- | :--- | :---: | ---: |\n| تلقائي | يسار | وسط | ימין |\n| Editing | Done | 0.5 | 42 |"
+        let s=Linux {d:draft("table.md",raw.clone(),false),palette:move t,mode:"visual"}
+        let win=ui.Window.headless(.Light)
+        refresh(mut s,1000.0,500.0,false)
+        visual_refresh(mut s,win,1000.0,500.0,false)
+        for i in 0..3 {
+            assert (s.syntax.bidi.source.levels[s.rows[i].start]>=128)==(i<2)
+            assert s.visual.lines[i].rtl==(i<2)
+        }
+        for i in 6..10 {assert s.syntax.bidi.source.levels[s.rows[i].start]>=128}
+        let count=0u64
+        for line in s.visual.lines {
+            if line.cell<4 || line.cell>=8 {continue}
+            let col=line.cell-4
+            let delta=line.x-(25.0+(3u64-col).to_f32()*237.75)
+            let hit=visual_target(s,line.x+1.0,line.y+1.0)
+            assert s.visual.lines[hit].cell==line.cell
+            assert line.rtl
+            if col==1 {assert delta<20.0} else if col==2 {assert delta>60.0 && delta<140.0} else {assert delta>145.0}
+            count+=1
+        }
+        assert count==4 && s.d.doc.text()==raw
+        let start=raw.find("Editing") ?? 0
+        select_to(mut s.d,start,false)
+        let first=visual_at(s.visual,start)
+        assert cross_column(mut s,first,false,false)
+        assert s.d.sel.caret==(raw.find("Done") ?? 0)+4
+        let second=visual_at(s.visual,s.d.sel.caret)
+        assert cross_column(mut s,second,true,false)
+        assert s.d.sel.caret==start
+        let html=html_page(s.page,"table",s.palette,Map.new<u64,str>())
+        assert html.contains("<table dir=\"rtl\">")
+        assert html.contains("text-align:right\">تلقائي") && html.contains("text-align:left\">يسار")
+    }
+}
+
 test "Shaped preview wraps at spaces and keeps Arabic diacritics with their base" {
     let text="مَ ب ب"
     // Include an offset for the preceding styled run. Advances are per UTF-8 byte.

@@ -15,6 +15,7 @@ priv struct AttributeKeys {
     cursor:Cocoa
     attachment:Cocoa
     kern:Cocoa
+    writing:Cocoa
 }
 
 priv fn text_attrs(font:Cocoa,ink:Cocoa,background:Cocoa,style:Cocoa,tip:Cocoa,under:bool,strike:bool,script:i64) -> Cocoa needs {Typesetter} {
@@ -64,7 +65,7 @@ priv fn cell_style(table:Cocoa,cell:TableCell,z:f64) -> Cocoa needs {Typesetter,
         Typesetter.width(table,100.0,1)
     }
     let block=Foundation.pool(Typesetter.block(Foundation.alloc(Typesetter.table_blocks()),
-        table,cell.row.to_i64(),1,cell.col.to_i64(),1))
+        table,cell.row.to_i64(),1,physical_column(cell).to_i64(),1))
     let padding:i64=-1
     let border:i64=0
     Typesetter.layer(block,8.0*z,0,padding)

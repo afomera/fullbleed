@@ -39,10 +39,12 @@ priv fn selected_reading_html(p:Page,sel:ReadingSelection) -> str {
         let end=i
         i+=1
         let k=p.runs[first].kind
+        let rtl=false
         let next=""
         let line=""
         if (k=="table" || k=="row") && table_row_index(p.layout.cells,first) is .Some(cell) {
             next="table"
+            rtl=p.layout.cells[cell].rtl
             line=selected_row(p,cell,a,b)
         } else {
             if !p.runs[first].folded && (k=="quote" || k=="alert") {next="blockquote"}
@@ -72,7 +74,7 @@ priv fn selected_reading_html(p:Page,sel:ReadingSelection) -> str {
         }
         if next!=group || k=="table" {
             if !group.is_empty() {html.push("</$group>")}
-            if !next.is_empty() {html.push("<$next>")}
+            if !next.is_empty() {html.push(if rtl {"<table dir=\"rtl\">"} else {"<$next>"})}
             group=move next
         }
         html.push(line)

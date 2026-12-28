@@ -251,12 +251,16 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         select_to(mut s.d,next,extend)
     } else if op=="left" || op=="right" {
         if selected && !extend {
-            if !line.rtl {return false}
-            let edge=if op=="left" {std.num.max(pos,s.d.sel.anchor)} else {std.num.min(pos,s.d.sel.anchor)}
-            select_to(mut s.d,edge,false)
+            if !line.mixed {return false}
+            let anchor=s.d.sel.anchor
+            let after=if visual_at(s.visual,anchor)==index {
+                visual_x(s,win,line,pos)>visual_x(s,win,line,anchor)
+            } else {(pos>anchor)!=line.rtl}
+            select_to(mut s.d,if (op=="right")==after {pos} else {anchor},false)
             return true
         }
         let right=op=="right"
+        if line.cell!=std.u64.MAX && s.page.bidi && cross_column(mut s,index,right,extend) {return true}
         if line.mixed {
             if flow_step(s.visual.spans[line.first..line.last],s.d.doc.text(),pos,right) is .Some(hit) {
                 select_to(mut s.d,hit,extend)

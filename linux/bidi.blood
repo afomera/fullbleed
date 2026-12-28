@@ -99,14 +99,51 @@ priv fn shaped_advances(mut out:[f32],host:u64,text:view str,size:f32,face:u8) n
     }
 }
 
-priv fn resolve_lines(text:view str) -> DirectionMap needs {SyntaxHost} {
+// Resolve cells independently. Pipes and padding belong to the table,
+// even in an all-English body row or the Markdown delimiter line.
+priv fn table_levels(row:str,mut levels:[u8],rtl:bool) needs {SyntaxHost} {
+    for i in 0..row.len() {levels[i]=if rtl {129} else {0}}
+    for cell in pipe_cells(row) {
+        let value=row[cell.start..cell.end]
+        if value.is_empty() {continue}
+        for i in cell.start..cell.end {levels[i]=0}
+        if may_be_bidi(value) {
+            let _=SyntaxHost.levels(value,mut levels[cell.start..cell.end])
+        }
+        for i in cell.start..cell.end {
+            let level=levels[i]
+            // LTR cells inside RTL tables start at embedding level two.
+            let nested=if rtl && level<128 {std.num.min(127u8,level+2)} else {level%128}
+            levels[i]=if rtl {128+nested} else {nested}
+        }
+    }
+}
+
+priv fn resolve_lines(text:view str,source:bool,tables:Vec<TableLines>) -> DirectionMap needs {SyntaxHost} {
     let d=DirectionMap {levels:Vec.filled(text.len(),0),advances:Vec.filled(text.len(),0.0)}
+    let line=1u64
+    let table=0u64
     let start=0u64
     while start<text.len() {
         let end=text.find_from("\n",start) ?? text.len()
-        if may_be_bidi(text[start..end]) {
-            let _=SyntaxHost.levels(text[start..end],mut d.levels.slice_mut(start,end))
+        while table<tables.len() && tables[table].last<line {table+=1}
+        if table<tables.len() && tables[table].first<=line {
+            table_levels(text[start..end].clone(),mut d.levels.slice_mut(start,end),tables[table].rtl)
+        } else if may_be_bidi(text[start..end]) {
+            let a=start
+            while a<end && text.byte(a)==32 {a+=1}
+            // Treat a task marker as neutral without changing byte offsets
+            // or the actual text used for drawing, editing and copying.
+            if source && (task_marker(text[a..end]) ?? false) {
+                let neutral=text[start..a+3].clone()
+                neutral.push(" ")
+                neutral.push(text[a+4..end])
+                let _=SyntaxHost.levels(neutral,mut d.levels.slice_mut(start,end))
+            } else {
+                let _=SyntaxHost.levels(text[start..end],mut d.levels.slice_mut(start,end))
+            }
         }
+        line+=1
         start=end+1
     }
     move d
@@ -115,7 +152,7 @@ priv fn resolve_lines(text:view str) -> DirectionMap needs {SyntaxHost} {
 priv fn directions(s:Linux) -> Directions needs {SyntaxHost} {
     if !s.page.bidi {return Directions {}}
     let raw=s.d.doc.text()
-    let source=resolve_lines(raw)
+    let source=resolve_lines(raw,true,s.page.tables)
     source.advances=Vec.filled(raw.len(),-1.0)
     let shown=""
     let starts:Vec<u64> =[]
@@ -127,7 +164,7 @@ priv fn directions(s:Linux) -> Directions needs {SyntaxHost} {
         else {shown.push(reading_text(r))}
     }
     starts.push(shown.len())
-    let display=resolve_lines(shown)
+    let display=resolve_lines(shown,false,[])
     let visual=DirectionMap {levels:source.levels.clone(),advances:Vec.filled(raw.len(),0.0)}
     for i in 0..s.page.runs.len() {
         let r=s.page.runs[i]
@@ -254,10 +291,36 @@ priv fn nearest_part(parts:[VisualSpan],x:f32) -> VisualSpan {
         let delta=std.num.max(part.x-x,x-part.x-part.width)
         if delta<distance {distance=delta;best=part}
     }
+    if distance>=0.0 {
+        // Beyond a line's ink, clicks go to its logical start or end even
+        // when the final word runs in the opposite direction.
+        let rtl=parts[0].level>=128
+        let left=line_edge(parts,rtl)
+        if x<=left.x {return left}
+        let right=line_edge(parts,!rtl)
+        if x>=right.x {return right}
+    }
     best
 }
 
+// Model the paragraph boundary as a zero-width strong caret. For example,
+// the end of "Hello שלום" is at the far right, past the entire Hebrew run.
+priv fn line_edge(parts:[VisualSpan],end:bool) -> VisualSpan {
+    let edge=if end {parts[parts.len()-1]} else {parts[0]}
+    let pos=if end {edge.end} else {edge.start}
+    let rtl=parts[0].level>=128
+    let right=rtl!=end
+    // In RTL the logical start is on the right.
+    let x=if right {edge.x+edge.width} else {edge.x}
+    for part in parts {
+        x=if right {std.num.max(x,part.x+part.width)} else {std.num.min(x,part.x)}
+    }
+    VisualSpan {start:pos,end:pos,x,width:0.0,level:if rtl {129} else {0},size:edge.size,face:edge.face,run:edge.run}
+}
+
 priv fn caret_part(parts:[VisualSpan],pos:u64) -> VisualSpan {
+    if pos<=parts[0].start {return line_edge(parts,false)}
+    if pos>=parts[parts.len()-1].end {return line_edge(parts,true)}
     let best=parts[0]
     for part in parts {
         if pos<part.start {break}
@@ -331,10 +394,11 @@ priv fn visual_directions(mut layout:VisualState,s:Linux,win:ui.Window) needs {u
         line.last=layout.spans.len()
         if mixed {
             line.mixed=true
-            line.rtl=layout.spans[begin].level>=128 && !line.code && line.cell==std.u64.MAX
+            line.rtl=layout.spans[begin].level>=128 && !line.code
             let left=if line.rtl && (line.bullet || line.task!=std.u64.MAX) {24.0f32} else {line.x}
             let right=layout.width-28.0-(line.x-left)
-            position_parts(mut layout.spans.slice_mut(begin,line.last),left,right,line.rtl)
+            // Table layout already positioned this line inside its column.
+            position_parts(mut layout.spans.slice_mut(begin,line.last),left,right,line.rtl && line.cell==std.u64.MAX)
         }
         layout.lines[i]=line
     }
@@ -347,7 +411,12 @@ priv fn visual_marker(line:VisualLine,w:f32) -> f32 {
 // Walk physical insertion stops. At a boundary shared by two directions,
 // the lower level owns the strong caret (the same rule as caret_part).
 priv fn flow_step(parts:[VisualSpan],text:str,pos:u64,right:bool) -> Option<u64> {
+    if parts.is_empty() {return .None}
+    let start=parts[0].start
+    let end=parts[parts.len()-1].end
+    let reverse=parts[0].level>=128
     let points:Vec<u64> =[]
+    points.push(if reverse {end} else {start})
     for j in display_order(parts) {
         let part=parts[j]
         let rtl=part.level%2==1
@@ -355,7 +424,7 @@ priv fn flow_step(parts:[VisualSpan],text:str,pos:u64,right:bool) -> Option<u64>
         while true {
             let prior=at==part.start && j>0 && parts[j-1].end==at && parts[j-1].level%128<part.level%128
             let next=at==part.end && j+1<parts.len() && parts[j+1].start==at && parts[j+1].level%128<=part.level%128
-            if !prior && !next {points.push(at)}
+            if at!=start && at!=end && !prior && !next {points.push(at)}
             if rtl {
                 if at<=part.start {break}
                 at=std.num.max(part.start,text.prev_grapheme(at))
@@ -365,6 +434,7 @@ priv fn flow_step(parts:[VisualSpan],text:str,pos:u64,right:bool) -> Option<u64>
             }
         }
     }
+    points.push(if reverse {start} else {end})
     for j in 0..points.len() {
         if points[j]!=pos {continue}
         if right && j+1<points.len() {return .Some(points[j+1])}
@@ -380,17 +450,20 @@ priv fn source_motion(mut s:Linux,op:str,extend:bool) -> bool {
     let pos=s.d.sel.caret
     let index=row_at(s.rows,pos)
     let row=s.rows[index]
-    let parts=source_parts(s,row)
     if vertical {
         let distance=if op=="pageUp" || op=="pageDown" {s.page_rows} else {1u64}
         let up=op=="up" || op=="pageUp"
         if (up && distance>index) || (!up && distance+index>=s.rows.len()) {return false}
         let target=s.rows[if up {index-distance} else {index+distance}]
-        if s.d.preferred_x<0.0 {s.d.preferred_x=source_x(s,row,parts,pos)}
-        let hit=source_point(s,target,s.d.preferred_x)
+        if s.d.preferred_x<0.0 {
+            let visible=source_view_row(s,row)
+            s.d.preferred_x=source_x(s,visible,source_parts(s,visible),pos)
+        }
+        let hit=source_point(s,source_view_row(s,target),s.d.preferred_x)
         select_to(mut s.d,hit,extend)
         return true
     }
+    let parts=source_parts(s,row)
     if parts.is_empty() {return false}
     reset_column(mut s.d)
     let rtl=parts[0].level>=128
@@ -399,7 +472,11 @@ priv fn source_motion(mut s:Linux,op:str,extend:bool) -> bool {
         let forward=right!=(caret_part(parts,pos).level%2==1)
         navigate(mut s.d,s.rows,if forward {"wordRight"} else {"wordLeft"},extend,s.page_rows)
     } else if !extend && s.d.sel.anchor!=pos {
-        navigate(mut s.d,s.rows,if right!=rtl {"right"} else {"left"},false,s.page_rows)
+        let anchor=s.d.sel.anchor
+        let after=if row_at(s.rows,anchor)==index {
+            source_x(s,row,parts,pos)>source_x(s,row,parts,anchor)
+        } else {(pos>anchor)!=rtl}
+        select_to(mut s.d,if right==after {pos} else {anchor},false)
     } else if flow_step(parts,s.d.doc.text(),pos,right) is .Some(hit) {
         select_to(mut s.d,hit,extend)
     } else {navigate(mut s.d,s.rows,if right!=rtl {"right"} else {"left"},extend,s.page_rows)}

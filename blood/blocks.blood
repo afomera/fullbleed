@@ -20,6 +20,7 @@ priv struct TableCell {
     row:u64
     col:u64
     columns:u64
+    rtl:bool=false
     align:str
     tone:str
 }
@@ -115,7 +116,11 @@ priv fn code_block(mut layout:BlockLayout,first:u64,body:u64,fence:u64,run:Run) 
     layout.paragraphs.push(Paragraph {first:body,end:body+1,head:12,hanging:12,tail:12,numbered:gutter+14,centered:run.kind=="diagram"})
 }
 
-priv fn block_layout(mut runs:Vec<Run>) -> BlockLayout {
+priv fn physical_column(cell:TableCell) -> u64 {
+    if cell.rtl {cell.columns-1-cell.col} else {cell.col}
+}
+
+priv fn block_layout(mut runs:Vec<Run>,tables:Vec<TableLines>) -> BlockLayout {
     let layout=BlockLayout {}
     let quote=std.u64.MAX
     let header=std.u64.MAX
@@ -126,10 +131,16 @@ priv fn block_layout(mut runs:Vec<Run>) -> BlockLayout {
     let row:u64=0
     let col:u64=0
     let table=false
+    let table_index=0u64
+    let rtl=false
     let newline=false
     for i in 0..runs.len() {
         let start=position
         position+=runs[i].n
+        if runs[i].kind=="table" {
+            rtl=tables[table_index].rtl
+            table_index+=1
+        }
         if runs[i].folded {continue}
         if run_action(runs[i],i,start) is .Some(action) {layout.actions.push(move action)}
         let kind=runs[i].kind
@@ -152,7 +163,7 @@ priv fn block_layout(mut runs:Vec<Run>) -> BlockLayout {
         }
         if table && (kind=="cell" || kind=="break") {
             if col<alignment.len() {
-                layout.cells.push(TableCell {first:cell,end:i+1,row,col,columns:alignment.len(),
+                layout.cells.push(TableCell {first:cell,end:i+1,row,col,rtl,columns:alignment.len(),
                     align:alignment[col..col+1].clone(),tone:if row==0 {"hover"} else if row%2==1 {"paper"} else {"code"}})
             }
             col+=1

@@ -15,6 +15,25 @@ priv fn adjacent_cell(layout:VisualState,index:u64,reverse:bool) -> u64 {
     next
 }
 
+// At a cell boundary the grid decides which neighbor is on the left.
+// Within a value, arrow keys still follow that value's own writing direction.
+priv fn cross_column(mut s:Linux,index:u64,right:bool,extend:bool) -> bool {
+    let lines=s.visual.lines
+    let line=lines[index]
+    let pos=s.d.sel.caret
+    if right!=line.rtl {
+        if pos<visual_end(s.visual,line) || (index+1<lines.len() && lines[index+1].cell==line.cell) {return false}
+    } else if pos>visual_begin(s.visual,line) || (index>0 && lines[index-1].cell==line.cell) {return false}
+    let reverse=right==s.page.layout.cells[line.cell].rtl
+    let next=adjacent_cell(s.visual,index,reverse)
+    let target=lines[next]
+    if target.cell==line.cell || target.cell==std.u64.MAX {return false}
+    s.visual.virtual_cell=target.cell
+    let at=if right==target.rtl {visual_end(s.visual,target)} else {visual_begin(s.visual,target)}
+    select_to(mut s.d,at,extend)
+    true
+}
+
 // A missing cell gets real delimiters on the first edit, in the same
 // undo transaction. Clicking or tabbing through a short row is read-only.
 priv fn insert_cell_text(mut d:Draft,missing:u64,text:str) {

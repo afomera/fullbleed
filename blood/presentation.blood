@@ -60,11 +60,20 @@ test "folding preserves source positions and nested details across tab changes" 
     for run in expanded.runs {assert !run.folded}
 }
 
+test "Table direction follows the introduction, then the header, and stays fixed across rows" {
+    let p=document_page(Document {source:"| اسم | ID |\n| --- | --- |\n| Editing | 1 |\n\nEnglish\n\n| اسم | ID |\n| --- | --- |\n| نص | 2 |\n\n# שלום\n\n| Name | 123 |\n| --- | --- |\n| Editing | 3 |"})
+    assert p.tables.len()==3 && p.tables[0].rtl && !p.tables[1].rtl && p.tables[2].rtl
+    let cells=p.layout.cells
+    assert cells.len()==12 && physical_column(cells[2])==1 && cells[2].align=="r"
+    assert physical_column(cells[6])==0 && cells[6].align=="r"
+    assert physical_column(cells[10])==1 && cells[10].align=="l" && cells[11].align=="r"
+}
+
 test "presentation assigns footnotes, source tones and table alignment before layout" {
     let d=Document {source:"# Title\n\nSee [^n].\n[^n]: An answer\n\n> [!TIP]\n> [Hint](#title)"}
     let p=document_page(d)
     assert field_text(p.notes,"n")=="An answer"
-    assert table_alignment("| :--- | :---: | ---: | --- |")=="lcrl"
+    assert table_alignment("| A | B | C | D |","| :--- | :---: | ---: | --- |",false)=="lcrl"
     let links:u64=0
     for run in p.runs {
         if run.text=="Title" {assert run.sourceTone=="accent"}

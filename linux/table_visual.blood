@@ -23,7 +23,7 @@ priv fn visual_table_row(mut layout:VisualState,s:Linux,win:ui.Window,first:u64,
     for j in 0..count {
         let index=first+j
         let c=s.page.layout.cells[index]
-        let left=25.0+width*j.to_f32()+pad
+        let left=25.0+width*physical_column(c).to_f32()+pad
         let right=std.num.max(left+1.0,left+width-pad*2.0-1.0)
         if j>=ranges.len() {
             let blank=VisualLine {cell:index,start:end,end,missing:j-ranges.len()+1,
@@ -144,7 +144,8 @@ priv fn visual_target(s:Linux,x:f32,y:f32) -> u64 {
         if line.grid_y+line.grid_h<=y {best=i;continue}
         let cell=s.page.layout.cells[line.cell]
         let width=(s.visual.width-49.0)/cell.columns.to_f32()
-        if cell.col>0 && x<24.0+width*cell.col.to_f32() {break}
+        let offset=if cell.rtl {width*cell.columns.to_f32()-(x-24.0)} else {x-24.0}
+        if cell.col>0 && offset<width*cell.col.to_f32() {break}
         if i==0 || lines[i-1].cell!=line.cell || line.y<=y {best=i}
     }
     best

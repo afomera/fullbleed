@@ -38,7 +38,7 @@ Package {
             libs: ["fribidi","lzma","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
         }
     }}
-    deps: [Dep { name: "motion" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
+    deps: [Dep { name: "motion" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "ui.tokens" }, Dep { name: "yaml" }, Dep { name: "regex" }]
 }
 END
 cat > workspace.blood <<'END'

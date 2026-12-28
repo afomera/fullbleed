@@ -118,7 +118,8 @@ priv fn paragraph_tag(r:Run) -> str {
 }
 
 priv fn export_table(mut html:str,p:Page,first:u64,t:Theme,assets:Map<u64,str>) -> u64 {
-    html.push("<table>")
+    let header=table_row_index(p.layout.cells,first) ?? return first+1
+    html.push(if p.layout.cells[header].rtl {"<table dir=\"rtl\">"} else {"<table>"})
     let i=first
     while i<p.runs.len() && (i==first || p.runs[i].kind=="row") {
         let start=table_row_index(p.layout.cells,i) ?? {i+=1;break}

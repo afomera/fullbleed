@@ -21,7 +21,7 @@ Package {
             "availableTypeFromArray:", "dataForType:", "setData:forType:",
             "CGImageForProposedRect:context:hints:", "initWithCGImage:", "representationUsingType:properties:",
             "NSPropertyListSerialization", "NSRegularExpression", "NSSavePanel", "NSScreen",
-            "NSScrollView", "NSString", "NSTask", "NSTextAttachment", "NSTextField", "NSTextTable",
+            "NSScrollView", "NSString", "NSTask", "NSTextAttachment", "NSTextField", "NSTextTable", "FullBleedTable",
             "NSTextTableBlock", "NSTrackingArea", "NSURL", "NSURLSession",
             "NSURLSessionConfiguration", "NSUndoManager", "NSUserDefaults", "NSValue",
             "NSWorkspace", "NativeText", "OffscreenApplication", "URL",

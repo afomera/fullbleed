@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config" FULLBLEED_SOCKET="$tmp/agent.sock"
 mkdir -p "$XDG_CONFIG_HOME/fullbleed"
 echo '{"agent":"read","theme":"Light","remote_images":false}' > "$XDG_CONFIG_HOME/fullbleed/settings.json"
-printf 'مَرحبا **FullBleed** 42 هنا.\n\nHello שלום\n' > "$tmp/Mixed.md"
+printf 'مَرحبا **FullBleed** 42 هنا.\n\nHello שלום' > "$tmp/Mixed.md"
 xvfb-run -a -s '-screen 0 1320x880x24 -nolisten tcp' sh -eu <<'SESSION'
 app=.build/linux/fullbleed
 "$app" "$HOME/Mixed.md" > "$HOME/log" 2>&1 &
@@ -34,6 +34,16 @@ for mode in 1 4; do
     xdotool key ctrl+z
     sleep .4
     "$app" read | grep -Fq 'مَرحبا **FullBleed** 42 هنا.'
+    # End belongs to the LTR paragraph. Inside the Hebrew word, Right
+    # collapses the selection to its physical right (lower byte offset).
+    xdotool key --delay 140 ctrl+End Left shift+Left
+    copy_selection 'ל'
+    xdotool key --delay 140 Right x
+    sleep .3
+    "$app" read | grep -Fq 'Hello שxלום'
+    xdotool key ctrl+z
+    sleep .4
+    "$app" read | grep -Fq 'Hello שלום'
 done
 xdotool key ctrl+3
 sleep .8

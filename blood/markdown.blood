@@ -403,9 +403,10 @@ priv fn typeset_mode(s:str,generation:u64,editing:bool,compact:bool) -> Page {
             i=end
             table=false
         } else if row.contains("|") && i+1<lines.len() && table_header(row,lines[i+1]) {
-            let alignment=table_alignment(lines[i+1])
+            let rtl=p.bidi && table_rtl(lines,i)
+            let alignment=table_alignment(row,lines[i+1],rtl)
             columns=alignment.len()
-            p.tables.push(TableLines {first:i+1,last:i+2})
+            p.tables.push(TableLines {first:i+1,last:i+2,rtl,first_run:p.runs.len()})
             put(mut p,"","","table",alignment)
             i+=1
             row_text(mut p,row,lines[i],columns,i+1<lines.len())
@@ -424,6 +425,7 @@ priv fn typeset_mode(s:str,generation:u64,editing:bool,compact:bool) -> Page {
                 continue
             }
         }
+        if table {p.tables[p.tables.len()-1].end_run=p.runs.len()}
         if row.starts_with(">") && (i+1==lines.len() || !lines[i+1].starts_with(">")) {
             put(mut p,"","","quoteEnd","")
         }
@@ -546,7 +548,7 @@ priv fn build_page(source:str,generation:u64,editing:bool,disclosures:Vec<u64>,c
         }
     }
     p.notes=notes.finish()
-    p.layout=block_layout(mut p.runs)
+    p.layout=block_layout(mut p.runs,p.tables)
     p.length=offset
     move p
 }
