@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/text_linux.c
 +++ b/pkg/ui/linux/text_linux.c
-@@ -457,4 +457,22 @@
+@@ -432,4 +432,22 @@
  }
 
 +#include "bidi.h"
@@ -23,22 +23,18 @@
 +
  // Shapes 'len' bytes; a glyph 'f' lacks comes from the fallback face. Answers the glyph count
  // and, through width_px, their whole advance, and returns the glyphs in *out_glyphs.
-@@ -488,4 +506,12 @@
+@@ -463,10 +481,18 @@
          }
      }
 +    FbRaster raster_ctx = {t,f,fb,0};
 +    float w;
 +    uint32_t n;
 +    unsigned int count;
-+    if (fb_shape_line(s,len,t->buf,f->hb,fb ? fb->hb : NULL,&raster_ctx,fb_atlas_face,fb_atlas_emit,&w)) {
++    if (fb_shape_line(s,len,t->buf,f->hb,fb ? fb->hb : NULL,FT_IS_FIXED_WIDTH(f->ft),&raster_ctx,fb_atlas_face,fb_atlas_emit,&w)) {
 +        n = count = raster_ctx.count;
 +        goto cache_shape;
 +    }
-     hb_buffer_clear_contents(t->buf);
-     // HarfBuzz's UTF-8 entry points take int lengths; a run longer than int can hold is cut there.
-@@ -494,9 +520,9 @@
-     hb_buffer_guess_segment_properties(t->buf);
-     hb_shape(f->hb, t->buf, NULL, 0);
+     ui_hb_shape_utf8(f->hb, f->ft, t->buf, s, len);
 -    unsigned int count = 0;
 +    count = 0;
      const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
@@ -49,7 +45,7 @@
 +    w = 0.0f;
      for (uint32_t i = 0; i < n; i++) {
          Shaped g = {
-@@ -533,4 +559,5 @@
+@@ -517,4 +543,5 @@
          w += g.adv;
      }
 +cache_shape:
@@ -57,7 +53,7 @@
      if (cacheable && victim && count <= SHAPE_CACHE_MAX_GLYPHS && n == count) {
 --- a/pkg/ui/linux/wgpu_linux.c
 +++ b/pkg/ui/linux/wgpu_linux.c
-@@ -2507,9 +2507,31 @@
+@@ -2499,9 +2499,31 @@
  #endif
 
 +#include "bidi.h"
@@ -91,39 +87,38 @@
 +    float size_pt, uint32_t weight, const uint8_t *family, uint64_t family_len, float *advances
  ) {
      if (!t || !text || text_len == 0 || text_len > 1048576u || !isfinite(size_pt) || !(size_pt > 0.0f)) {
-@@ -2528,5 +2550,5 @@
+@@ -2520,5 +2542,5 @@
      uint64_t wh = 0uLL;
      uint32_t wslot = 0u;
 -    bool cacheable = !custom_family && text_len <= MEASURE_WIDTH_MAX_BYTES;
 +    bool cacheable = !advances && !custom_family && text_len <= MEASURE_WIDTH_MAX_BYTES;
 
      pthread_mutex_lock(&g_measure_mu);
-@@ -2588,4 +2610,12 @@
+@@ -2578,9 +2600,16 @@
      if (fb == f) fb = NULL;
 
 +    FbMeasure mctx = {f,fb,advances,sc};
 +    float width_px;
 +    double w_px = 0;
 +    if (fb_shape_line(text,(uint32_t)text_len,g_measure.buf,f->hb,fb ? fb->hb : NULL,
-+                      &mctx,fb_measure_face,advances ? fb_measure_emit : NULL,&width_px)) {
++                      FT_IS_FIXED_WIDTH(f->ft),&mctx,fb_measure_face,advances ? fb_measure_emit : NULL,&width_px)) {
 +        w_px = width_px;
 +        goto measured;
 +    }
-     hb_buffer_clear_contents(g_measure.buf);
-     hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
-@@ -2595,5 +2625,4 @@
+     ui_hb_shape_utf8(f->hb, f->ft, g_measure.buf, text, (uint32_t)text_len);
+     unsigned int count = 0;
      const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
      const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
 -    double w_px = 0.0;
      for (unsigned int i = 0; i < count; i++) {
-         if (info[i].codepoint == 0u && fb && fb->used) {
-@@ -2626,4 +2655,5 @@
+         uint32_t cl = info[i].cluster;
+@@ -2627,4 +2656,5 @@
          w_px += (double)pos[i].x_advance / 64.0;
      }
 +measured:;
      float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;
      if (cacheable) {
-@@ -2635,4 +2665,9 @@
+@@ -2636,4 +2666,9 @@
      pthread_mutex_unlock(&g_measure_mu);
      return out_pt;
 +}
@@ -135,7 +130,7 @@
 
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -2306,4 +2306,11 @@
+@@ -2623,4 +2623,11 @@
      );
  }
 +extern float fb_text_measure(UiText *,float,const uint8_t *,uint64_t,float,uint32_t,const uint8_t *,uint64_t,float *);

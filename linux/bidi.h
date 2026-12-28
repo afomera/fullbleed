@@ -35,7 +35,7 @@ static bool fb_mixed(const uint8_t *s, uint32_t len) {
 // A single run is homogeneous in embedding level, script and face.
 // Reorder these runs, never the bytes or the scalars inside a grapheme.
 static bool fb_shape_line(const uint8_t *s, uint32_t len, hb_buffer_t *buf,
-                          hb_font_t *primary, hb_font_t *fallback, void *ctx,
+                          hb_font_t *primary, hb_font_t *fallback, bool fixed, void *ctx,
                           FbLookup lookup, FbEmit emit, float *width) {
     if (len > 1048576 || !fb_mixed(s,len)) return false;
     FriBidiChar *chars = malloc(sizeof(*chars)*len);
@@ -89,18 +89,33 @@ static bool fb_shape_line(const uint8_t *s, uint32_t len, hb_buffer_t *buf,
         }
         hb_font_t *font = run.slot == 0 ? primary : run.slot == 1 ? fallback : lookup(ctx,run.slot);
         if (!font) { font = primary; run.slot = 0; }
+        // Match pkg/ui's fixed-width shaping and control handling on mixed
+        // lines, retaining required ligatures such as Arabic lam-alef.
+        static const hb_feature_t mono[] = {
+            {HB_TAG('l','i','g','a'),0,HB_FEATURE_GLOBAL_START,HB_FEATURE_GLOBAL_END},
+            {HB_TAG('c','l','i','g'),0,HB_FEATURE_GLOBAL_START,HB_FEATURE_GLOBAL_END},
+        };
         hb_buffer_clear_contents(buf);
+        hb_buffer_set_cluster_level(buf,HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
         hb_buffer_add_utf8(buf,(const char *)s,(int)len,items[a].offset,(int)(items[b].offset-items[a].offset));
         hb_buffer_set_direction(buf,run.level & 1 ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
         hb_buffer_set_script(buf,run.script);
         hb_buffer_guess_segment_properties(buf);
-        hb_shape(font,buf,NULL,0);
+        hb_shape(font,buf,fixed ? mono : NULL,fixed ? 2 : 0);
         unsigned count = 0;
         const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf,&count);
         const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(buf,NULL);
         for (unsigned j = 0; j < count; ++j) {
             FbGlyph g = {info[j].codepoint,info[j].cluster,run.slot,
                          pos[j].x_advance/64.f,pos[j].x_offset/64.f,pos[j].y_offset/64.f};
+            uint8_t ch = s[g.cluster];
+            if (ch == '\t' || ch == '\r' || ch == '\n') {
+                g.advance = 0;
+                if (ch == '\t' && hb_font_get_nominal_glyph(primary,' ',&g.glyph))
+                    g.advance = hb_font_get_glyph_h_advance(primary,g.glyph)/64.f;
+                if (!g.advance) continue;
+                g.slot = 0;
+            }
             if (emit) emit(ctx,g);
             *width += g.advance;
         }

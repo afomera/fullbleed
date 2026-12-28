@@ -1,7 +1,6 @@
 --- a/pkg/ui/linux/shaders.wgsl.inc
 +++ b/pkg/ui/linux/shaders.wgsl.inc
-@@ -785,8 +785,38 @@
-     } else if (clipped(m.clip, in.pt)) {
+@@ -808,6 +808,36 @@
          discard;
      }
 -    let c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0);
@@ -40,4 +39,3 @@
 +    let out_col = rgba * f16x4(m.tint) * clip_cov;
      if (out_col.a <= 0.0005) { discard; }
      return out_col;
- }

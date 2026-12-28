@@ -1,5 +1,15 @@
 namespace fullbleed
 
+test "Shaped preview wraps at spaces and keeps Arabic diacritics with their base" {
+    let text="مَ ب ب"
+    // Include an offset for the preceding styled run. Advances are per UTF-8 byte.
+    let d=DirectionMap {advances:[30.0,8.0,0.0,0.0,0.0,3.0,9.0,0.0,3.0,9.0,0.0]}
+    assert shaped_fragment(d,text,1,7.0,false)==0
+    assert shaped_fragment(d,text,1,7.0,true)=="مَ".len()
+    assert shaped_fragment(d,text,1,20.0,true)=="مَ ".len()
+    assert shaped_fragment(d,text,1,32.0,true)==text.len()
+}
+
 test "RTL paragraphs keep shaped graphemes together and store logical Markdown" {
     provide {ui.WindowHost,SyntaxHost} {
         let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}

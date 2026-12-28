@@ -26,6 +26,27 @@ priv fn fragment(mut v:ui.View<Action>,text:str,font:ui.Font,room:f32,empty:bool
     i
 }
 
+// Reuse the host's shaped clusters instead of queuing a width measurement
+// for every prefix. On long runs that exhausts the view's measurement cache
+// and can give the right-aligned row a different width than the text.
+priv fn shaped_fragment(d:DirectionMap,text:str,base:u64,room:f32,empty:bool) -> u64 {
+    let width=0.0f32
+    let i=0u64
+    let space=0u64
+    while i<text.len() {
+        let next=text.next_grapheme(i)
+        width+=advance_sum(d,base+i,base+next)
+        if width>room {
+            if space>0 {return space}
+            if !empty {return 0}
+            return if i==0 {next} else {i}
+        }
+        if text.byte(i)==32 {space=next}
+        i=next
+    }
+    i
+}
+
 priv fn checkbox(mut v:ui.View<Action>,t:Theme,checked:bool,index:u64,rtl:bool) {
     let box=v.style(ui.Style {border_w:1.5,radius:4.0,border:.Some(color(if checked {t.accent} else {t.muted})),
         bg:if checked {.Some(color(t.accent))} else {.None}})
@@ -171,14 +192,16 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
         let base=if mixed {d.starts[j]} else {0u64}
         let text=if k=="cell" {"    │    "}
             else if key {r.text.replace(" ","")} else {r.text.clone()}
+        let shaped=mixed && base+text.len()==d.starts[j+1] && may_be_bidi(text)
         let i:u64=0
         while i<text.len() {
             let stop=text.find_from("\n",i) ?? text.len()
             let pad:f32=if key {12.0} else {inline_inset(r)*2.0}
-            let n=fragment(mut v,text[i..stop],font,room-pad,part==0)
+            let n=if shaped {shaped_fragment(d,text[i..stop],base+i,room-pad,part==0)}
+                else {fragment(mut v,text[i..stop],font,room-pad,part==0)}
             if n>0 {
                 let span=text[i..i+n]
-                let width=v.measure_text(span,font)+pad
+                let width=(if shaped {advance_sum(d,base+i,base+i+n)} else {v.measure_text(span,font)})+pad
                 room-=width
                 if mixed {
                     let a=i
@@ -186,7 +209,7 @@ priv fn paragraph(mut v:ui.View<Action>,p:Page,t:Theme,start:u64,end:u64,w:f32,a
                         let b=level_end(d,text,a,i+n,base)
                         let level=level_at(d,base+a)
                         let gap=if a==i && b==i+n {pad} else {0.0f32}
-                        let extent=v.measure_text(directed(text[a..b],level),font)+gap
+                        let extent=(if shaped {advance_sum(d,base+a,base+b)} else {v.measure_text(directed(text[a..b],level),font)})+gap
                         pending.push(VisualSpan {run:j,start:a,end:b,x:0.0,width:extent,face,size,pad:gap,level})
                         a=b
                     }

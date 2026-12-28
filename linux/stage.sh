@@ -43,7 +43,7 @@ Package {
 END
 cat > workspace.blood <<'END'
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     members: ["pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/yaml","pkg/regex","pkg/ui/authority","pkg/ui/doc",
         "pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/ui","app"]
 }

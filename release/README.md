@@ -1,6 +1,6 @@
 # Signing and notarizing FullBleed
 
-Use the build prerequisites in the [main README](../README.md) on a Mac with a logged-in Finder session. Install `create-dmg` with Homebrew. The Makefile prefers the installed Blood 0.0.25 toolchain. Set `BLOOD` to an absolute path to override it.
+Use the build prerequisites in the [main README](../README.md) on a Mac with a logged-in Finder session. Install `create-dmg` with Homebrew. The Makefile prefers the installed Blood 0.0.26 toolchain. Set `BLOOD` to an absolute path to override it.
 
 ## One-time setup
 

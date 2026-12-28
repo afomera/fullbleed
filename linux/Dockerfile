@@ -7,10 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdbus-1-dev mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-inter \
     xvfb xauth xdotool x11-apps imagemagick && rm -rf /var/lib/apt/lists/*
 RUN set -eux; case "$TARGETARCH" in \
-    arm64) cpu=arm64; gpu=aarch64; blood_sha=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249; gpu_sha=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;; \
-    amd64) cpu=x86_64; gpu=x86_64; blood_sha=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84; gpu_sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;; \
+    arm64) cpu=arm64; gpu=aarch64; blood_sha=5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870; gpu_sha=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;; \
+    amd64) cpu=x86_64; gpu=x86_64; blood_sha=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6; gpu_sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;; \
     *) exit 1 ;; esac; \
-    curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-$cpu.tar.gz" -o /tmp/blood.tar.gz; \
+    curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-$cpu.tar.gz" -o /tmp/blood.tar.gz; \
     echo "$blood_sha  /tmp/blood.tar.gz" | sha256sum -c -; \
     mkdir /opt/blood; tar xzf /tmp/blood.tar.gz -C /opt/blood; \
     curl -fsSL --retry 3 "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-$gpu-release.zip" -o /tmp/wgpu.zip; \

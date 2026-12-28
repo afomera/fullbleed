@@ -25,7 +25,7 @@ Arabic and Hebrew paragraphs use the first strong character to choose direction.
 
 ## Build and run
 
-Install Blood 0.0.25, Git, Cargo and Python 3 with lzma support on the build host. The build generates grammar tables and packs the language icons. The editor, CLI and MCP server run from the same Blood executable.
+Install Blood 0.0.26, Git, Cargo and Python 3 with lzma support on the build host. The build generates grammar tables and packs the language icons. The editor, CLI and MCP server run from the same Blood executable.
 
 For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, FriBidi (`libfribidi-dev`), HarfBuzz, liblzma, GdkPixbuf, GLib/GIO, libcurl, ATK and its AT-SPI bridge. The build uses `wayland-scanner` and `wayland-protocols` to generate the text input, activation, viewporter and fractional scale bindings. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver.
 

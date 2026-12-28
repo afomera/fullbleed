@@ -71,9 +71,19 @@ priv fn chrome_weight(face:u8) -> f64 {
     if face==1 {0.23} else if face==2 {0.3} else if face==3 {0.4} else {0.0}
 }
 
+// pkg/ui 0.0.26 encodes TextRun and IconRun sizes in 1/64 points.
+priv fn chrome_points(size:u16) -> f64 {size.to_f64()/64.0}
+
+test "Mac chrome decodes native text and symbol sizes in points" {
+    let run=ui.engine.text_run(ui.Rect.zero(),ui.Rect.zero(),0,1,13.0,0,0,0,0,0,255)
+    let symbol=ui.engine.icon_run(ui.Rect.zero(),ui.Rect.zero(),0,1,15.5,0,0,0,0,0,255)
+    assert chrome_points(run.size_milli)==13.0
+    assert chrome_points(symbol.size_milli)==15.5
+}
+
 priv fn chrome_label(r:ui.engine.TextRun,bytes:[u8],z:f64) needs {Canvas,Typesetter,Foundation} {
     let rect=chrome_rect(r.rect)
-    let font=text_font(r.size_milli.to_f64()/16.0,chrome_weight(r.face),false,false)
+    let font=text_font(chrome_points(r.size_milli),chrome_weight(r.face),false,false)
     let attrs=text_attrs(font,chrome_rgba(r.rgba),Cocoa {},Cocoa {},Cocoa {},false,false,0)
     let start=r.byte_off.to_u64()
     let label=ns_bytes(bytes[start..start+r.byte_len.to_u64()])
@@ -88,7 +98,7 @@ priv fn chrome_icon(i:ui.engine.IconRun,bytes:[u8]) needs {Chrome,Typesetter,Can
     let start=i.byte_off.to_u64()
     let name=ns_bytes(bytes[start..start+i.byte_len.to_u64()])
     let base=Typesetter.symbol(Gallery.image_class(),name,name) ?? return
-    let cfg=Chrome.symbol(Typesetter.symbols(),i.size_milli.to_f64()/16.0,chrome_weight(i.weight))
+    let cfg=Chrome.symbol(Typesetter.symbols(),chrome_points(i.size_milli),chrome_weight(i.weight))
     let colors=Typesetter.singleton(Typesetter.arrays(),chrome_rgba(i.rgba))
     let symbol=Typesetter.configure(base,Chrome.apply(cfg,Typesetter.palette(Typesetter.symbols(),colors))) ?? base
     let size=Typesetter.size(symbol)

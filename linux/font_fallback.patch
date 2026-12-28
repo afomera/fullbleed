@@ -1,22 +1,27 @@
 --- a/pkg/ui/linux/text_linux.c
 +++ b/pkg/ui/linux/text_linux.c
-@@ -18,3 +18,3 @@
+@@ -17,5 +17,5 @@
+ #include <string.h>
  #include <strings.h>
 -#include <fontconfig/fontconfig.h>
 +#include "font_fallback.h"
+ #include "fc_linux.h"
  #include <ft2build.h>
-@@ -80,2 +80,3 @@
+@@ -81,4 +81,5 @@
      bool     fb;
+     bool     blank;
 +    uint16_t extra;
  } Shaped;
-@@ -278,3 +279,5 @@
+
+@@ -253,4 +254,6 @@
  }
--
-+
+
 +static SizedFont *font_at_px(UiText *t, uint32_t slot, uint32_t px_q4);
 +
  // Slot 'slot' at 'size_milli', made on first use and kept in a small LRU; a slot nobody filled
-@@ -284,11 +287,2 @@
+ // is the regular sans.
+@@ -258,17 +261,13 @@
+     // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
      if (!t || size_milli == 0u) return NULL;
 -    const FaceFile *ff;
 -    if (slot == FALLBACK_SLOT + 1 && t->cjk.set) {
@@ -27,8 +32,9 @@
 -        if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
 -        ff = &t->faces[slot];
 -    }
-     float pt = (float)size_milli / 16.0f;
-@@ -297,2 +291,7 @@
+     float pt = (float)size_milli / 64.0f;
+     if (pt < 6.0f) pt = 6.0f;
+     float q4 = roundf(pt * t->scale * 4.0f);
      uint32_t px_q4 = q4 < 24.0f ? 24u : (q4 > 65535.0f ? 65535u : (uint32_t)q4);
 +    return font_at_px(t, slot, px_q4);
 +}
@@ -36,7 +42,9 @@
 +static SizedFont *font_at_px(UiText *t, uint32_t slot, uint32_t px_q4) {
 +    if (slot < UI_FACE_SLOTS && !t->faces[slot].set) slot = 0;
      uint32_t key = (slot << 16) | px_q4;
-@@ -311,2 +310,10 @@
+     uint32_t free_ix = FONT_CACHE, cold = FONT_CACHE;
+@@ -285,4 +284,12 @@
+         }
      }
 +    FaceFile extra;
 +    const FaceFile *ff;
@@ -47,12 +55,16 @@
 +    else if (slot == FALLBACK_SLOT) ff = &t->fallback;
 +    else ff = &t->faces[slot];
      // Evicting a sized face leaves the atlas alone: a raster stays keyed by slot, size and glyph,
-@@ -354,3 +361,3 @@
+     // and the face made again for that key is the same face.
+@@ -328,5 +335,5 @@
+
  static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t subbin) {
 -    // slot and size 25 bits | glyph 24 | subpixel bin 2.
 +    // slot and size 32 bits | glyph 24 | subpixel bin 2.
      uint64_t key = ((uint64_t)f->key << 26) | ((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u);
-@@ -506,2 +513,20 @@
+     uint32_t home = (uint32_t)((key * 0x9E3779B97F4A7C15uLL) >> (64u - GLYPH_BITS));
+@@ -489,4 +496,22 @@
+             }
          }
 +        if (!g.gid) {
 +            uint32_t slot = fb_symbol_slot(ui_utf8_scalar_at(s, len, g.cluster));
@@ -73,25 +85,31 @@
 +            g.adv = cell;
 +        }
          t->shaped[i] = g;
-@@ -577,3 +602,9 @@
+         w += g.adv;
+@@ -560,5 +585,11 @@
+     for (uint32_t i = i0; i < i1; i++) {
          const Shaped *g = &shaped[i];
--        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
+-        if (!g->blank) emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
 +        SizedFont *face = g->fb ? fb : f;
 +        if (g->extra) {
 +            f->last_use = ++t->clock;
 +            if (fb) fb->last_use = ++t->clock;
 +            face = font_at_px(t, g->extra, f->key & 0xffffu);
 +        }
-+        if (face) emit_glyph(t, em, face, g->gid, pen + g->dx, base_px, g->dy);
++        if (!g->blank && face) emit_glyph(t, em, face, g->gid, pen + g->dx, base_px, g->dy);
          pen += g->adv;
+     }
 --- a/pkg/ui/linux/wgpu_linux.c
 +++ b/pkg/ui/linux/wgpu_linux.c
-@@ -2191,3 +2191,3 @@
+@@ -2238,5 +2238,5 @@
+ #include <stdlib.h>
  #include <strings.h>
 -#include <fontconfig/fontconfig.h>
 +#include "font_fallback.h"
+ #include "fc_linux.h"
  #include <ft2build.h>
-@@ -2567,4 +2567,24 @@
+@@ -2601,6 +2601,26 @@
+             FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
              if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
 -                w_px += (double)fb->ft->glyph->advance.x / 64.0;
 +                w_px += fb_advance(f->hb, FT_IS_FIXED_WIDTH(f->ft),
@@ -117,3 +135,4 @@
 +                    continue;
 +                }
              }
+         }
