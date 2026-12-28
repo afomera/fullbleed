@@ -1,7 +1,7 @@
 namespace fullbleed
 
 // The CLI, Settings and MCP must identify the same running binary.
-priv fn fullbleed_version() -> str {"0.5.0"}
+priv fn fullbleed_version() -> str {"0.6.0-beta.1"}
 
 priv fn field_schema(key:str) -> str {
     if key=="id" {return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":4294967295}"}

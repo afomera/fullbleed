@@ -4,7 +4,7 @@
 
 Run `uname -m`. Choose **x86_64** for Intel or AMD, or **arm64** for aarch64. Both packages target Debian 13 with X11 or Wayland and a Vulkan driver.
 
-- For desktop integration, download the matching `.deb` and run `sudo apt install ./FullBleed-0.5.0-linux-x86_64.deb` from your download folder. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed from your app menu.
+- For desktop integration on Debian, download the matching `.deb`. From your download folder, run `sudo apt install ./FullBleed-0.6.0-beta.1-linux-x86_64.deb` for Beta 1 on Intel or AMD. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed from your app menu.
 - On Fedora and other distributions, extract the matching `.tar.gz` and run `./install.sh` from the extracted directory without sudo. This installs the app in `~/.local/opt/fullbleed`, links the CLI in `~/.local/bin` if available, and adds the icon and desktop launchers to your user data directory. Run it again to upgrade. Open **Settings → General → Use FullBleed for Markdown** to make it your default editor. This requires `gio` (part of GLib).
 - To try FullBleed without installing it, extract the matching `.tar.gz`, open the extracted directory and run `./bin/fullbleed`. Keep `bin` and `lib` together. This archive includes wgpu-native. It still needs the system libraries below.
 
@@ -22,6 +22,8 @@ Install the Vulkan driver for your GPU. Mesa users can install `mesa-vulkan-driv
 Both packages include 64 px and 256 px desktop icons. The archive installer refreshes the desktop icon cache when either `gtk4-update-icon-cache` or `gtk-update-icon-cache` is available. If you see a generic icon after an upgrade, rerun `./install.sh` from the new archive.
 
 Arabic and Hebrew paragraphs use the first strong character to choose direction. Source, Visual and Preview keep English names and numbers in reading order. Install a font with coverage for the scripts you use, such as `fonts-dejavu-core` on Debian.
+
+Tables follow the direction of the preceding text. A standalone table uses its header. In a right-to-left table the first column stays on the right, even when a row is entirely in English. To set a column's alignment, use `:---` for left, `:---:` for center or `---:` for right.
 
 ## Build and run
 
