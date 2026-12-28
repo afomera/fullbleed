@@ -21,6 +21,7 @@ priv struct Run {
 }
 
 priv struct Page {
+    bidi:bool=false
     generation:u64
     runs:Vec<Run> = []
     headings:Vec<Heading> = []
@@ -332,8 +333,20 @@ priv fn join_prose(mut p:Page,first:u64,row:str) -> bool {
     true
 }
 
+// Cheap gate only. The platform Unicode engine resolves the actual direction,
+// including neutrals, numbers and inline punctuation.
+priv fn may_be_bidi(text:str) -> bool {
+    for c in text.chars() {
+        if (c>=0x590 && c<=0x8ff) || (c>=0x200e && c<=0x200f) ||
+            (c>=0x202a && c<=0x202e) || (c>=0x2066 && c<=0x2069) ||
+            (c>=0xfb1d && c<=0xfdff) || (c>=0xfe70 && c<=0xfeff) ||
+            (c>=0x10800 && c<=0x10fff) || (c>=0x1e800 && c<=0x1efff) {return true}
+    }
+    false
+}
+
 priv fn typeset_mode(s:str,generation:u64,editing:bool,compact:bool) -> Page {
-    let p=Page {generation}
+    let p=Page {generation,bidi:may_be_bidi(s)}
     let lines=s.split("\n")
     let i:u64=0
     if front_bounds(s,editing) is .Some(meta) {

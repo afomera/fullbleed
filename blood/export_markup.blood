@@ -107,9 +107,10 @@ priv fn code_markup(text:str,ranges:Vec<SyntaxRange>,t:Theme) -> str {
     move html
 }
 
-priv fn cell_markup(tag:str,cell:TableCell) -> str {
+priv fn cell_markup(tag:str,cell:TableCell,bidi:bool) -> str {
     let align=if cell.align=="c" {"center"} else if cell.align=="r" {"right"} else {"left"}
-    "<$tag style=\"text-align:$align\">"
+    let direction=if bidi {" dir=\"auto\""} else {""}
+    "<$tag$direction style=\"text-align:$align\">"
 }
 
 priv fn paragraph_tag(r:Run) -> str {
@@ -125,7 +126,7 @@ priv fn export_table(mut html:str,p:Page,first:u64,t:Theme,assets:Map<u64,str>) 
         html.push("<tr>")
         for j in start..start+p.layout.cells[start].columns {
             let cell=p.layout.cells[j]
-            html.push(cell_markup(tag,cell))
+            html.push(cell_markup(tag,cell,p.bidi))
             for a in cell.first..cell.end-1 {html.push(export_inline(p.runs[a],t,assets,a))}
             html.push("</$tag>")
             i=cell.end
@@ -181,7 +182,7 @@ priv fn html_page(p:Page,title:str,t:Theme,assets:Map<u64,str>) -> str {
         else {
             if tag.is_empty() {
                 tag=if k=="quote" || k=="alert" {"blockquote"} else {paragraph_tag(r)}
-                html.push("<$tag>")
+                html.push(if p.bidi {"<$tag dir=\"auto\">"} else {"<$tag>"})
             }
             html.push(export_inline(r,t,assets,i-1))
         }

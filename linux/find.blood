@@ -219,7 +219,7 @@ priv fn linux_find_action(mut s:Linux,a:Action) -> bool {
     true
 }
 
-priv fn find_marks(mut v:ui.View<Action>,s:Linux,t:Theme,r:Row,y:f32,i:u64) {
+priv fn find_marks(mut v:ui.View<Action>,s:Linux,t:Theme,r:Row,y:f32,i:u64,parts:[VisualSpan]) {
     let f=s.find.bar
     if !f.state.source {return}
     for hit in 0..f.length/f.stride {
@@ -227,9 +227,6 @@ priv fn find_marks(mut v:ui.View<Action>,s:Linux,t:Theme,r:Row,y:f32,i:u64) {
         if a>r.end {break}
         let b=a+f.spans[hit*f.stride+1]
         if b<r.start || (a!=b && b<=r.start) {continue}
-        let left=column(s.d.doc.text(),r,a)
-        let right=column(s.d.doc.text(),r,b)
-        fill(mut v,"hit$i-$hit",source_inset(s)+s.cell*left.to_f32(),y,std.num.max(2.0f32,s.cell*(right-left).to_f32()),22.0,
-            if a==b {t.accent} else {marked_bg(t)},3.0)
+        source_range(mut v,s,r,parts,a,b,y,"hit$i-$hit",if a==b {t.accent} else {marked_bg(t)})
     }
 }

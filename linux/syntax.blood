@@ -3,6 +3,8 @@ namespace fullbleed
 // Reuse the macOS Blood grammar engine and convert its UTF-16 spans once,
 // at document changes. Scrolling and resizing never invoke a grammar.
 priv extern service SyntaxHost {
+    fn levels(text:[u8],mut levels:[u8]) -> u64 = "fb_desktop_levels"
+    fn advances(host:u64,text:[u8],size:f32,face:u64,mut widths:[f32]) -> f32 = "fb_desktop_advances"
     fn syntax(tag:[u8],body:[u8]) -> u64 = "fb_syntax"
     fn read(raw:u64,mut target:[u8]) -> u64 = "fb_rx_read"
 }
@@ -16,6 +18,7 @@ priv struct SyntaxBlock {
 }
 
 priv struct LinuxSyntax {
+    bidi:Directions=Directions {}
     menu:LanguageMenu=LanguageMenu {}
     blocks:Vec<SyntaxBlock> = []
     rows:Vec<Vec<str>> = []

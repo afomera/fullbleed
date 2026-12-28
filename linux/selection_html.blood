@@ -9,7 +9,7 @@ priv fn selected_row(p:Page,first:u64,a:ReadingPoint,b:ReadingPoint) -> str {
         let cell=p.layout.cells[j]
         if cell.end<=a.run || cell.first>b.run {continue}
         let tag=if cell.row==0 {"th"} else {"td"}
-        row.push(cell_markup(tag,cell))
+        row.push(cell_markup(tag,cell,p.bidi))
         for i in cell.first..cell.end-1 {
             let value=selected_run(p,i,a,b)
             if !value.is_empty() {row.push(inline_markup(p.runs[i],value))}
@@ -65,7 +65,10 @@ priv fn selected_reading_html(p:Page,sel:ReadingSelection) -> str {
                 if r.size>16 {tag=paragraph_tag(r)}
                 line.push(inline_markup(r,value))
             }
-            if !tag.is_empty() && (!line.is_empty() || tag=="li") {line="<$tag>$line</$tag>"}
+            if !tag.is_empty() && (!line.is_empty() || tag=="li") {
+                let direction=if p.bidi {" dir=\"auto\""} else {""}
+                line="<$tag$direction>$line</$tag>"
+            }
         }
         if next!=group || k=="table" {
             if !group.is_empty() {html.push("</$group>")}

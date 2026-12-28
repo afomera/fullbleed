@@ -1,0 +1,44 @@
+namespace fullbleed
+
+test "RTL paragraphs keep shaped graphemes together and store logical Markdown" {
+    provide {ui.WindowHost,SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("rtl.md","مَرحبا **FullBleed** 42 هنا.\n\nEnglish שלום",false),palette:move t,mode:"write"}
+        let win=ui.Window.headless(.Light)
+        refresh(mut s,1000.0,500.0,false)
+        let text=s.d.doc.text().clone()
+        let parts=source_parts(s,s.rows[0])
+        assert parts.len()>=3 && parts[0].level==129
+        let name=text.find("FullBleed") ?? {assert false;return}
+        assert s.syntax.bidi.source.levels[name]==130
+        let right=source_x(s,s.rows[0],parts,0)
+        assert right>800.0 && source_point(s,s.rows[0],right)==0
+        assert source_x(s,s.rows[0],parts,4)<right
+        select_to(mut s.d,0,false)
+        assert source_motion(mut s,"left",true)
+        assert s.d.sel.caret=="مَ".len() && s.d.sel.anchor==0
+        assert source_motion(mut s,"right",false)
+        assert s.d.sel.caret==0
+        s.mode="visual"
+        visual_refresh(mut s,win,1000.0,500.0,false)
+        let first=s.visual.lines[0]
+        assert first.rtl && first.mixed
+        assert visual_hit(s,win,first,1000.0)==0
+        assert !s.visual.lines[s.visual.lines.len()-1].rtl
+        let selection=ReadingSelection {caret:ReadingPoint {run:s.page.runs.len()}}
+        let copied=selected_reading(s.page,selection)
+        assert copied.contains("مَرحبا FullBleed 42 هنا.") && copied.contains("English שלום")
+        assert !copied.contains("\u{200f}") && s.d.doc.text()==text
+        let assets=Map.new<u64,str>()
+        assert html_page(s.page,"rtl",s.palette,assets).contains("<p dir=\"auto\">")
+    }
+}
+
+test "No direction buffers for Latin documents" {
+    provide {SyntaxHost} {
+        let t=std.json.decode<Theme>(linux_theme()) ?? {assert false;return}
+        let s=Linux {d:draft("ltr.md","hello 42",false),palette:move t}
+        refresh(mut s,1000.0,500.0,false)
+        assert s.syntax.bidi.source.levels.is_empty() && s.syntax.bidi.shown.starts.is_empty()
+    }
+}

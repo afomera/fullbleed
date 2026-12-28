@@ -1,6 +1,7 @@
 namespace fullbleed
 
 priv struct Linux {
+    text_host:u64=0
     frame:WindowFrame=WindowFrame {}
     external_frame:WindowFrame=WindowFrame {}
     selection:ReadingSelection=ReadingSelection {}
@@ -90,6 +91,7 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
             i=std.num.min(i,s.d.doc.len())
         }
         refresh_syntax(mut s.syntax,s.page,s.d.doc,s.offsets)
+        s.syntax.bidi=directions(s)
         s.words=word_count(s.d.doc.text())
     }
     let body=w-panel_width(s,w)
@@ -238,7 +240,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {DesktopInput
     }
     else if op=="place" || op=="extend" || op=="sourceWord" {
         let r=source_view_row(s,s.rows[std.num.min(a.index,s.rows.len()-1)])
-        let pos=offset(s.d.doc.text(),r,a.target)
+        let pos=source_point(s,r,a.target.to_f32())
         if op=="sourceWord" {
             s.d.sel=editor_word(s.d.doc.text(),pos,0,s.d.doc.len())
             s.dragging=false
@@ -266,7 +268,7 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {DesktopInput
             if !copy_selection(win,s.d.doc.text()[start..end],html) {s.d.status="Clipboard unavailable"}
             else if op=="cut" {insert(mut s.d,"")}
         }
-    } else {navigate(mut s.d,s.rows,op,a.index!=0,s.page_rows)}
+    } else if !source_motion(mut s,op,a.index!=0) {navigate(mut s.d,s.rows,op,a.index!=0,s.page_rows)}
     if op=="write" || op=="visual" || op=="edit" || op=="flipEditor" || op=="split" || op=="read" {
         s.settings.prefs.initial=if s.mode=="visual" {"write"} else {s.mode.clone()}
         s.settings.prefs.editor=s.editor.clone()
@@ -336,6 +338,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
         tab_title(s,win)
     }
     s.tabs.switched=false
+    s.text_host=win.host_handle()
     let measured=win.measure_text("M",14.0,ui.FACE_REGULAR,"monospace")
     if measured>0.0 {s.cell=measured}
     // Keep the same cell advance for bold headings and the caret.

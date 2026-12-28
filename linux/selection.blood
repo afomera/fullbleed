@@ -48,19 +48,28 @@ priv fn selected_reading(p:Page,sel:ReadingSelection) -> str {
     move out
 }
 
-priv fn reading_highlight(mut v:ui.View<Action>,sel:ReadingSelection,t:Theme,run:u64,byte:u64,text:str,font:ui.Font,left:f32,h:f32) {
+priv fn reading_highlight(mut v:ui.View<Action>,sel:ReadingSelection,t:Theme,run:u64,byte:u64,text:str,font:ui.Font,d:DirectionMap,level:u8,left:f32,h:f32) {
     if !sel.focused {return}
     let (a,b)=ordered_reading(sel)
     if run<a.run || run>b.run {return}
     let start=if run==a.run {std.num.max(a.byte,byte)-byte} else {0}
     let end=if run==b.run {std.num.min(text.len(),std.num.max(b.byte,byte)-byte)} else {text.len()}
     if start>=end {return}
+    if level%2==1 {
+        let base=d.starts[run]+byte
+        if base+text.len()>d.starts[run+1] {return}
+        let part=VisualSpan {start:base,end:base+text.len(),level,x:left,width:v.measure_text(directed(text,level),font),size:0.0,face:0,run}
+        let x=flow_edge(d,part,base+end)
+        let width=flow_edge(d,part,base+start)-x
+        if width>0.0 {fill(mut v,"selection",x,0.0,width,h,t.selected,1.0)}
+        return
+    }
     let x=v.measure_text(text[0..start],font)
     let width=v.measure_text(text[0..end],font)-x
     if width>0.0 {fill(mut v,"selection",left+x,0.0,width,h,t.selected,1.0)}
 }
 
-priv fn reading_hit(p:Page,scene:ui.Scene<Action>,win:ui.Window,x:f32,y:f32) -> Option<ReadingPoint> needs {ui.WindowHost} {
+priv fn reading_hit(p:Page,d:DirectionMap,scene:ui.Scene<Action>,win:ui.Window,x:f32,y:f32) -> Option<ReadingPoint> needs {ui.WindowHost} {
     let best=1.0e30f32
     let candidate:Option<ui.TextFragment> =.None
     let local=0.0f32
@@ -81,6 +90,17 @@ priv fn reading_hit(p:Page,scene:ui.Scene<Action>,win:ui.Window,x:f32,y:f32) -> 
     if hit.run>=p.runs.len() {return .None}
     let text=reading_text(p.runs[hit.run])
     if hit.byte+hit.length>text.len() {return .None}
+    if hit.run<d.starts.len() && p.runs[hit.run].kind!="code" {
+        let base=d.starts[hit.run]
+        let start=base+hit.byte
+        let level=level_at(d,start)
+        if level%2==1 && start+hit.length<=d.advances.len() {
+            let value=directed(text[hit.byte..hit.byte+hit.length],level)
+            let width=v_measure(win,value,hit.size,hit.face)
+            let part=VisualSpan {level,start,end:start+hit.length,x:0.0,width,run:hit.run,face:hit.face,size:hit.size}
+            return .Some(ReadingPoint {run:hit.run,byte:flow_hit(d,text,part,local,base)-base})
+        }
+    }
     let off=visual_fit(win,text[hit.byte..hit.byte+hit.length],local,hit.size,hit.face,true)
     .Some(ReadingPoint {run:hit.run,byte:hit.byte+off})
 }
@@ -146,7 +166,7 @@ priv fn selection_action(mut s:Linux,a:Action,scene:ui.Scene<Action>,win:ui.Wind
     let down=a.op=="readingStart" || a.op=="readingExtend"
     if !down && !s.selection.dragging {return}
     s.selection.dragging=a.op!="readingEnd"
-    let point=reading_hit(s.page,scene,win,a.index.to_f32(),a.target.to_f32()) ?? return
+    let point=reading_hit(s.page,s.syntax.bidi.shown,scene,win,a.index.to_f32(),a.target.to_f32()) ?? return
     // Delay link activation until release so dragging a URL copies its label.
     if down {
         s.note=NoteTip {}

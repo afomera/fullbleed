@@ -5,6 +5,8 @@ namespace fullbleed
 // Mouse hits, selection and arrow motion all use these same slices.
 @derive(Copy)
 priv struct VisualSpan {
+    level:u8=0
+    pad:f32=0.0
     math_height:f32=0.0
     run:u64
     start:u64
@@ -17,6 +19,8 @@ priv struct VisualSpan {
 
 @derive(Copy)
 priv struct VisualLine {
+    rtl:bool=false
+    mixed:bool=false
     start:u64
     end:u64
     first:u64
@@ -295,6 +299,7 @@ priv fn visual_refresh(mut s:Linux,win:ui.Window,w:f32,h:f32,reveal:bool) needs 
             let end=s.d.doc.len()
             visual_break(mut layout,VisualLine {start:end,end,first:0,last:0,x:24.0,y:layout.total,height:24.0})
         }
+        visual_directions(mut layout,s,win)
         layout.total+=32.0
         s.visual=move layout
     }

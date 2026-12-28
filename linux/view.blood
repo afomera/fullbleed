@@ -19,7 +19,6 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
     let caret=row_at(s.rows,s.d.sel.caret)
     let a=std.num.min(s.d.sel.anchor,s.d.sel.caret)
     let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
-    let text=s.d.doc.text()
     let cell=s.cell
     let top=s.top
     let count=capacity(h)
@@ -33,17 +32,17 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
             let x=33.0-v.measure_text("${r.line}",ui.Font.sized(12.0,ui.FACE_MONO))
             label(mut v,"no$i","${r.line}",x,y,44.0,22.0,12.0,if active {t.accent} else {t.muted},ui.FACE_MONO)
         }
-        if s.tool=="find" {find_marks(mut v,s,t,r,y,i)}
+        let parts=source_parts(s,r)
+        if s.tool=="find" {find_marks(mut v,s,t,r,y,i,parts)}
         if a<b && a<=r.end && b>r.start && (r.start<r.end || s.d.source_left==0) {
-            let left=column(text,r,a)
-            let right=column(text,r,b)
-            fill(mut v,"sel$i",source_inset(s)+cell*left.to_f32(),y,std.num.max(3.0f32,cell*(right-left).to_f32()),22.0,t.selected,2.0)
+            source_range(mut v,s,r,parts,a,b,y,"sel$i",t.selected)
         }
-        source_spans(mut v,s,t,r,y,cell)
+        if parts.is_empty() {source_spans(mut v,s,t,r,y,cell)}
+        else {paint_source_parts(mut v,s,t,parts,y)}
         if active && !s.composition.text.is_empty() {
-            composition_mark(mut v,s.composition,t,source_inset(s)+cell*column(text,r,s.d.sel.caret).to_f32(),y,w)
+            composition_mark(mut v,s.composition,t,source_x(s,r,parts,s.d.sel.caret),y,w)
         } else if active && a==b && b>=r.start && b<=r.end && s.tool!="find" && s.tool!="open" && s.tool!="folder" && s.tool!="saveAs" && s.tool!="export" && s.tool!="print" && !s.syntax.menu.open && !s.menu.open {
-            fill(mut v,"cursor",source_inset(s)+cell*column(text,r,b).to_f32(),y+2.0,1.6,19.0,t.accent,0.8)
+            fill(mut v,"cursor",source_x(s,r,parts,b),y+2.0,1.6,19.0,t.accent,0.8)
         }
     }
     let wide=!s.settings.prefs.wrap && s.longest>s.cols
@@ -71,11 +70,11 @@ priv fn source(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
         if s.dragging && e.kind is .Move {return .Send(selection_drag(e.x,e.y,w,h))}
         if press {
             let row=std.num.min(s.rows.len()-1,top+(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64())
-            let col=(std.num.max(0.0f32,e.x-source_inset(s))/std.num.max(cell,1.0f32)+0.5).to_u64()
+            let x=std.num.max(0.0f32,e.x).to_u64()
             let op=if e.kind is .Down {button:.Left,clicks:3} {"sourceLine"}
                 else if e.kind is .Down {button:.Left,clicks:2} {"sourceWord"}
                 else if press && !e.mods.shift {"place"} else {"extend"}
-            return .Send(Action {op,index:row,target:col})
+            return .Send(Action {op,index:row,target:x})
         }
         .Pass
     })

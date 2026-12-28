@@ -51,6 +51,12 @@ priv extern service Typesetter {
     @objc("pointSize") fn font_size(font:Cocoa) -> f64
     @objc("capHeight") fn cap_height(font:Cocoa) -> f64
     @objc("setAccessibilityDescription:") fn describe(image:Cocoa,description:Cocoa)
+    @objc_class("NSRegularExpression") fn regex() -> Cocoa
+    @objc("regularExpressionWithPattern:options:error:") fn pattern(cls:Cocoa,query:Cocoa,flags:u64,error:u64) -> Option<Cocoa>
+    @objc("matchesInString:options:range:") fn matches(regex:Cocoa,text:Cocoa,flags:u64,move scope:CocoaRange) -> Cocoa
+    @objc("range") fn match_range(result:Cocoa) -> CocoaRange
+    @objc("alignment") fn alignment(style:Cocoa) -> u64
+    @objc("setBaseWritingDirection:") fn direction(style:Cocoa,direction:i64)
     @objc("setAlignment:") fn align(style:Cocoa,alignment:u64)
     @objc("setFirstLineHeadIndent:") fn head(style:Cocoa,indent:f64)
     @objc("setHeadIndent:") fn hanging(style:Cocoa,indent:f64)
@@ -321,6 +327,31 @@ priv fn clamped_range(range:CocoaRange,length:u64) -> CocoaRange {
     CocoaRange {start,length:std.num.min(length-start,range.length)}
 }
 
+// Match the first strong character on each line in the *actual* TextKit
+// string. Hidden Markdown, attachments and UTF-16 make the two ranges differ.
+// Keep TextKit in charge of shaping, caret affinity and selection.
+priv fn align_bidi(source:Cocoa,shown:Cocoa) needs {Typesetter,Canvas,Foundation} {
+    let rtl="\\p{bc=R}\\p{bc=AL}"
+    let query="(?m)^[^\\r\\n\\p{bc=L}$rtl]*[$rtl]"
+    let pattern=Typesetter.pattern(Typesetter.regex(),ns(query),0,0) ?? return
+    let key=Typesetter.keys().paragraph
+    for target in [source,shown] {
+        let text=Canvas.string(target)
+        let matches=Typesetter.matches(pattern,text,0,CocoaRange {length:Canvas.length(text)})
+        for i in 0..Canvas.count(matches) {
+            let match_range=Typesetter.match_range(Canvas.at(matches,i))
+            let line=Canvas.line(text,match_range)
+            let old=Canvas.attribute(target,key,match_range.start+match_range.length-1,0) ?? continue
+            // Preserve explicit table alignment and centered figures.
+            if Typesetter.alignment(old)!=4 {continue} // NSTextAlignmentNatural
+            let style=Foundation.pool(Typesetter.mutable_copy(old))
+            Typesetter.direction(style,1) // NSWritingDirectionRightToLeft
+            Typesetter.align(style,Typesetter.right_alignment())
+            Typesetter.attribute(target,key,style,line)
+        }
+    }
+}
+
 priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) needs {
         Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
         EditorHost, Pictures, std.sys.Fs
@@ -389,6 +420,7 @@ priv fn render_sheet(p:Page,theme:Theme,split:bool,numbers:bool,reveal:bool) nee
         pos+=r.n
     }
     install_layout(s,p,cards,spans,attachments,header,draft,numbers)
+    if p.bidi {align_bidi(source,shown)}
     Typesetter.end(source)
     Typesetter.cards(e.preview,cards)
     let first=if split && start>0 {Canvas.attribute(shown,Typesetter.keys().font,0,0) ?? Cocoa {}} else {Cocoa {}}

@@ -177,8 +177,7 @@ priv fn extend_at_edge(mut s:Linux,win:ui.Window,now:u64) needs {ui.WindowHost} 
             repeat=repeat || (dx<0.0 && s.d.source_left>0) || (dx>0.0 && s.d.source_left<max_left)
         }
         let row=std.num.min(s.rows.len()-1,s.top+std.num.min(count-1,(std.num.max(0.0f32,e.y-26.0)/22.0).to_u64()))
-        let col=(std.num.max(0.0f32,e.x-inset)/std.num.max(s.cell,1.0f32)+0.5).to_u64()
-        let caret=offset(s.d.doc.text(),source_view_row(s,s.rows[row]),col)
+        let caret=source_point(s,source_view_row(s,s.rows[row]),e.x)
         select_to(mut s.d,caret,true)
     }
     s.scroll.edge.last=if repeat {now} else {0}

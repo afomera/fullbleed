@@ -63,7 +63,7 @@ priv fn sync_panes(mut s:Linux,mut scene:ui.Scene<Action>,win:ui.Window,editor_h
             let offset=scene.scroll_of(id)
             let target=std.num.clamp(offset+elapsed.to_f32()*0.00000085*speed,0.0f32,extent)
             if target!=offset {requested=.Some(target)}
-            if reading_hit(s.page,scene,win,s.panes.drag_x,y) is .Some(hit) {
+            if reading_hit(s.page,s.syntax.bidi.shown,scene,win,s.panes.drag_x,y) is .Some(hit) {
                 if hit.run!=s.selection.caret.run || hit.byte!=s.selection.caret.byte {
                     s.selection.caret=hit
                     scene.invalidate()

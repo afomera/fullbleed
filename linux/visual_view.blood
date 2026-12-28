@@ -22,7 +22,7 @@ priv fn visual_control(s:Linux,i:u64,x:f32,y:f32,w:f32,active:u64,links:bool) ->
         }
         if x>w-104.0 && x<w-28.0 {return .Some(.Copy {run:std.num.min(line.language+2,s.page.runs.len()-1)})}
     }
-    if line.task!=std.u64.MAX && x>line.x-29.0 && x<line.x-6.0 {return .Some(.Task {run:line.task})}
+    if line.task!=std.u64.MAX && x>visual_marker(line,w)-3.0 && x<visual_marker(line,w)+20.0 {return .Some(.Task {run:line.task})}
     for j in line.first..line.last {
         let part=s.visual.spans[j]
         if x<part.x || x>part.x+part.width || part.run>=s.page.runs.len() {continue}
@@ -79,6 +79,7 @@ test "Linux Visual actions show a hand without intercepting editor clicks" {
 }
 
 priv fn visual_px(mut v:ui.View<Action>,s:Linux,part:VisualSpan,pos:u64) -> f32 {
+    if part.level%2==1 {return flow_edge(s.syntax.bidi.visual,part,pos)}
     if pos<=part.start {return part.x}
     if pos>=part.end {return part.x+part.width}
     part.x+v.measure_text(s.d.doc.text()[part.start..pos],ui.Font.sized(part.size,part.face))
@@ -90,6 +91,9 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
     let a=std.num.min(s.d.sel.anchor,s.d.sel.caret)
     let b=std.num.max(s.d.sel.anchor,s.d.sel.caret)
     let caret=line.x
+    if active && line.mixed {
+        caret=visual_px(mut v,s,caret_part(s.visual.spans[line.first..line.last],s.d.sel.caret),s.d.sel.caret)
+    }
     let focused=active || (a<b && b>line.start && a<line.end)
     if line.summary!=std.u64.MAX {
         v.stack("summary$i",at(24.0,y,w-48.0,29.0)) {mut v =>
@@ -157,12 +161,12 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
     }
     if line.task!=std.u64.MAX {
         let checked=s.page.runs[line.task].arg=="yes"
-        let x=line.x-26.0
+        let x=visual_marker(line,w)
         let top=y+(h-16.0)*0.5
         fill(mut v,"box$i",x,top,16.0,16.0,if checked {t.accent} else {t.muted},4.0)
         if checked {icon(mut v,"check$i","check",x,top,16.0,t.buttonText)}
         else {fill(mut v,"center$i",x+1.5,top+1.5,13.0,13.0,t.paper,3.0)}
-    } else if line.bullet {fill(mut v,"bullet$i",line.x-20.0,y+h*0.5-2.5,5.0,5.0,t.muted,2.5)}
+    } else if line.bullet {fill(mut v,"bullet$i",visual_marker(line,w)+6.0,y+h*0.5-2.5,5.0,5.0,t.muted,2.5)}
     for j in line.first..line.last {
         let part=s.visual.spans[j]
         let r=s.page.runs[part.run]
@@ -178,9 +182,9 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
         if a<b && b>part.start && a<part.end {
             let from=visual_px(mut v,s,part,a)
             let to=visual_px(mut v,s,part,b)
-            fill(mut v,"selected$j",from,y+1.0,to-from,h-2.0,t.selected,0.0)
+            fill(mut v,"selected$j",std.num.min(from,to),y+1.0,(to-from).abs(),h-2.0,t.selected,0.0)
         }
-        if active && s.d.sel.caret>=part.start {caret=visual_px(mut v,s,part,s.d.sel.caret)}
+        if active && !line.mixed && s.d.sel.caret>=part.start {caret=visual_px(mut v,s,part,s.d.sel.caret)}
         if part.math_height>0.0 {
             let size=ui.Size {w:part.width,h:part.math_height}
             v.stack("math$j",at(x,y+(h-size.h)*0.5,size.w,size.h)) {mut v =>
@@ -191,7 +195,9 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
         let st=v.style(ui.Style {font:ui.Font.sized(part.size,part.face),color:.Some(color(ink))})
         v.stack("span$j",at(x,y,part.width+6.0,h)) {mut v =>
             v.row("baseline",ui.Box {h:.Fill,align:.Center}) {mut v =>
-                v.text("text",s.d.doc.text()[part.start..part.end],st)
+                let text=s.d.doc.text()[part.start..part.end]
+                if part.level%2==1 {v.text("text",directed(text,part.level),st)}
+                else {v.text("text",text,st)}
             }
         }
         if r.strike {fill(mut v,"strike$j",x,y+h*0.52,part.width,1.25,t.muted,0.0)}

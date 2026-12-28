@@ -108,8 +108,8 @@ priv fn slash_anchor(s:Linux,w:f32,h:f32) -> ui.Rect {
     let row=row_at(s.rows,s.d.sel.caret)
     let line=source_view_row(s,s.rows[row])
     let slash=s.d.sel.caret-std.num.min(s.d.sel.caret,s.popup.query.len()+1)
-    let col=column(s.d.doc.text(),line,slash)
-    ui.Rect {x:x+source_inset(s)+s.cell*col.to_f32(),y:y+26.0+(row.to_f32()-s.top.to_f32())*22.0,w:0.0,h:22.0}
+    let anchor=source_x(s,line,source_parts(s,line),slash)
+    ui.Rect {x:x+anchor,y:y+26.0+(row.to_f32()-s.top.to_f32())*22.0,w:0.0,h:22.0}
 }
 
 priv fn slash_panel(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {

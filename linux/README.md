@@ -13,7 +13,7 @@ On Debian 13, install the archive's dependencies with
 ```sh
 sudo apt install liblzma5 libcurl4t64 libgdk-pixbuf-2.0-0 libglib2.0-0t64 \
   libatk-bridge2.0-0t64 libatk1.0-0t64 libwayland-client0 libxkbcommon0 libxcb1 \
-  libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 \
+  libxcb-randr0 libharfbuzz0b libfribidi0 libfontconfig1 libfreetype6 libvulkan1 \
   librsvg2-common webp-pixbuf-loader fonts-inter zenity weasyprint libgtk-4-1
 ```
 
@@ -21,11 +21,13 @@ Install the Vulkan driver for your GPU. Mesa users can install `mesa-vulkan-driv
 
 Both packages include 64 px and 256 px desktop icons. The archive installer refreshes the desktop icon cache when either `gtk4-update-icon-cache` or `gtk-update-icon-cache` is available. If you see a generic icon after an upgrade, rerun `./install.sh` from the new archive.
 
+Arabic and Hebrew paragraphs use the first strong character to choose direction. Source, Visual and Preview keep English names and numbers in reading order. Install a font with coverage for the scripts you use, such as `fonts-dejavu-core` on Debian.
+
 ## Build and run
 
 Install Blood 0.0.25, Git, Cargo and Python 3 with lzma support on the build host. The build generates grammar tables and packs the language icons. The editor, CLI and MCP server run from the same Blood executable.
 
-For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, liblzma, GdkPixbuf, GLib/GIO, libcurl, ATK and its AT-SPI bridge. The build uses `wayland-scanner` and `wayland-protocols` to generate the text input, activation, viewporter and fractional scale bindings. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver.
+For a native Linux build, install the development packages listed in the [Dockerfile](Dockerfile), including pkg-config, FriBidi (`libfribidi-dev`), HarfBuzz, liblzma, GdkPixbuf, GLib/GIO, libcurl, ATK and its AT-SPI bridge. The build uses `wayland-scanner` and `wayland-protocols` to generate the text input, activation, viewporter and fractional scale bindings. The display backend needs wgpu-native 29.0.1.1 with its headers under `/usr/local/include/webgpu`, its shared library under `/usr/local/lib`, and a Vulkan driver.
 
 On Debian, install `librsvg2-common` and `webp-pixbuf-loader` for diagrams, equations and WebP images, `libglib2.0-bin` for desktop links and file associations, and `fonts-noto-cjk` for Chinese, Japanese and Korean glyphs. PDF export and printing require WeasyPrint. The native print dialog also requires GTK 4.14 or newer. Run these commands from the repository root.
 

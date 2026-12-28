@@ -204,6 +204,9 @@ def run():
                         if os.getenv('FULLBLEED_PROPERTIES_TEST'):
                             print('PASS — nested properties, disclosure, slash aliases, Visual editing and undo')
                             return
+                        if os.getenv('FULLBLEED_RTL_TEST'):
+                            print('PASS — mixed-direction paragraphs, Visual edit and undo')
+                            return
                         if os.getenv('FULLBLEED_TABLE_TEST'):
                             print('PASS — native table breaks, manual and automatic formatting, selections and undo')
                             return

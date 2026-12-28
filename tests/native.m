@@ -266,6 +266,7 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
     else if(!step && getenv("FULLBLEED_CALLOUT_TEST")){ACT(@"newTab");step=61;}
     else if(!step && getenv("FULLBLEED_TABLE_TEST"))step=359;
+    else if(!step && getenv("FULLBLEED_RTL_TEST")){ACT(@"split");step=699;}
     else if(!step && getenv("FULLBLEED_PROPERTIES_TEST")){ACT(@"visual");ACT(@"properties");step=378;}
     else if(!step && getenv("FULLBLEED_RENDER_TEST"))step=136;
     else if(!step && getenv("FULLBLEED_IMAGE_TEST"))step=239;
@@ -278,6 +279,27 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_SIDEBAR_TEST"))step=94;
     else if(!step && getenv("FULLBLEED_RESIZE_TEST"))step=83;
     else switch(step){
+        case 700:
+            original=@"## مَرحبا\n\nهذا **FullBleed** 123 هنا.\n\nEnglish שלום\n\n- שלום עולם";
+            insertAt(NSMakeRange(0,s.length),original);break;
+        case 701:
+            for(NSTextView *view in @[sourceText,pageText]){
+                for(NSString *word in @[@"مَرحبا",@"هذا",@"English",@"עולם"]){
+                    NSRange range=[view.string rangeOfString:word];
+                    CHECK(range.location!=NSNotFound,"missing mixed-direction text");
+                    NSParagraphStyle *style=[view.textStorage attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:nil];
+                    CHECK((style.alignment==NSTextAlignmentRight)!=[word isEqual:@"English"],"paragraph alignment");
+                }
+            }
+            ACT(@"visual");break;
+        case 702:
+            [pageText insertText:@"Editor" replacementRange:[pageText.string rangeOfString:@"FullBleed"]];break;
+        case 703:
+            CHECK([s isEqual:[original stringByReplacingOccurrencesOfString:@"FullBleed" withString:@"Editor"]],"RTL edit keeps Markdown");
+            ACT(@"undo");break;
+        case 704:
+            CHECK([s isEqual:original],"RTL edit undo");
+            fprintf(stderr,"TEST PASS\n");return;
         case 600:
             original=@"---\ntitle: note\n---\n\n# Clipboard\n\n🩸 Replace\n\n~~~txt\nliteral\n~~~\n\n| Notes |\n| --- |\n| cell |\n\nPicture";
             insertAt(NSMakeRange(0,s.length),original);break;

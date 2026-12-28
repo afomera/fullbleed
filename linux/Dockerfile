@@ -3,7 +3,7 @@ FROM debian:trixie-slim
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl unzip git make clang lld libc6-dev libwayland-dev libxkbcommon-dev \
-    libxcb1-dev libxcb-randr0-dev libfontconfig-dev libharfbuzz-dev libfreetype-dev \
+    libxcb1-dev libxcb-randr0-dev libfontconfig-dev libharfbuzz-dev libfribidi-dev libfreetype-dev \
     libdbus-1-dev mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-inter \
     xvfb xauth xdotool x11-apps imagemagick && rm -rf /var/lib/apt/lists/*
 RUN set -eux; case "$TARGETARCH" in \

@@ -14,7 +14,7 @@ cmp blood/package.lock "$root/fetch/package.lock"
 
 rm -f "$workspace"/app/*.blood
 cp "$@" linux/*.blood "$workspace/app/"
-cp linux/images.c linux/appearance.c linux/print.c linux/accessibility.c linux/x11_ime.c "$workspace/app/"
+cp linux/bidi.c linux/images.c linux/appearance.c linux/print.c linux/accessibility.c linux/x11_ime.c "$workspace/app/"
 cp blood/generated/syntax/rules.h blood/generated/syntax/tables.c "$workspace/app/"
 sh linux/palette.sh > "$workspace/app/palette.blood"
 python3 linux/badges.py > "$workspace/app/badge_art.blood"
@@ -33,9 +33,9 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["fb_rx_*", "fb_syntax", "fb_picture_*", "fb_desktop_*", "unsetenv"]
         linux: Link {
-            c_sources: ["tables.c","images.c","appearance.c","print.c","accessibility.c","x11_ime.c"]
+            c_sources: ["tables.c","bidi.c","images.c","appearance.c","print.c","accessibility.c","x11_ime.c"]
             c_flags: [$includes]
-            libs: ["lzma","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
+            libs: ["fribidi","lzma","gdk_pixbuf-2.0","gobject-2.0","glib-2.0","gio-2.0","dl","atk-bridge-2.0","atk-1.0"]
         }
     }}
     deps: [Dep { name: "motion" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.doc" }, Dep { name: "yaml" }, Dep { name: "regex" }]
@@ -57,6 +57,7 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
    ! cmp -s ../../../linux/fractional.patch staged.fractional ||
    ! cmp -s ../../../linux/image_filter.patch staged.filter ||
    ! cmp -s ../../../linux/wheel.patch staged.wheel ||
+   ! cmp -s ../../../linux/bidi.patch staged.bidi ||
    ! cmp -s ../../../linux/font_fallback.patch staged.fonts ||
    ! cmp -s ../../../linux/text_fragment.patch staged.fragment ||
    ! cmp -s ../../../linux/clipboard.patch staged.clipboard ||
@@ -90,6 +91,8 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     (cd ../../.. && git apply --directory=.build/linux/native linux/font_fallback.patch)
     (cd ../../.. && git apply --directory=.build/linux/native linux/fractional.patch)
     (cd ../../.. && git apply --directory=.build/linux/native linux/image_filter.patch linux/wheel.patch)
+    (cd ../../.. && git apply --directory=.build/linux/native linux/bidi.patch)
+    cp ../../../linux/bidi.patch staged.bidi
     cp ../../../linux/image_filter.patch staged.filter
     cp ../../../linux/wheel.patch staged.wheel
     cp ../../../linux/fractional.patch staged.fractional
@@ -101,5 +104,5 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
 fi
-cp ../../../linux/font_fallback.h ../../../linux/paste.h ../../../linux/surrounding.h pkg/ui/linux/
+cp ../../../linux/bidi.h ../../../linux/font_fallback.h ../../../linux/paste.h ../../../linux/surrounding.h pkg/ui/linux/
 sh ../../../linux/ime.sh

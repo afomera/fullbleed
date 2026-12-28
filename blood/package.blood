@@ -114,7 +114,7 @@ Package {
             "scrollToPoint:", "scrollerStyle", "sel_registerName", "selectedRange", "sendEvent:",
             "separatorItem", "sessionWithConfiguration:delegate:delegateQueue:", "set",
             "setAccessibilityDescription:", "setAccessoryView:", "setActionTracking:",
-            "setAlignment:", "setAllowsMagnification:", "setAllowsNonContiguousLayout:", "setAllowsUndo:", "setAlternate:",
+            "matchesInString:options:range:", "range", "alignment", "setBaseWritingDirection:", "setAlignment:", "setAllowsMagnification:", "setAllowsNonContiguousLayout:", "setAllowsUndo:", "setAlternate:",
             "setBackgroundLayoutEnabled:",
             "setAppearance:", "setAttributedString:", "setAttributes:range:",
             "setAutohidesScrollers:", "setAutomaticDashSubstitutionEnabled:",

@@ -1,0 +1,407 @@
+namespace fullbleed
+
+// Coordinates stay in logical UTF-8 order. The high bit of a level records
+// the paragraph base direction, even on lines that wrap inside an LTR name.
+priv struct DirectionMap {
+    starts:Vec<u64> =[]
+    levels:Vec<u8> =[]
+    advances:Vec<f32> =[]
+}
+
+priv struct Directions {
+    source:DirectionMap=DirectionMap {}
+    shown:DirectionMap=DirectionMap {}
+    visual:DirectionMap=DirectionMap {}
+}
+
+priv fn level_at(d:DirectionMap,i:u64) -> u8 {
+    if i<d.levels.len() {d.levels[i]} else {0}
+}
+
+priv fn level_end(d:DirectionMap,text:str,a:u64,b:u64,base:u64) -> u64 {
+    if d.levels.is_empty() || a>=b {return b}
+    let level=level_at(d,base+a)
+    let i=text.next_grapheme(a)
+    while i<b && level_at(d,base+i)==level {i=text.next_grapheme(i)}
+    std.num.min(i,b)
+}
+
+// Unicode L2 on indices only. A run may have multiple styles, and an LTR
+// phrase in RTL prose may contain several independently colored spans.
+priv fn display_order(parts:[VisualSpan]) -> Vec<u64> {
+    let order:Vec<u64> =[]
+    let high=0u8
+    for i in 0..parts.len() {
+        order.push(i)
+        high=std.num.max(high,parts[i].level%128)
+    }
+    while high>0 {
+        let i=0u64
+        while i<parts.len() {
+            if parts[order[i]].level%128<high {i+=1;continue}
+            let a=i
+            while i<parts.len() && parts[order[i]].level%128>=high {i+=1}
+            let b=i
+            while a+1<b {
+                b-=1
+                let saved=order[a]
+                order[a]=order[b]
+                order[b]=saved
+                a+=1
+            }
+        }
+        high-=1
+    }
+    move order
+}
+
+priv fn position_parts(mut parts:[VisualSpan],left:f32,right:f32,rtl:bool) {
+    let order=display_order(parts)
+    let x=left
+    if rtl {
+        x=right
+        for part in parts {x-=part.width+2.0*part.pad}
+        x=std.num.max(x,left)
+    }
+    for i in order {
+        parts[i].x=x+parts[i].pad
+        x+=parts[i].width+2.0*parts[i].pad
+    }
+}
+
+// Measure the whole joining run. A prefix shapes the last letter differently.
+// Divide ligatures over their graphemes, never over combining marks.
+priv fn shaped_advances(mut out:[f32],host:u64,text:view str,size:f32,face:u8) needs {SyntaxHost} {
+    if text.is_empty() {return}
+    if !may_be_bidi(text) {
+        // A neutral-only span can inherit RTL from adjacent styled text.
+        // Leave the fixed-cell sentinel alone in the source map.
+        if out[0]>=0.0 {
+            let i=0u64
+            while i<text.len() {out[i]=1.0;i=text.next_grapheme(i)}
+        }
+        return
+    }
+    for j in 0..out.len() {out[j]=-1.0}
+    let width=if host==0 {0.0f32} else {SyntaxHost.advances(host,text,size,face.to_u64(),mut out)}
+    let i=0u64
+    while i<text.len() {
+        let end=text.next_grapheme(i)
+        let count=1u64
+        while width>0.0 && end<text.len() && out[end]<0.0 {
+            count+=1
+            end=text.next_grapheme(end)
+        }
+        let total=0.0f32
+        for j in i..end {total+=std.num.max(0.0f32,out[j]);out[j]=0.0}
+        let step=if width>0.0 {total/count.to_f32()} else {size*0.56}
+        while i<end {out[i]=step;i=text.next_grapheme(i)}
+    }
+}
+
+priv fn resolve_lines(text:view str) -> DirectionMap needs {SyntaxHost} {
+    let d=DirectionMap {levels:Vec.filled(text.len(),0),advances:Vec.filled(text.len(),0.0)}
+    let start=0u64
+    while start<text.len() {
+        let end=text.find_from("\n",start) ?? text.len()
+        if may_be_bidi(text[start..end]) {
+            let _=SyntaxHost.levels(text[start..end],mut d.levels.slice_mut(start,end))
+        }
+        start=end+1
+    }
+    move d
+}
+
+priv fn directions(s:Linux) -> Directions needs {SyntaxHost} {
+    if !s.page.bidi {return Directions {}}
+    let raw=s.d.doc.text()
+    let source=resolve_lines(raw)
+    source.advances=Vec.filled(raw.len(),-1.0)
+    let shown=""
+    let starts:Vec<u64> =[]
+    for r in s.page.runs {
+        starts.push(shown.len())
+        if r.folded || r.kind=="hide" || r.kind=="comment" || r.kind=="quote" {continue}
+        if r.kind=="cell" || paragraph_end(r.kind) {shown.push("\n")}
+        else if r.kind=="image" || r.kind=="task" {shown.push("\u{fffc}")}
+        else {shown.push(reading_text(r))}
+    }
+    starts.push(shown.len())
+    let display=resolve_lines(shown)
+    let visual=DirectionMap {levels:source.levels.clone(),advances:Vec.filled(raw.len(),0.0)}
+    for i in 0..s.page.runs.len() {
+        let r=s.page.runs[i]
+        let a=s.offsets[i]
+        let b=if i+1<s.offsets.len() {s.offsets[i+1]} else {raw.len()}
+        let lo=starts[i]
+        let hi=starts[i+1]
+        if a<b {
+            let face=if r.bold || r.kind=="alert" {s.bold_mono} else {ui.FACE_MONO}
+            shaped_advances(mut source.advances.slice_mut(a,b),s.text_host,raw[a..b],14.0,face)
+        }
+        if hi<=lo {continue}
+        let mono=r.kind=="inline" || r.kind=="keycap" || r.kind=="code" || r.kind=="yaml"
+        let face=if mono {ui.FACE_MONO} else if r.bold {ui.FACE_USER+1u8} else {ui.FACE_USER}
+        let size=if r.kind=="inline" {inline_size(r)} else if mono {14.0f32} else {r.size.to_f32()}
+        let preview_size=if r.kind=="footnote" || r.kind=="keycap" {13.0f32} else if r.size==16 {15.5f32} else {size}
+        shaped_advances(mut display.advances.slice_mut(lo,hi),s.text_host,shown[lo..hi],preview_size,face)
+        if b-a==hi-lo && raw[a..b]==shown[lo..hi] {
+            for j in 0..b-a {visual.levels[a+j]=display.levels[lo+j]}
+        }
+        shaped_advances(mut visual.advances.slice_mut(a,b),s.text_host,raw[a..b],size,face)
+    }
+    // Source uses fixed cells outside shaped clusters, including expanded tabs.
+    let cursor=0u64
+    while cursor<raw.len() {
+        let next=raw.next_grapheme(cursor)
+        if raw.byte(cursor)==9 || source.advances[cursor]<0.0 {
+            source.advances[cursor]=s.cell*cell_width(raw,cursor,next).to_f32()
+            for j in cursor+1..next {source.advances[j]=0.0}
+        }
+        cursor=next
+    }
+    display.starts=move starts
+    Directions {source:move source,shown:move display,visual:move visual}
+}
+
+priv fn advance_sum(d:DirectionMap,a:u64,b:u64) -> f32 {
+    let total=0.0f32
+    for i in a..b {total+=d.advances[i]}
+    total
+}
+
+priv fn flow_edge(d:DirectionMap,part:VisualSpan,pos:u64) -> f32 {
+    let total=advance_sum(d,part.start,part.end)
+    let at=std.num.clamp(pos,part.start,part.end)
+    let fraction=if total>0.0 {advance_sum(d,part.start,at)/total}
+        else {(at-part.start).to_f32()/std.num.max(1u64,part.end-part.start).to_f32()}
+    part.x+part.width*(if part.level%2==1 {1.0-fraction} else {fraction})
+}
+
+priv fn flow_hit(d:DirectionMap,text:str,part:VisualSpan,x:f32,base:u64) -> u64 {
+    if x<=part.x {return if part.level%2==1 {part.end} else {part.start}}
+    if x>=part.x+part.width {return if part.level%2==1 {part.start} else {part.end}}
+    let total=advance_sum(d,part.start,part.end)
+    let fraction=(x-part.x)/part.width
+    let target=(if part.level%2==1 {1.0-fraction} else {fraction})*total
+    let at=0.0f32
+    let i=part.start
+    while i<part.end {
+        let next=base+text.next_grapheme(i-base)
+        let step=advance_sum(d,i,next)
+        if target<at+step*0.5 {return i}
+        at+=step
+        i=next
+    }
+    part.end
+}
+
+// The display-only mark gives standalone punctuation its resolved direction.
+// It never enters the document, copied text or byte ranges.
+priv fn directed(text:view str,level:u8) -> str {
+    if level%2==1 {"\u{200f}$text"} else {"$text"}
+}
+
+priv fn directional_row(d:DirectionMap,a:u64,b:u64) -> bool {
+    if b>d.levels.len() {return false}
+    for i in a..b {if d.levels[i]!=0 {return true}}
+    false
+}
+
+priv fn source_parts(s:Linux,r:Row) -> Vec<VisualSpan> {
+    let d=s.syntax.bidi.source
+    if !directional_row(d,r.start,r.end) {return []}
+    let parts:Vec<VisualSpan> =[]
+    let text=s.d.doc.text()
+    let lo=0u64
+    let hi=s.offsets.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if s.offsets[mid]<=r.start {lo=mid+1} else {hi=mid}
+    }
+    let run=if lo==0 {0u64} else {lo-1}
+    let a=r.start
+    while a<r.end && run<s.offsets.len() {
+        let limit=if run+1<s.offsets.len() {std.num.min(r.end,s.offsets[run+1])} else {r.end}
+        if a>=limit {run+=1;continue}
+        let token=syntax_range(s,run,a)
+        let stop=if token.end>a {std.num.min(token.end,limit)} else {limit}
+        let b=level_end(d,text,a,stop,0)
+        let width=advance_sum(d,a,b)
+        let face=if s.page.runs[run].bold || s.page.runs[run].kind=="alert" {s.bold_mono} else {ui.FACE_MONO}
+        parts.push(VisualSpan {run,start:a,end:b,size:14.0,face,x:0.0,width,level:d.levels[a]})
+        a=b
+    }
+    let left=source_inset(s)
+    let count=parts.len()
+    position_parts(mut parts.slice_mut(0,count),left,left+s.cols.to_f32()*s.cell,d.levels[r.start]>=128)
+    move parts
+}
+
+priv fn source_point(s:Linux,r:Row,x:f32) -> u64 {
+    let parts=source_parts(s,r)
+    if parts.is_empty() {
+        let col=(std.num.max(0.0f32,x-source_inset(s))/std.num.max(s.cell,1.0f32)+0.5).to_u64()
+        return offset(s.d.doc.text(),r,col)
+    }
+    flow_hit(s.syntax.bidi.source,s.d.doc.text(),nearest_part(parts,x),x,0)
+}
+
+priv fn nearest_part(parts:[VisualSpan],x:f32) -> VisualSpan {
+    let best=parts[0]
+    let distance=1.0e30f32
+    for part in parts {
+        let delta=std.num.max(part.x-x,x-part.x-part.width)
+        if delta<distance {distance=delta;best=part}
+    }
+    best
+}
+
+priv fn caret_part(parts:[VisualSpan],pos:u64) -> VisualSpan {
+    let best=parts[0]
+    for part in parts {
+        if pos<part.start {break}
+        if pos==part.start && pos==best.end && best.level%128<part.level%128 {break}
+        best=part
+    }
+    best
+}
+
+priv fn source_x(s:Linux,r:Row,parts:[VisualSpan],pos:u64) -> f32 {
+    if parts.is_empty() {return source_inset(s)+s.cell*column(s.d.doc.text(),r,pos).to_f32()}
+    flow_edge(s.syntax.bidi.source,caret_part(parts,pos),pos)
+}
+
+priv fn source_range(mut v:ui.View<Action>,s:Linux,r:Row,parts:[VisualSpan],a:u64,b:u64,y:f32,key:str,ink:str) {
+    if parts.is_empty() || a==b || a>=r.end {
+        let x=source_x(s,r,parts,a)
+        fill(mut v,key,x,y,std.num.max(2.0f32,source_x(s,r,parts,b)-x),22.0,ink,2.0)
+        return
+    }
+    for part in parts {
+        if a>=part.end || b<=part.start {continue}
+        let x=flow_edge(s.syntax.bidi.source,part,a)
+        let end=flow_edge(s.syntax.bidi.source,part,b)
+        let start=part.start
+        fill(mut v,"$key-$start",std.num.min(x,end),y,(end-x).abs(),22.0,ink,1.0)
+    }
+}
+
+priv fn paint_source_parts(mut v:ui.View<Action>,s:Linux,t:Theme,parts:[VisualSpan],y:f32) {
+    for part in parts {
+        let a=part.start
+        let r=s.page.runs[part.run]
+        let ink=if syntax_block(s.syntax,part.run).is_some() {tone_color(syntax_range(s,part.run,a).tone,t)}
+            else if r.kind=="language" {t.violet.clone()} else if r.kind=="task" {t.accent.clone()}
+            else {tone_color(r.sourceTone,t)}
+        let value=directed(s.d.doc.text()[a..part.end],part.level).replace("\t","    ")
+        if r.marked {fill(mut v,"mark$a",part.x,y,part.width,22.0,marked_bg(t),0.0)}
+        label(mut v,"span$a",value,part.x,y,std.num.max(10.0f32,part.width+4.0),22.0,14.0,ink,part.face)
+    }
+}
+
+// Wrap in logical order first. Split at resolved direction boundaries only
+// after wrapping, so an inline style change never changes word breaking.
+priv fn visual_directions(mut layout:VisualState,s:Linux,win:ui.Window) needs {ui.WindowHost} {
+    if !s.page.bidi {return}
+    let d=s.syntax.bidi.visual
+    let text=s.d.doc.text()
+    let original=std.mem.take(mut layout.spans)
+    for i in 0..layout.lines.len() {
+        let line=layout.lines[i]
+        let begin=layout.spans.len()
+        let mixed=line.picture==std.u64.MAX && line.first<line.last && directional_row(d,line.start,line.end)
+        for j in line.first..line.last {
+            let part=original[j]
+            if !mixed || part.math_height>0.0 || part.start==part.end {layout.spans.push(part);continue}
+            let a=part.start
+            while a<part.end {
+                let b=level_end(d,text,a,part.end,0)
+                let split=part
+                split.start=a
+                split.end=b
+                split.level=level_at(d,a)
+                split.pad=inline_inset(s.page.runs[part.run])
+                split.width=v_measure(win,directed(text[a..b],split.level),part.size,part.face)
+                layout.spans.push(split)
+                a=b
+            }
+        }
+        line.first=begin
+        line.last=layout.spans.len()
+        if mixed {
+            line.mixed=true
+            line.rtl=layout.spans[begin].level>=128 && !line.code && line.cell==std.u64.MAX
+            let left=if line.rtl && (line.bullet || line.task!=std.u64.MAX) {24.0f32} else {line.x}
+            let right=layout.width-28.0-(line.x-left)
+            position_parts(mut layout.spans.slice_mut(begin,line.last),left,right,line.rtl)
+        }
+        layout.lines[i]=line
+    }
+}
+
+priv fn visual_marker(line:VisualLine,w:f32) -> f32 {
+    if line.rtl {w-44.0} else {line.x-26.0}
+}
+
+// Walk physical insertion stops. At a boundary shared by two directions,
+// the lower level owns the strong caret (the same rule as caret_part).
+priv fn flow_step(parts:[VisualSpan],text:str,pos:u64,right:bool) -> Option<u64> {
+    let points:Vec<u64> =[]
+    for j in display_order(parts) {
+        let part=parts[j]
+        let rtl=part.level%2==1
+        let at=if rtl {part.end} else {part.start}
+        while true {
+            let prior=at==part.start && j>0 && parts[j-1].end==at && parts[j-1].level%128<part.level%128
+            let next=at==part.end && j+1<parts.len() && parts[j+1].start==at && parts[j+1].level%128<=part.level%128
+            if !prior && !next {points.push(at)}
+            if rtl {
+                if at<=part.start {break}
+                at=std.num.max(part.start,text.prev_grapheme(at))
+            } else {
+                if at>=part.end {break}
+                at=std.num.min(part.end,text.next_grapheme(at))
+            }
+        }
+    }
+    for j in 0..points.len() {
+        if points[j]!=pos {continue}
+        if right && j+1<points.len() {return .Some(points[j+1])}
+        if !right && j>0 {return .Some(points[j-1])}
+    }
+    .None
+}
+
+priv fn source_motion(mut s:Linux,op:str,extend:bool) -> bool {
+    if !s.page.bidi || s.mode=="visual" {return false}
+    let vertical=vertical_move(op)
+    if !vertical && op!="left" && op!="right" && op!="wordLeft" && op!="wordRight" {return false}
+    let pos=s.d.sel.caret
+    let index=row_at(s.rows,pos)
+    let row=s.rows[index]
+    let parts=source_parts(s,row)
+    if vertical {
+        let distance=if op=="pageUp" || op=="pageDown" {s.page_rows} else {1u64}
+        let up=op=="up" || op=="pageUp"
+        if (up && distance>index) || (!up && distance+index>=s.rows.len()) {return false}
+        let target=s.rows[if up {index-distance} else {index+distance}]
+        if s.d.preferred_x<0.0 {s.d.preferred_x=source_x(s,row,parts,pos)}
+        let hit=source_point(s,target,s.d.preferred_x)
+        select_to(mut s.d,hit,extend)
+        return true
+    }
+    if parts.is_empty() {return false}
+    reset_column(mut s.d)
+    let rtl=parts[0].level>=128
+    let right=op=="right" || op=="wordRight"
+    if op=="wordLeft" || op=="wordRight" {
+        let forward=right!=(caret_part(parts,pos).level%2==1)
+        navigate(mut s.d,s.rows,if forward {"wordRight"} else {"wordLeft"},extend,s.page_rows)
+    } else if !extend && s.d.sel.anchor!=pos {
+        navigate(mut s.d,s.rows,if right!=rtl {"right"} else {"left"},false,s.page_rows)
+    } else if flow_step(parts,s.d.doc.text(),pos,right) is .Some(hit) {
+        select_to(mut s.d,hit,extend)
+    } else {navigate(mut s.d,s.rows,if right!=rtl {"right"} else {"left"},extend,s.page_rows)}
+    true
+}

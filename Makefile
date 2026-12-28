@@ -95,6 +95,7 @@ smoke smoke-intel:
 	FULLBLEED_DROP_TEST=1 python3 tests/smoke.py
 	FULLBLEED_PASTE_TEST=1 python3 tests/smoke.py
 	FULLBLEED_TABLE_TEST=1 python3 tests/smoke.py
+	FULLBLEED_RTL_TEST=1 python3 tests/smoke.py
 	FULLBLEED_PROPERTIES_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RENDER_TEST=1 python3 tests/smoke.py
 	python3 tests/images.py
@@ -180,6 +181,7 @@ linux-desktop-smoke: linux
 	sh linux/scroll-smoke.sh
 	sh linux/gif-smoke.sh
 	sh linux/selection-smoke.sh
+	sh linux/rtl-smoke.sh
 	sh linux/paste-smoke.sh
 	sh linux/navigation-smoke.sh
 	sh linux/print-smoke.sh

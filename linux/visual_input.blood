@@ -79,6 +79,11 @@ priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui
         return if x<line.x+s.visual.spans[line.first].width*0.5 {line.start} else {line.end}
     }
     let raw=s.d.doc.text()
+    if line.mixed {
+        let hit=nearest_part(s.visual.spans[line.first..line.last],x)
+        if hit.level%2==1 {return flow_hit(s.syntax.bidi.visual,raw,hit,x,0)}
+        return hit.start+visual_fit(win,raw[hit.start..hit.end],x-hit.x,hit.size,hit.face,true)
+    }
     for i in line.first..line.last {
         let part=s.visual.spans[i]
         if x<=part.x {return part.start}
@@ -92,6 +97,11 @@ priv fn visual_hit(s:Linux,win:ui.Window,line:VisualLine,x:f32) -> u64 needs {ui
 }
 
 priv fn visual_x(s:Linux,win:ui.Window,line:VisualLine,pos:u64) -> f32 needs {ui.WindowHost} {
+    if line.mixed {
+        let part=caret_part(s.visual.spans[line.first..line.last],pos)
+        if part.level%2==1 {return flow_edge(s.syntax.bidi.visual,part,pos)}
+        return part.x+v_measure(win,s.d.doc.text()[part.start..std.num.clamp(pos,part.start,part.end)],part.size,part.face)
+    }
     if line.picture!=std.u64.MAX && pos>line.start {return line.x+s.visual.spans[line.first].width}
     for i in line.first..line.last {
         let part=s.visual.spans[i]
@@ -219,7 +229,8 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         let next=if op=="docStart" {visual_begin(s.visual,lines[0])} else {visual_end(s.visual,lines[lines.len()-1])}
         select_to(mut s.d,next,extend)
     } else if op=="wordLeft" || op=="wordRight" {
-        let next=visual_word_edge(s.visual,s.d.doc.text(),pos,op=="wordRight")
+        let reverse=line.mixed && caret_part(s.visual.spans[line.first..line.last],pos).level%2==1
+        let next=visual_word_edge(s.visual,s.d.doc.text(),pos,(op=="wordRight")!=reverse)
         select_to(mut s.d,next,extend)
     } else if op=="pageUp" || op=="pageDown" {
         let x=s.d.preferred_x
@@ -239,8 +250,20 @@ priv fn visual_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {ui.Wind
         }
         select_to(mut s.d,next,extend)
     } else if op=="left" || op=="right" {
-        if selected && !extend {return false}
-        let next=visual_step(s.visual,s.d.doc.text(),pos,op=="right")
+        if selected && !extend {
+            if !line.rtl {return false}
+            let edge=if op=="left" {std.num.max(pos,s.d.sel.anchor)} else {std.num.min(pos,s.d.sel.anchor)}
+            select_to(mut s.d,edge,false)
+            return true
+        }
+        let right=op=="right"
+        if line.mixed {
+            if flow_step(s.visual.spans[line.first..line.last],s.d.doc.text(),pos,right) is .Some(hit) {
+                select_to(mut s.d,hit,extend)
+                return true
+            }
+        }
+        let next=visual_step(s.visual,s.d.doc.text(),pos,right!=line.rtl)
         select_to(mut s.d,next,extend)
     } else if (op=="insert" || op=="space" || op=="tab" || op=="paste") && !selected {
         if pos<visual_begin(s.visual,line) {
