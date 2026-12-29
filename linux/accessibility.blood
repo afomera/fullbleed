@@ -57,6 +57,11 @@ priv fn access_settings(s:Linux,mut list:AccessActions) -> str {
     for row in rows {
         if row.kind.starts_with("update:") && row.enabled {access_button(mut list,row.label,Action {op:row.kind.clone()})}
         summary.push(row.title)
+        if row.kind=="release" {
+            summary.push(" ${row.help}")
+            for a in release_actions(row) {access_button(mut list,a.text,Action {op:a.op.clone()})}
+            if row.enabled {access_button(mut list,row.label,Action {op:row.key.clone()})}
+        }
         if row.kind=="switch" {
             summary.push(if row.value==1 {" on"} else {" off"})
             access_switch(mut list,row)

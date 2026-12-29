@@ -95,7 +95,7 @@ priv fn finish_check(mut u:Updates,mut p:UpdatePrefs,reply:UpdateReply,now:i64) 
     if preparing {
         if reply.tag!=u.tag || reply.folder.is_empty() {u.message="Unable to prepare update.";return}
         u.folder=reply.folder.clone()
-        u.message="Verified and ready. Quit normally to install, then open FullBleed again."
+        u.message=""
         return
     }
     p.available=reply.tag.clone()
@@ -152,7 +152,7 @@ priv fn update_tick(move job:Option<std.sys.IoChild>,mut u:Updates,mut p:UpdateP
     if u.request.is_empty() {return .None}
     redraw=true
     u.busy=std.mem.take(mut u.request)
-    u.message=if u.busy=="prepare" {"Downloading and verifying the update…"} else {"Checking GitHub Releases…"}
+    u.message=if u.busy=="prepare" {""} else {"Checking GitHub Releases…"}
     let cmd=std.sys.command(std.sys.Process.self_path() ?? "")
     cmd.args=["--fullbleed-update",u.busy.clone(),if beta_channel(p) {"beta"} else {"stable"},u.tag.clone()]
     let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Null,stdout:.Capture,stderr:.Null,own_group:true,reset_sigpipe:true}) ?? {

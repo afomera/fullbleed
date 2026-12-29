@@ -105,8 +105,7 @@ priv fn show_offer(mut u:Updates,p:UpdatePrefs,manual:bool,now:i64) {
         return
     }
     u.tag=tag.clone()
-    u.message=if invite(p,tag) {"A beta is available. Stay on Stable or switch to Beta to try it."}
-        else {"A new version is available."}
+    u.message=""
     if p.automatic && p.install && u.managed && !invite(p,tag) && u.folder.is_empty() && !manual {
         u.request="prepare"
     }

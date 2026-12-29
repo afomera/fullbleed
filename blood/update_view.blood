@@ -1,47 +1,117 @@
 namespace fullbleed
 
-priv fn update_button(key:str,title:str,label:str,enabled:bool) -> SettingRow {
-    SettingRow {kind:"update:$key",key:"update:$key",title:title.clone(),label:label.clone(),width:148,enabled:enabled}
+priv fn update_offer(u:Updates,p:UpdatePrefs) -> SettingRow {
+    let version=u.tag[1..u.tag.len()].clone().replace("-beta."," Beta ")
+    let row=SettingRow {kind:"release",key:"update:get",title:"FullBleed $version is available",
+        help:"Downloads now and installs when you quit.",label:"Update on Quit",enabled:u.busy.is_empty()}
+    if !u.folder.is_empty() {
+        row.key="update:cancel";row.label="Cancel Update"
+        row.title="FullBleed $version is ready"
+        row.help="Verified. Quit FullBleed to install the update."
+    } else if invite(p,u.tag) {
+        row.key="update:join";row.label="Switch to Beta"
+        row.help="Switch to Beta to try this and future betas."
+    } else if !u.managed {
+        row.key="update:download"
+        row.label=if u.suffix.ends_with(".dmg") {"Get DMG ↗"} else if u.suffix.ends_with(".deb") {"Get .deb ↗"} else {"Get .tar.gz ↗"}
+        row.help="Download the package and install it manually."
+    } else if u.busy=="prepare" {
+        row.label="Preparing…"
+        row.help="Downloading and verifying the update…"
+    }
+    move row
+}
+
+// Share secondary actions with the Linux accessibility tree.
+priv fn release_actions(row:SettingRow) -> Vec<Action> {
+    let actions:Vec<Action> =[Action {op:"update:notes",text:"Release Notes ↗"}]
+    if row.key=="update:get" && row.enabled {
+        actions.push(Action {op:"update:download",text:"Manual Download ↗"})
+    }
+    if row.enabled && row.key!="update:cancel" {
+        actions.push(Action {op:"update:skip",text:if row.key=="update:join" {"Skip Beta Series"} else {"Skip This Version"}})
+        actions.push(Action {op:"update:later",text:"Remind Me Tomorrow"})
+    }
+    move actions
+}
+
+priv fn release_card(mut v:ui.View<Action>,row:SettingRow,t:Theme,w:f32,h:f32) {
+    fill(mut v,"tile",15.0,16.0,38.0,38.0,t.selected,10.0)
+    icon(mut v,"refresh","arrow.clockwise",23.0,24.0,22.0,t.accent)
+    label(mut v,"title",row.title,65.0,13.0,w-80.0,22.0,16.0,t.ink,ui.FACE_SEMIBOLD)
+    label(mut v,"detail",row.help,65.0,36.0,w-80.0,18.0,12.5,t.muted,ui.FACE_REGULAR)
+    let x:f32=58.0
+    let left:f32=15.0
+    for action in release_actions(row) {
+        if action.op=="update:notes" || action.op=="update:download" {
+            let font=ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center)
+            let width=v.measure_text(action.text,font)+14.0
+            v.stack(action.op,at(x,57.0,width,26.0)) {mut v =>
+                let style=v.style(ui.Style {font,color:.Some(color(t.accent)),radius:6.0,
+                    pad:ui.Insets {top:5.0,bottom:5.0},bg:.Some(ui.Color.clear()),hover_bg:.Some(color(t.hover)),
+                    pressed_bg:.Some(color(t.selected)),focus_for:v.scope_id().child("action")})
+                v.button_box("action",action.text,.Fill,.Fill,style,Action {op:action.op.clone()})
+            }
+            x+=width+4.0
+        } else {
+            let width=v.measure_text(action.text,ui.Font.sized(12.5,ui.FACE_MEDIUM))+20.0
+            settings_button(mut v,t,action.op,action.text,left,93.0,width,true,Action {op:action.op.clone()})
+            left+=width+8.0
+        }
+    }
+    settings_button(mut v,t,"primary",row.label,w-147.0,h-43.0,132.0,row.enabled,Action {op:row.key.clone()})
 }
 
 priv fn update_rows(u:Updates,p:UpdatePrefs) -> Vec<SettingRow> {
-    let ready=!u.folder.is_empty()
-    let idle=u.busy.is_empty() && !ready
-    let rows:Vec<SettingRow> =[
-        SettingRow {kind:"section",title:"Software update"},
-        update_button("check","FullBleed ${fullbleed_version()}",if u.busy=="check" {"Checking…"} else {"Check Now"},idle)
-    ]
-    if !u.tag.is_empty() {
-        let join=invite(p,u.tag)
-        rows.push(update_button("notes","FullBleed ${u.tag}","Release Notes ↗",true))
-        if ready {
-            rows.push(update_button("cancel","Installs on quit","Cancel Update",true))
-        } else {
-            if join {rows.push(update_button("join","Try this beta","Switch to Beta",idle))}
-            else if u.managed {
-                rows.push(update_button("get","Install on quit",if idle {"Download"} else {"Preparing…"},idle))
-            }
-            if !join {
-                rows.push(update_button("download",if u.managed {"Install manually"} else {"Download package"},"Download ↗",true))
-            }
-            if idle {
-                rows.push(update_button("later","Remind me tomorrow","Later",true))
-                rows.push(update_button("skip",if join {"Skip this beta series"} else {"Skip this version"},"Skip",true))
-            }
-        }
-    }
+    let idle=u.busy.is_empty() && u.folder.is_empty()
+    let rows:Vec<SettingRow> =[SettingRow {kind:"section",title:"Software update"}]
+    if update_visible(u) {rows.push(update_offer(u,p))}
+    let installed=fullbleed_version().replace("-beta."," Beta ")
+    rows.push(SettingRow {kind:"update:check",key:"update:check",title:"You’re using FullBleed $installed",
+        label:if u.busy=="check" {"Checking…"} else {"Check Now"},width:132,enabled:idle})
     if !u.message.is_empty() {rows.push(SettingRow {kind:"note",title:u.message.clone()})}
     rows.push(SettingRow {kind:"section",title:"Preferences"})
     rows.push(SettingRow {kind:"segments",key:"update:channel",title:"Update channel",options:["Stable","Beta"],
         width:176,value:if beta_channel(p) {1} else {0},enabled:idle})
-    rows.push(SettingRow {kind:"note",title:if beta_channel(p) {"Beta includes new betas and stable releases."}
-        else {"Stable installs only stable releases. Switching channels never downgrades FullBleed."}})
+    rows.push(SettingRow {kind:"note",title:if beta_channel(p) {"You’ll receive beta and stable releases."}
+        else {"You’ll receive stable releases only. Switching channels won’t downgrade FullBleed."}})
     rows.push(SettingRow {kind:"section",title:"Automatic updates"})
-    rows.push(setting_switch("update:auto","Check daily",p.automatic))
-    if p.automatic && u.managed {rows.push(setting_switch("update:install","Download and install on quit",p.install))}
-    rows.push(SettingRow {kind:"note",title:if u.managed {"FullBleed checks GitHub Releases. Updates wait for you to quit and take effect the next time you open the app."}
+    rows.push(setting_switch("update:auto","Check for updates daily",p.automatic))
+    if p.automatic && u.managed {rows.push(setting_switch("update:install","Install updates automatically on quit",p.install))}
+    rows.push(SettingRow {kind:"note",title:if u.managed {"FullBleed checks GitHub Releases. Updates take effect on the next launch."}
         else {"FullBleed checks GitHub Releases. Use your package manager or replace the downloaded copy to install an update."}})
     move rows
+}
+
+test "update card offers one installation path and keeps manual downloads secondary" {
+    let p=UpdatePrefs {channel:"stable"}
+    let u=Updates {tag:"v9.0.0",managed:true,suffix:"linux-arm64.tar.gz"}
+    let row=update_offer(u,p)
+    assert row.key=="update:get" && row.enabled
+    let links=release_actions(row)
+    assert links.len()==4 && links[0].op=="update:notes" && links[1].op=="update:download"
+    assert links[2].op=="update:skip" && links[3].op=="update:later"
+    update_action(mut u,mut p,Action {op:row.key.clone()},0)
+    assert u.request=="prepare"
+    u.busy="prepare"
+    let busy=update_offer(u,p)
+    assert !busy.enabled && release_actions(busy).len()==1
+    u.busy="";u.folder="verified"
+    let ready=update_offer(u,p)
+    assert ready.key=="update:cancel" && release_actions(ready).len()==1
+}
+
+test "manual packages and beta invitations never promise installation on quit" {
+    let p=UpdatePrefs {channel:"stable"}
+    for suffix in ["linux-arm64.deb","linux-x86_64.tar.gz","arm64.dmg"] {
+        let u=Updates {tag:"v9.0.0",suffix:suffix.clone()}
+        let row=update_offer(u,p)
+        assert row.key=="update:download" && release_actions(row).len()==3
+        assert update_link(u,row.key).ends_with(suffix)
+        u.tag="v9.1.0-beta.2"
+        let join=update_offer(u,p)
+        assert join.key=="update:join" && release_actions(join).len()==3
+    }
 }
 
 priv fn update_link(u:Updates,op:str) -> str {

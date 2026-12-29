@@ -48,12 +48,14 @@ priv fn setting_switch(key:str,title:str,on:bool) -> SettingRow {
 // Buttons use the whole assigned box for mouse, keyboard and accessibility.
 priv fn settings_button(mut v:ui.View<Action>,t:Theme,key:str,title:str,x:f32,y:f32,w:f32,enabled:bool,a:Action) {
     v.stack(key,at(x,y,w,28.0)) {mut v =>
-        let main=a.op=="appearance:save" || a.op=="appearance:done"
+        let main=a.op=="appearance:save" || a.op=="appearance:done" ||
+            a.op=="update:get" || a.op=="update:join" || a.op=="update:download"
         let bg=if main {t.button} else {t.paper}
         let ink=if main {t.buttonText} else {t.ink}
         let style=v.style(ui.Style {font:ui.Font.aligned(12.5,ui.FACE_MEDIUM,.Center),
             pad:ui.Insets {top:6.0,bottom:6.0},color:.Some(color(ink)),radius:7.0,border_w:1.0,border:.Some(color(if main {bg} else {t.line})),
-            bg:.Some(color(bg)),hover_bg:.Some(color(if main {t.accent} else {t.hover})),
+            bg:.Some(color(bg)),hover_bg:.Some(color(if main {bg} else {t.hover})),
+            hover_border:.Some(color(if main {t.accent} else {t.line})),
             pressed_bg:.Some(color(if main {t.button} else {t.selected})),
             opacity:if enabled {1.0} else {0.5},focus_for:v.scope_id().child("action")})
         if enabled {v.button_box("action",title,.Fill,.Fill,style,a.clone())}
@@ -69,6 +71,10 @@ priv fn settings_button(mut v:ui.View<Action>,t:Theme,key:str,title:str,x:f32,y:
 
 // Keep the scroll extent and grouped cards on the same vertical grid.
 priv fn setting_height(item:SettingRow,w:f32) -> f32 {
+    if item.kind=="release" {
+        // Stack the primary action under the reminders in narrow settings windows.
+        return if w<498.0 && item.enabled && item.key!="update:cancel" {172.0} else {136.0}
+    }
     if item.kind=="section" {return 32.0}
     if item.kind=="note" {
         let columns=std.num.max(1u64,((w-16.0)/6.5).to_u64())
@@ -177,7 +183,10 @@ priv fn settings_form(mut v:ui.View<Action>,rows:Vec<SettingRow>,t:Theme,w:f32) 
             v.stack("note-$i",at(0.0,y,w,h)) {mut v => setting_note(mut v,t,row,w)}
         } else {
             if i>0 && rows[i-1].kind!="section" {fill(mut v,"line-$i",15.0,y,w-30.0,1.0,t.line,0.0)}
-            v.stack(row.key,at(0.0,y,w,h)) {mut v => settings_field(mut v,row,t,w,h)}
+            v.stack(row.key,at(0.0,y,w,h)) {mut v =>
+                if row.kind=="release" {release_card(mut v,row,t,w,h)}
+                else {settings_field(mut v,row,t,w,h)}
+            }
         }
         y+=h
     }
