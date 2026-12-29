@@ -58,6 +58,7 @@ priv struct UpdatePrefs {
     last:i64=0
     checked:str=""
     available:str=""
+    canceled:str=""
     ignored:str=""
     later:i64=0
 }
@@ -71,6 +72,12 @@ priv struct Updates {
     folder:str=""
     explain:bool=false
     poll:u64=0
+    now:i64=0
+    next_refresh:u64=0
+    progress_at:u64=0
+    progress_dir:str=""
+    total:u64=0
+    downloaded:u64=0
     save:bool=false
     suffix:str=""
     managed:bool=false
@@ -91,6 +98,10 @@ priv fn update_id(p:UpdatePrefs,tag:str) -> str {
     if invite(p,tag) {let series=tag.split("-beta.")[0].clone();"beta:$series"} else {tag.clone()}
 }
 
+priv fn update_notice(u:Updates) -> u64 {
+    if !u.folder.is_empty() {2} else if update_visible(u) {1} else {0}
+}
+
 priv fn update_visible(u:Updates) -> bool {!u.tag.is_empty()}
 
 priv fn show_offer(mut u:Updates,p:UpdatePrefs,manual:bool,now:i64) {
@@ -106,7 +117,7 @@ priv fn show_offer(mut u:Updates,p:UpdatePrefs,manual:bool,now:i64) {
     }
     u.tag=tag.clone()
     u.message=""
-    if p.automatic && p.install && u.managed && !invite(p,tag) && u.folder.is_empty() && !manual {
+    if p.automatic && p.install && tag!=p.canceled && u.managed && !invite(p,tag) && u.folder.is_empty() && !manual {
         u.request="prepare"
     }
 }
@@ -119,7 +130,7 @@ priv fn request_check(mut u:Updates) {
 
 priv fn update_action(mut u:Updates,mut p:UpdatePrefs,a:Action,now:i64) {
     let op=if a.op=="setting" {a.text.clone()} else {a.op.clone()}
-    if op=="update:cancel" && !u.folder.is_empty() {u.request="cancel";p.install=false;u.save=true;return}
+    if op=="update:cancel" && !u.folder.is_empty() {u.request="cancel";p.canceled=u.tag.clone();u.save=true;return}
     if op=="update:check" {request_check(mut u);return}
     if op=="update:get" && !u.tag.is_empty() && u.busy.is_empty() && u.folder.is_empty() {
         if !invite(p,u.tag) {u.request="prepare"}
@@ -137,6 +148,7 @@ priv fn update_action(mut u:Updates,mut p:UpdatePrefs,a:Action,now:i64) {
     } else if op=="update:install" {
         p.install=a.index==1 && p.automatic && u.managed
         if !p.install && (!u.folder.is_empty() || u.busy=="prepare") {u.request="cancel"}
+        if p.install {p.canceled=""}
         if p.install && u.busy.is_empty() && !u.tag.is_empty() && !invite(p,u.tag) {u.request="prepare"}
     } else if op=="update:later" || op=="update:skip" {
         if u.tag.is_empty() {return}
@@ -209,4 +221,18 @@ test "opting out cancels queued automatic installation" {
     let p=UpdatePrefs {channel:"stable",install:true}
     update_action(mut u,mut p,Action {op:"setting",text:"update:auto",index:0},10)
     assert !p.automatic && !p.install && u.request=="cancel"
+}
+
+test "cancel affects one release and leaves automatic installation enabled" {
+    let p=UpdatePrefs {channel:"beta",install:true,available:"v9.0.0-beta.4"}
+    let u=Updates {managed:true,tag:p.available.clone(),folder:"ready"}
+    assert update_notice(u)==2
+    update_action(mut u,mut p,Action {op:"update:cancel"},0)
+    assert p.install && u.request=="cancel"
+    u=Updates {managed:true}
+    show_offer(mut u,p,false,0)
+    assert u.request=="" && update_notice(u)==1
+    p.available="v9.0.0"
+    show_offer(mut u,p,false,0)
+    assert u.request=="prepare"
 }

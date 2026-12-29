@@ -41,6 +41,10 @@ priv fn update_asset(rows:Vec<UpdateRelease>,tag:str,name:str) -> Option<UpdateA
 }
 
 priv fn fetch_update(op:str,beta:bool,tag:str) -> UpdateReply needs {std.sys.Process,std.sys.Fs,std.sys.Env} fails {UpdateError} {
+    fetch_job(op,beta,tag,"")?
+}
+
+priv fn fetch_job(op:str,beta:bool,tag:str,id:str) -> UpdateReply needs {std.sys.Process,std.sys.Fs,std.sys.Env} fails {UpdateError} {
     let exe=std.sys.Process.self_path() ?? fail UpdateError {message:"Cannot locate FullBleed."}
     let suffix=platform_suffix(exe)
     let raw=github("https://api.github.com/repos/afomera/fullbleed/releases?per_page=30",4194304,"")?
@@ -55,12 +59,21 @@ priv fn fetch_update(op:str,beta:bool,tag:str) -> UpdateReply needs {std.sys.Pro
     let app=update_target(exe)
     if app.is_empty() {fail UpdateError {message:"Install this copy first or download the update manually."}}
     let parent=std.path.parent(app) ?? fail UpdateError {message:"No installation folder."}
-    let folder=update_tool("/usr/bin/mktemp",["-d","$parent/.fullbleed-update.XXXXXXXX"]) ??
-        fail UpdateError {message:"The installation folder isn’t writable. Download the update manually."}
+    // A worker owns the staging directory only after exclusive creation.
+    let folder=if id.is_empty() {
+        update_tool("/usr/bin/mktemp",["-d","$parent/.fullbleed-update.XXXXXXXX"])?
+    } else {
+        let number=tag_number(id) ?? fail UpdateError {message:"Invalid update job."}
+        let path="$parent/.fullbleed-update.$number"
+        std.sys.Fs.create_dir_mode(path,448u32) ??
+            fail UpdateError {message:"Cannot stage this update. Download the update manually."}
+        move path
+    }
     let keep=false
     defer {if !keep {let _=try std.sys.Fs.remove_tree(folder)}}
     let url="https://github.com/afomera/fullbleed/releases/download/$tag/$name"
     let file="$folder/$name"
+    if !id.is_empty() {let _=try std.sys.write_text("$folder/size","${asset.size}")}
     let _=github(url,asset.size,file)?
     let info=std.sys.Fs.stat(file) ?? fail UpdateError {message:"Missing download."}
     if info.len!=asset.size || "sha256:${platform_digest(file)?}"!=asset.digest {
@@ -72,8 +85,8 @@ priv fn fetch_update(op:str,beta:bool,tag:str) -> UpdateReply needs {std.sys.Pro
 }
 
 priv fn update_worker(args:Vec<str>) -> u8 needs {std.sys.Process,std.sys.Fs,std.sys.Env,std.sys.Stdio} {
-    if args.len()!=4 || (args[1]!="check" && args[1]!="prepare") {return 1}
-    let reply=fetch_update(args[1],args[2]=="beta",args[3]) catch {
+    if (args.len()!=4 && args.len()!=5) || (args[1]!="check" && args[1]!="prepare") {return 1}
+    let reply=fetch_job(args[1],args[2]=="beta",args[3],if args.len()==5 {args[4]} else {""}) catch {
         UpdateError {message}=>UpdateReply {error:move message}
     }
     std.sys.Stdio.write_out(std.json.encode(reply)) ?? return 1
@@ -99,6 +112,7 @@ priv fn finish_check(mut u:Updates,mut p:UpdatePrefs,reply:UpdateReply,now:i64) 
         return
     }
     p.available=reply.tag.clone()
+    u.now=now
     p.last=now
     p.checked=fullbleed_version()
     u.save=true
@@ -115,14 +129,39 @@ priv fn worker_reply(move child:std.sys.IoChild) -> Option<UpdateReply> needs {s
     .Some(std.json.decode<UpdateReply>(data.to_str() ?? return .None) ?? return .None)
 }
 
+// Poll only local metadata. The worker still owns verification and cleanup.
+priv fn update_progress(mut u:Updates,tick:u64) -> bool needs {std.sys.Fs} {
+    if u.progress_dir.is_empty() || tick<u.progress_at {return false}
+    u.progress_at=tick+100_000_000
+    let dir=u.progress_dir
+    if u.total==0 {
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow("$dir/size",20) ?? return false
+        u.total=tag_number(bytes.to_str() ?? "") ?? return false
+    }
+    let info=std.sys.Fs.stat("$dir/${update_filename(u.tag,u.suffix)}") ?? return false
+    let n=std.num.min(info.len,u.total)
+    if u.downloaded==n {return false}
+    u.downloaded=n
+    true
+}
+
 priv fn update_tick(move job:Option<std.sys.IoChild>,mut u:Updates,mut p:UpdatePrefs,mut redraw:bool)
-        -> Option<std.sys.IoChild> needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+        -> Option<std.sys.IoChild> needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env} {
+    let tick=std.sys.Clock.now()
+    if tick>=u.next_refresh {
+        u.next_refresh=tick+60_000_000_000
+        u.now=update_now()
+        if p.last>0 {redraw=true}
+    }
     if move job is .Some(child) {
         let status=child.try_wait() ?? {
             let _=child.abort()
             u.busy="";u.message="Couldn’t check for updates.";redraw=true;return .None
         }
-        if !status.is_some() {return .Some(move child)}
+        if !status.is_some() {
+            if update_progress(mut u,tick) {redraw=true}
+            return .Some(move child)
+        }
         let reply=worker_reply(move child) ?? UpdateReply {error:"Couldn’t check for updates."}
         if u.request.is_empty() {finish_check(mut u,mut p,reply,update_now())}
         else if u.request=="cancel" {u.busy="";u.folder=reply.folder.clone()}
@@ -135,7 +174,6 @@ priv fn update_tick(move job:Option<std.sys.IoChild>,mut u:Updates,mut p:UpdateP
         u.message="Update canceled."
         redraw=true
     }
-    let tick=std.sys.Clock.now()
     if tick>=u.poll && p.automatic && u.request.is_empty() && u.folder.is_empty() {
         let now=update_now()
         let first=u.tag.is_empty() && u.message.is_empty()
@@ -155,6 +193,15 @@ priv fn update_tick(move job:Option<std.sys.IoChild>,mut u:Updates,mut p:UpdateP
     u.message=if u.busy=="prepare" {""} else {"Checking GitHub Releases…"}
     let cmd=std.sys.command(std.sys.Process.self_path() ?? "")
     cmd.args=["--fullbleed-update",u.busy.clone(),if beta_channel(p) {"beta"} else {"stable"},u.tag.clone()]
+    u.total=0;u.downloaded=0;u.progress_dir=""
+    if u.busy=="prepare" {
+        let app=update_target(std.sys.Process.self_path() ?? "")
+        let parent=std.path.parent(app) ?? ""
+        if !parent.is_empty() {
+            u.progress_dir="$parent/.fullbleed-update.$tick"
+            cmd.args.push("$tick")
+        }
+    }
     let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Null,stdout:.Capture,stderr:.Null,own_group:true,reset_sigpipe:true}) ?? {
         u.busy="";u.message="Unable to start the update check.";return .None
     }

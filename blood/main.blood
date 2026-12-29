@@ -546,6 +546,7 @@ priv fn run() -> u8 needs {
             }
             else if !handle_resize(mut s,a) && !popover_action(mut s,a) {action(mut s,a.op,a.index,"")}
         }
+        if s.quit {finish_updates(move worker,s.updates);return 0}
         loop {
             Lifecycle.drain(pool)
             pool=Lifecycle.pool()

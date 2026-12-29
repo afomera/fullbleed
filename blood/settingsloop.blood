@@ -47,6 +47,11 @@ priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
     }
     let op=a.op
     if s.nav.page=="Updates" && (op.starts_with("update:") || op=="setting") {
+        if op=="update:quit" && !s.updates.folder.is_empty() && s.updates.request!="cancel" {
+            s.settings_open=false
+            s.clicks.push(Action {op:"quit"})
+            return
+        }
         let link=update_link(s.updates,op)
         if !link.is_empty() {
             let _=Foundation.open(Foundation.workspace(Foundation.workspace_class()),Foundation.url(Foundation.url_class(),ns(link)))

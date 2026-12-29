@@ -157,7 +157,7 @@ priv fn accessibility_tick(mut s:Linux,win:ui.Window,pane:ui.Window,preferences:
             }
         }
         access_button(mut list,"Settings",Action {op:"settings"})
-        if update_visible(s.updates) {access_button(mut list,"Update available",Action {op:"showUpdates"})}
+        if update_visible(s.updates) {access_button(mut list,if update_notice(s.updates)==2 {"Update ready"} else {"Update available"},Action {op:"showUpdates"})}
     }
     let command=if doc {
         DesktopAccess.update(s.d.doc.text(),title,list.names,s.tabs.id+1,s.d.doc.rev(),s.d.sel.anchor,s.d.sel.caret,if editing {active+1} else {active},mut reply)

@@ -40,7 +40,7 @@ priv fn start_recents(mut v:ui.View<Action>,paths:Vec<str>,t:Theme,x:f32,y:f32) 
     }
 }
 
-priv fn start_screen(mut v:ui.View<Action>,paths:Vec<str>,keys:Vec<str>,logo:ui.ImageId,enabled:bool,notice:bool,t:Theme,w:f32,h:f32) {
+priv fn start_screen(mut v:ui.View<Action>,paths:Vec<str>,keys:Vec<str>,logo:ui.ImageId,enabled:bool,notice:u64,t:Theme,w:f32,h:f32) {
     let st=v.style(ui.Style {bg:.Some(color(t.bar))})
     let compact=h<406.0
     let recent=!paths.is_empty() && w>=704.0 && !compact
@@ -64,7 +64,7 @@ priv fn start_screen(mut v:ui.View<Action>,paths:Vec<str>,keys:Vec<str>,logo:ui.
         }
         if recent {start_recents(mut v,paths,t,x+358.0,y+4.0)}
         button(mut v,t,"settings","gearshape","Settings",14.0,h-44.0,96.0,false)
-        if notice {update_badge(mut v,t,112.0,h-44.0)}
+        if notice>0 {update_badge(mut v,t,notice==2,112.0,h-44.0)}
         button(mut v,t,"toggleStart",if enabled {"square"} else {"checkmark.square.fill"},
             "Don’t show again",w-170.0,h-44.0,156.0,!enabled)
     }

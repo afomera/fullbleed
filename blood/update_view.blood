@@ -1,11 +1,31 @@
 namespace fullbleed
 
+priv fn last_checked(last:i64,now:i64) -> str {
+    if last<=0 || now<last {return "No recent check"}
+    let mins=(now-last)/60
+    if mins==0 {return "Checked just now"}
+    let n=if mins<60 {mins} else if mins<1440 {mins/60} else {mins/1440}
+    let unit=if mins<60 {"minute"} else if mins<1440 {"hour"} else {"day"}
+    if n==1 {"Checked 1 $unit ago"} else {"Checked $n ${unit}s ago"}
+}
+
+priv fn installed_row(mut v:ui.View<Action>,row:SettingRow,t:Theme,w:f32) {
+    label(mut v,"installed",row.title,15.0,8.0,w-164.0,22.0,13.0,t.ink,ui.FACE_REGULAR)
+    label(mut v,"checked",row.help,15.0,31.0,w-164.0,20.0,12.0,t.muted,ui.FACE_REGULAR)
+    settings_button(mut v,t,"check",row.label,w-147.0,17.0,132.0,row.enabled,Action {op:"update:check"})
+}
+
+priv fn download_size(n:u64) -> str {
+    if n<1000000 {return "${n/1000} KB"}
+    "${n/1000000}.${n/100000%10} MB"
+}
+
 priv fn update_offer(u:Updates,p:UpdatePrefs) -> SettingRow {
     let version=u.tag[1..u.tag.len()].clone().replace("-beta."," Beta ")
     let row=SettingRow {kind:"release",key:"update:get",title:"FullBleed $version is available",
         help:"Downloads now and installs when you quit.",label:"Update on Quit",enabled:u.busy.is_empty()}
     if !u.folder.is_empty() {
-        row.key="update:cancel";row.label="Cancel Update"
+        row.key="update:quit";row.label="Quit & Update"
         row.title="FullBleed $version is ready"
         row.help="Verified. Quit FullBleed to install the update."
     } else if invite(p,u.tag) {
@@ -17,7 +37,12 @@ priv fn update_offer(u:Updates,p:UpdatePrefs) -> SettingRow {
         row.help="Download the package and install it manually."
     } else if u.busy=="prepare" {
         row.label="Preparing…"
-        row.help="Downloading and verifying the update…"
+        row.help="Contacting GitHub…"
+        if u.total>0 {
+            row.maximum=u.total
+            row.value=u.downloaded
+            row.help=if u.downloaded==u.total {"Verifying download…"} else {"${download_size(u.downloaded)} of ${download_size(u.total)}"}
+        }
     }
     move row
 }
@@ -28,7 +53,9 @@ priv fn release_actions(row:SettingRow) -> Vec<Action> {
     if row.key=="update:get" && row.enabled {
         actions.push(Action {op:"update:download",text:"Manual Download ↗"})
     }
-    if row.enabled && row.key!="update:cancel" {
+    if row.enabled && row.key=="update:quit" {
+        actions.push(Action {op:"update:cancel",text:"Cancel Update"})
+    } else if row.enabled {
         actions.push(Action {op:"update:skip",text:if row.key=="update:join" {"Skip Beta Series"} else {"Skip This Version"}})
         actions.push(Action {op:"update:later",text:"Remind Me Tomorrow"})
     }
@@ -37,7 +64,12 @@ priv fn release_actions(row:SettingRow) -> Vec<Action> {
 
 priv fn release_card(mut v:ui.View<Action>,row:SettingRow,t:Theme,w:f32,h:f32) {
     fill(mut v,"tile",15.0,16.0,38.0,38.0,t.selected,10.0)
-    icon(mut v,"refresh","arrow.clockwise",23.0,24.0,22.0,t.accent)
+    if row.key=="update:quit" {icon(mut v,"ready","checkmark",23.0,24.0,22.0,t.green)}
+    else {icon(mut v,"refresh","arrow.clockwise",23.0,24.0,22.0,t.accent)}
+    if row.maximum>0 {
+        fill(mut v,"track",15.0,105.0,w-178.0,5.0,t.line,2.5)
+        if row.value>0 {fill(mut v,"progress",15.0,105.0,(w-178.0)*row.value.to_f32()/row.maximum.to_f32(),5.0,t.accent,2.5)}
+    }
     label(mut v,"title",row.title,65.0,13.0,w-80.0,22.0,16.0,t.ink,ui.FACE_SEMIBOLD)
     label(mut v,"detail",row.help,65.0,36.0,w-80.0,18.0,12.5,t.muted,ui.FACE_REGULAR)
     let x:f32=58.0
@@ -67,8 +99,11 @@ priv fn update_rows(u:Updates,p:UpdatePrefs) -> Vec<SettingRow> {
     let rows:Vec<SettingRow> =[SettingRow {kind:"section",title:"Software update"}]
     if update_visible(u) {rows.push(update_offer(u,p))}
     let installed=fullbleed_version().replace("-beta."," Beta ")
-    rows.push(SettingRow {kind:"update:check",key:"update:check",title:"You’re using FullBleed $installed",
+    rows.push(SettingRow {kind:"update:check",key:"update:check",title:"FullBleed $installed",help:last_checked(p.last,u.now),
         label:if u.busy=="check" {"Checking…"} else {"Check Now"},width:132,enabled:idle})
+    if !update_visible(u) {
+        rows.push(SettingRow {kind:"update:current",key:"update:current",title:"Release notes",label:"What’s New ↗",width:132})
+    }
     if !u.message.is_empty() {rows.push(SettingRow {kind:"note",title:u.message.clone()})}
     rows.push(SettingRow {kind:"section",title:"Preferences"})
     rows.push(SettingRow {kind:"segments",key:"update:channel",title:"Update channel",options:["Stable","Beta"],
@@ -98,7 +133,7 @@ test "update card offers one installation path and keeps manual downloads second
     assert !busy.enabled && release_actions(busy).len()==1
     u.busy="";u.folder="verified"
     let ready=update_offer(u,p)
-    assert ready.key=="update:cancel" && release_actions(ready).len()==1
+    assert ready.key=="update:quit" && release_actions(ready)[1].op=="update:cancel"
 }
 
 test "manual packages and beta invitations never promise installation on quit" {
@@ -115,21 +150,32 @@ test "manual packages and beta invitations never promise installation on quit" {
 }
 
 priv fn update_link(u:Updates,op:str) -> str {
-    if !is_upgrade(u.tag) {return ""}
     let root="https://github.com/afomera/fullbleed/releases"
+    if op=="update:current" {return "$root/tag/v${fullbleed_version()}"}
+    if !is_upgrade(u.tag) {return ""}
     if op=="update:notes" {return "$root/tag/${u.tag}"}
     if op=="update:download" {return "$root/download/${u.tag}/${update_filename(u.tag,u.suffix)}"}
     ""
 }
 
-priv fn update_badge(mut v:ui.View<Action>,t:Theme,x:f32,y:f32) {
+priv fn update_badge(mut v:ui.View<Action>,t:Theme,ready:bool,x:f32,y:f32) {
     v.stack("updateNotice",at(x,y,32.0,30.0)) {mut v =>
         let st=v.style(ui.Style {radius:7.0,hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.line))})
         v.stack("body",ui.Box {h:.Fill,style:st}) {mut v =>
             v.on_click(Action {op:"showUpdates"})
-            v.describe(ui.SELECTABLE,"Update available")
+            v.describe(ui.SELECTABLE,if ready {"Update ready"} else {"Update available"})
+            if ready {icon(mut v,"ready","checkmark",7.0,6.0,17.0,t.green);return}
             icon(mut v,"refresh","arrow.clockwise",7.0,6.0,17.0,t.muted)
             fill(mut v,"badge",22.0,3.0,6.0,6.0,t.accent,3.0)
         }
     }
+}
+
+test "installed notes, last check and active download reflect the local build" {
+    assert update_link(Updates {},"update:current").ends_with("/v${fullbleed_version()}")
+    assert last_checked(100,280)=="Checked 3 minutes ago"
+    assert last_checked(100,3700)=="Checked 1 hour ago"
+    let u=Updates {tag:"v9.0.0",managed:true,busy:"prepare",downloaded:1234567,total:3456789}
+    let row=update_offer(u,UpdatePrefs {})
+    assert row.help=="1.2 MB of 3.4 MB" && row.value==1234567 && row.maximum==3456789
 }

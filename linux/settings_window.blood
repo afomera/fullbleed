@@ -11,6 +11,11 @@ priv fn queue_preferences(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -
 priv fn preference_event(mut s:Linux,a:Action,win:ui.Window) needs {ui.WindowHost,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     let op=a.op
     if s.settings.open && s.settings.nav.page=="Updates" && (op.starts_with("update:") || op=="setting") {
+        if op=="update:quit" && !s.updates.folder.is_empty() && s.updates.request!="cancel" {
+            s.settings.open=false
+            s.pending.push(Action {op:"quit"})
+            return
+        }
         let link=update_link(s.updates,op)
         if !link.is_empty() {
             if !desktop_open(link) {s.updates.message="Couldn’t open your web browser."}
