@@ -250,6 +250,12 @@ priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation,Sear
         return
     }
     if s.waiting {return}
+    if op=="checkUpdates" || op=="showUpdates" {
+        open_settings(mut s)
+        navigate_settings(mut s.nav,"select","Updates")
+        if op=="checkUpdates" {request_check(mut s.updates)}
+        return
+    }
     if s.starting {
         if op=="toggleStart" {
             s.prefs.start_screen=!s.prefs.start_screen
@@ -495,7 +501,7 @@ priv fn present_frame(mut win:ui.Window,mut scene:ui.Scene<Action>,kind:ui.engin
 priv fn run() -> u8 needs {
         Mac, Foundation, Lifecycle, Anchors, Controls, LineIndex, Editor, Bitmap, Pasteboard, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, PointerControls, DefaultEditor, Finder, SearchControls, PickerHost,
-        TextControls, ShortcutHost, ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random
+        TextControls, ShortcutHost, ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env
 } {
     let pool=Lifecycle.pool()
     defer {Lifecycle.drain(pool)}
@@ -516,6 +522,8 @@ priv fn run() -> u8 needs {
     let panel=ui.Window.headless(.Dark)
     let form=ui.Scene.new<Action>(784.0,560.0)
     defer {close_client(mut s.channel);if picker.is_open() {Mac.picker_host(0);picker.close()};if panel.is_open() {let _=Mac.settings_host(0);panel.close()};Mac.finish();if pane.is_open() {pane.close()};win.close()}
+    s.updates=update_state(!Mac.testing())
+    let worker:Option<std.sys.IoChild> =.None
     let shown=false
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
@@ -526,6 +534,10 @@ priv fn run() -> u8 needs {
         let redraw=!s.clicks.is_empty() || !s.settings_actions.is_empty()
         let edits=std.mem.take(mut s.settings_actions)
         for edit in edits {settings_action(mut s,edit,mut form)}
+        if s.ready {
+            worker=update_tick(move worker,mut s.updates,mut s.prefs.updates,mut redraw)
+            if s.updates.save {s.updates.save=false;store_preferences(s.prefs)}
+        }
         let actions=std.mem.take(mut s.clicks)
         for a in actions {
             if a.op=="paneMenu" {
@@ -576,11 +588,11 @@ priv fn run() -> u8 needs {
                 let path=s.pending.try_remove(0) ?? ""
                 action(mut s,"openTab",0,path)
             }
-            if s.quit {return 0}
+            if s.quit {finish_updates(move worker,s.updates);return 0}
         }
         if s.ready && needs_layout() {layout_document(s,false)}
         poll_agent(mut s)
-        if s.themes.len()<2 {return 2}
+        if s.themes.len()<2 {finish_updates(move worker,s.updates);return 2}
         if redraw {
             if s.starting && s.logo.is_none() {s.logo=ui.ImageId {raw:app_logo(win.host_handle()).to_u32()}}
             let dark=s.themes[s.theme].dark
@@ -623,18 +635,20 @@ priv fn run() -> u8 needs {
             language_frame(mut s,mut picker,mut chooser,mut events.slice_mut(0,48))
         }
         let wait:u64=if (s.languages.open && chooser.wants_frame_now()) || scene.wants_frame_now() || !s.settings_actions.is_empty() || (s.settings_open && form.wants_frame_now()) {0} else if s.channel.client>=0 {5} else if s.languages.open || s.settings_open || pane.is_open() {12} else {75}
-        if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {return 0}
+        if !win.poll_inputs_with(wait,mut events.slice_mut(0,48),mut scene,mut s,ui.OutlineText {},render,respond) {finish_updates(move worker,s.updates);return 0}
     }
 }
 
 pub fn main() -> u8 {
     provide {Mac,std.sys.Host,std.os.Libc,Launcher,Foundation} {
-        if is_cli() {return cli(std.os.args())}
+        let args=std.os.args()
+        if !args.is_empty() && args[0]=="--fullbleed-update" {return update_worker(args)}
+        if is_cli() {return cli(args)}
     }
     provide {
         Mac, Foundation, Lifecycle, Anchors, Controls, LineIndex, Editor, Bitmap, Pasteboard, LanguageAssets, Typesetter, Canvas,
         Gallery, EditorHost, Pictures, EditorKit, PointerControls, DefaultEditor, Finder, SearchControls, PickerHost,
         TextControls, ShortcutHost, ui.WindowHost, std.sys.SystemFs, std.sys.Random.Live, std.os.Libc,
-        std.sys.Clock.Live
+        std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemEnv
     } {run()}
 }

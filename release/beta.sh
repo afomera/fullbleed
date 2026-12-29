@@ -24,6 +24,7 @@ for arch in arm64 x86_64; do
   collect "$mac" "FullBleed-$release_id-$arch.dmg"
   for ext in deb tar.gz; do
     collect "$linux/release" "FullBleed-$release_id-linux-$arch.$ext"
+    if [[ $ext == tar.gz ]]; then cp "$linux/release/FullBleed-$release_id-linux-$arch.$ext.sig" "$out/"; fi
   done
 done
 (cd "$out" && shasum -a 256 -c *.sha256)

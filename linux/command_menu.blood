@@ -20,6 +20,7 @@ priv fn menu_items(p:LinuxPreferences,query:str) -> Vec<LinuxCommand> {
     items.push(LinuxCommand {op:"revealCurrent",title:"Show in File Manager",chord:""})
     // Group file operations together and leave Quit at the bottom.
     let extra=[
+        ["checkUpdates","Check for Updates…",""],
         ["undo","Undo","z"],["redo","Redo","Z"],["cut","Cut","x"],["copy","Copy","c"],
         ["paste","Paste","v"],["pastePlain","Paste as Plain Text","V"],["all","Select all","a"],["mark:highlight","Highlight",""],
         ["outline","Toggle outline",""],["flipEditor","Switch editor",""],
@@ -43,7 +44,7 @@ priv fn menu_items(p:LinuxPreferences,query:str) -> Vec<LinuxCommand> {
                 "new"|"open"|"openFolder"|"save"|"saveAs"|"export"|"print"|"savePDF"|"revealCurrent"=>"File",
                 "undo"|"redo"|"copy"|"cut"|"paste"|"pastePlain"|"all"|"find"=>"Edit",
                 "newTab"|"close"|"reopen"|"prevTab"|"nextTab"=>"Tabs",
-                "settings"|"quit"=>"FullBleed",
+                "settings"|"checkUpdates"|"quit"=>"FullBleed",
                 "codePicker"|"formatTable"=>"Format",
                 _=>if c.op.starts_with("mark:") {"Format"} else {"View"}
             }

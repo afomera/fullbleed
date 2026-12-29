@@ -1,6 +1,7 @@
 namespace fullbleed
 
 priv struct Linux {
+    updates:Updates=Updates {}
     text_host:u64=0
     frame:WindowFrame=WindowFrame {}
     external_frame:WindowFrame=WindowFrame {}
@@ -163,6 +164,12 @@ priv fn dispatch(mut s:Linux,a:Action,win:ui.Window) -> bool needs {DesktopInput
     if picture_action(mut s,a,win) {return true}
     if s.popup.kind=="folder" && library_action(mut s,a,win) {return true}
     if !s.confirm && !s.starting && separate_action(mut s,a) {return true}
+    if !s.confirm && (op=="checkUpdates" || op=="showUpdates") {
+        let _=settings_action(mut s,Action {op:"settings"})
+        let _=settings_action(mut s,Action {op:"select",text:"Updates"})
+        if op=="checkUpdates" {request_check(mut s.updates)}
+        return true
+    }
     if !s.confirm && (op=="settings" || op=="zoomIn" || op=="zoomOut" || op=="zoomReset") {return settings_action(mut s,a)}
     if s.starting {
         if op=="toggleStart" {
@@ -357,6 +364,8 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
     let preferences=ui.Window.headless(.Dark)
     defer {if preferences.is_open() {preferences.close()}}
     let pref_scene=ui.Scene.new<Action>(940.0,690.0)
+    s.updates=update_state(!std.sys.Env.var("FULLBLEED_SOCKET").is_some())
+    let worker:Option<std.sys.IoChild> =.None
     let focus=true
     let events:Vec<ui.engine.HostEvent> =Vec.filled(48,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
     loop {
@@ -371,7 +380,10 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             if a.op=="windowFrame" {let _=window_frame(preferences,a.index);continue}
             preference_event(mut s,a,preferences)
         }
-        if !changes.is_empty() {scene.invalidate();secondary.invalidate()}
+        let changed=!changes.is_empty()
+        worker=update_tick(move worker,mut s.updates,mut s.settings.prefs.updates,mut changed)
+        if s.updates.save {s.updates.save=false;save_settings(mut s)}
+        if changed {scene.invalidate();secondary.invalidate();pref_scene.invalidate()}
         let now=std.sys.Clock.now()
         track_windows(mut s.settings.windows,s.settings.dir,win,preferences,pane,now)
         if s.copied_until!=0 && now>=s.copied_until {s.copied_until=0;pref_scene.invalidate()}
@@ -444,7 +456,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             }
             let previous_rev=s.d.doc.rev()
             let consumed=if s.detached=="read" {language_action(mut s,a,secondary)} else {language_action(mut s,a,scene)}
-            if !consumed && !dispatch(mut s,a,win) {return 0}
+            if !consumed && !dispatch(mut s,a,win) {finish_updates(move worker,s.updates);return 0}
             if a.op=="noteTip" {continue}
             if !s.detached.is_empty() {
                 if s.tabs.switched {s.mode=if s.detached=="read" {"write"} else {"read"}}
@@ -537,6 +549,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
 pub fn main() -> u8 {
     provide {std.sys.Host,ui.WindowHost,SyntaxHost,std.sys.FsSys,PictureHost,PrintDialog,DesktopInput,DesktopAccess,DesktopTheme,std.os.Libc} {
         let args=std.os.args()
+        if !args.is_empty() && args[0]=="--fullbleed-update" {return update_worker(args)}
         if args.len()==1 && args[0].starts_with("fullbleed:") {
             let empty=draft("Untitled.md","",true)
             empty.untitled=true

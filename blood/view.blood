@@ -28,6 +28,10 @@ priv fn toolbar(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
     button(mut v,t,"sidebar","sidebar.left","",92.0,12.0,32.0,s.sidebar)
     button(mut v,t,"open","folder","",129.0,12.0,32.0,false)
     let available=w-294.0
+    if !s.sidebar && update_visible(s.updates) {
+        available-=38.0
+        update_badge(mut v,t,w-128.0,12.0)
+    }
     label(mut v,"filename",s.doc.name,172.0,0.0,available,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
     let title_width=v.measure_text(s.doc.name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD))
     v.stack("modified",at(177.0+std.num.min(title_width,available),18.0,12.0,18.0)) {mut v =>
@@ -63,7 +67,7 @@ priv fn render(s:State,mut v:ui.View<Action>) {
     // vp() would allow relayout to reuse the old coordinates.
     let w=v.width()
     let h=v.height()
-    if s.starting {start_screen(mut v,s.recent,s.start_keys,s.logo,s.prefs.start_screen,t,w,h);return}
+    if s.starting {start_screen(mut v,s.recent,s.start_keys,s.logo,s.prefs.start_screen,update_visible(s.updates),t,w,h);return}
     let side=sidebar_width(s,w)
     let right=outline_width(s,w)
     let end=w-right
@@ -72,7 +76,7 @@ priv fn render(s:State,mut v:ui.View<Action>) {
     let st=v.style(ui.Style {bg:.Some(color(t.bar))})
     v.stack("main",ui.Box {h:.Fill,style:st}) {mut v =>
         toolbar(mut v,s,t,w)
-        if side>0.0 {sidebar(mut v,s.entries,s.recent,s.doc.path,t,side,h,false)}
+        if side>0.0 {sidebar(mut v,s.entries,s.recent,s.doc.path,t,side,h,false,update_visible(s.updates))}
         if right>0.0 {outline_panel(mut v,s.doc.headings,current_heading(s.doc),t,end,right,h)}
         if bar>55.0 {format_bar(mut v,s,t,side,end)}
         if tabbed(s) {tab_strip(mut v,s,t,end-side,side,bar)}

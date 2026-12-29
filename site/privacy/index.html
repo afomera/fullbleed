@@ -60,6 +60,7 @@
     <aside aria-label="Policy sections">
       <a href="#files">Files &amp; settings</a>
       <a href="#images">Remote images</a>
+      <a href="#updates">Software updates</a>
       <a href="#agents">Local agents</a>
       <a href="#contact">Contact</a>
     </aside>
@@ -73,6 +74,11 @@
         <h2>Remote images</h2>
         <p>When a document includes an image hosted online, FullBleed loads it directly from the image host. That host can see your IP address and the requested URL, which can include a unique identifier. FullBleed uses a temporary session with cookies disabled.</p>
         <p>Automatic loading is on by default. To choose which images to load, turn off <strong>Load remote images automatically</strong> in <strong>Settings → General</strong> before opening a document. Links you follow open in the corresponding app, such as your browser.</p>
+      </section>
+      <section id="updates">
+        <h2>Software updates</h2>
+        <p>Starting in 0.6.0 Beta 3, FullBleed checks GitHub Releases daily. You can turn off <strong>Check daily</strong> in <strong>Settings → Updates</strong> and check manually instead. Automatic installation is off by default.</p>
+        <p>GitHub receives your IP address and the request for the public release list. FullBleed compares versions and channels on your device. Downloads request a specific release and platform. No document content or device identifier is sent.</p>
       </section>
       <section id="agents">
         <h2>Local agents</h2>

@@ -22,7 +22,7 @@ Run the Mac tests and signing steps below. With a beta suffix, staging skips web
 
 On a Debian 13 build host for each Linux architecture, run `make linux-package` with the [Linux prerequisites](../linux/README.md), `patchelf` and `dpkg-deb`. Use the wgpu-native version and SHA-256 checks in `linux/Dockerfile`. The target builds a generic CPU binary, packages the graphics library alongside it, then checks the runtime path and MCP version in both extracted packages. Copy the files from `.build/linux/release/` back to the Mac under `.build/linux/release/` for ARM64 and `.build/linux-amd64/release/` for x86_64.
 
-Run `make beta-assets` to collect the two DMGs, four Linux packages and checksums. This step is local. After approval, push the intended revision and its beta tag, then create a GitHub **pre-release** from the repository root using Bash.
+Run `make beta-assets` to collect the two DMGs, four Linux packages, checksums and detached Linux archive signatures. The Mac signing host needs the private key at `~/.config/fullbleed-release/linux-update.pem` or `FULLBLEED_LINUX_SIGNING_KEY`. Back up the key securely outside Git. Installed clients pin the public key in `linux/update_linux.blood`. This step is local. After approval, push the intended revision and its beta tag, then create a GitHub **pre-release** from the repository root using Bash.
 
 ```bash
 source release/version.sh
@@ -44,8 +44,8 @@ Run `make build-dist` to test the distribution binary with ad hoc signing at `.b
 2. To review the layout, run `make dmg`. Open the resulting ad hoc preview under `.build/preview.*`, then eject it. Finder may prompt for automation access. Layout coordinates are in `release/dmg.sh`. The checked-in TIFF contains 1× and 2× representations. To refresh the artwork after editing the cover or `release/installer.html`, install Chrome, run `npm ci --prefix launch`, then `make dmg-art`.
 3. Run `make release` for Apple silicon. For Intel, run `make smoke-intel` under Rosetta, then `make sign-intel` and `make notarize-intel`. Both releases use Hardened Runtime and a secure timestamp. Each app and its disk image are signed, submitted to Apple, stapled, and checked with Gatekeeper. Run `make notarize` or `make notarize-intel` to resume a pending submission. After resuming Apple silicon, run `make download` to stage it.
 4. Verify both mounted installers and review the website. Staging copies each versioned DMG and checksum into `site/downloads/` and updates the corresponding installed size on the homepage. Check the [launch film](../launch/README.md) size card when the installed size changes.
-5. Run `make linux-package` on both Linux architectures as described above. Copy the four versioned Linux `.sha256` files into `site/downloads/`. Staging the Mac release also updates the homepage’s versioned Linux links and setup guide URL.
-6. Run `make site` and commit the source changes and all six versioned checksums. Keep the installers out of Git. Upload both Mac filenames from each folder below, the four Linux packages, and all matching `.sha256` files to the same GitHub release.
+5. Run `make linux-package` on both Linux architectures as described above. Copy the packages and checksums to the signing host, then run `make sign-linux`. Copy the four versioned Linux `.sha256` files into `site/downloads/`. Staging the Mac release also updates the homepage’s versioned Linux links and setup guide URL.
+6. Run `make site` and commit the source changes and all six versioned checksums. Keep the installers out of Git. Upload both Mac filenames from each folder below, the four Linux packages, both `.tar.gz.sig` signatures, and all matching `.sha256` files to the same GitHub release.
 
 | Folder under `.build/release/` | Versioned installer | Stable download |
 | --- | --- | --- |

@@ -2,6 +2,7 @@ namespace fullbleed
 
 @derive(std.Json)
 priv struct Preferences {
+    updates:UpdatePrefs=UpdatePrefs {}
     light_theme:str="Light"
     dark_theme:str="Dark"
     start_screen:bool=true
@@ -92,6 +93,7 @@ priv fn current_heading(d:Document) -> u64 {
 }
 
 priv struct State {
+    updates:Updates=Updates {}
     home:str=""
     // One width-independent display list shared by every layout of the active tab.
     page:Page=Page {generation:0}

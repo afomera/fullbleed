@@ -95,6 +95,7 @@ priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32
     let x=w-15.0-width
     label(mut v,"label",item.title,15.0,0.0,x-20.0,h,13.0,t.ink,ui.FACE_REGULAR)
     if item.kind=="segments" {settings_segments(mut v,t,item,x,width)}
+    if item.kind.starts_with("update:") {settings_button(mut v,t,item.key,item.label,x,9.0,width,item.enabled,Action {op:item.kind.clone()})}
     if item.kind=="copy" {settings_button(mut v,t,"copy",item.label,x,9.0,width,true,Action {op:"copyAgent",index:item.value})}
 }
 
@@ -200,7 +201,7 @@ priv fn draw_preferences(s:Linux,mut v:ui.View<Action>) {
     let left=(area-width)*0.5
     let t=s.palette
     let page=s.settings.nav.page
-    let rows=linux_settings_rows(page,s.settings,width<510.0,s.detached,s.starting)
+    let rows=if page=="Updates" {update_rows(s.updates,s.settings.prefs.updates)} else {linux_settings_rows(page,s.settings,width<510.0,s.detached,s.starting)}
     let height:f32=16.0
     for row in rows {height+=setting_height(row,width)}
     let columns:u64=if width>560.0 && s.settings.library.len()>2 {3} else {2}
@@ -222,11 +223,11 @@ priv fn draw_preferences(s:Linux,mut v:ui.View<Action>) {
             for command in commands(s.settings.prefs) {
                 if command.op=="settings" {shortcut_key(mut v,command.chord,Action {op:"closeSettings"})}
             }
-            for i in 0..5 {
+            for i in 0..settings_categories().len() {
                 v.key(.Char {ch:49u32+i.to_u32()},ui.Mods {cmd:true},Action {op:"select",text:settings_categories()[i].title.clone()})
             }
         }
-        settings_sidebar(mut v,s.settings.nav,t,side,h)
+        settings_sidebar(mut v,s.settings.nav,t,side,h,update_visible(s.updates))
         label(mut v,"app","FullBleed",18.0,7.0,side-36.0,21.0,15.0,t.ink,ui.FACE_BOLD)
         label(mut v,"version","Version ${fullbleed_version()}",18.0,28.0,side-28.0,18.0,12.0,t.muted,ui.FACE_REGULAR)
         for i in 0..2 {

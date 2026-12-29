@@ -46,6 +46,13 @@ priv fn settings_action(mut s:State,a:Action,mut scene:ui.Scene<Action>) needs {
         return
     }
     let op=a.op
+    if s.nav.page=="Updates" && (op.starts_with("update:") || op=="setting") {
+        let link=update_link(s.updates,op)
+        if !link.is_empty() {
+            let _=Foundation.open(Foundation.workspace(Foundation.workspace_class()),Foundation.url(Foundation.url_class(),ns(link)))
+        } else {update_action(mut s.updates,mut s.prefs.updates,a,update_now())}
+        return
+    }
     if op=="select" || op=="back" || op=="forward" {
         navigate_settings(mut s.nav,op,a.text)
     } else if op=="setting" {

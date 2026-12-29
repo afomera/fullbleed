@@ -1,0 +1,190 @@
+namespace fullbleed
+
+// Only the child process touches the network. Its arguments contain a tag and
+// a channel, never a URL, a document name or a caller-selected install path.
+priv struct UpdateError {message:str}
+@derive(std.Json)
+priv struct UpdateReply {tag:str="",folder:str="",error:str=""}
+
+priv fn update_tool(path:str,args:Vec<str>) -> str needs {std.sys.Process} fails {UpdateError} {
+    let cmd=std.sys.command(path)
+    cmd.args=args.clone()
+    cmd.timeout_ns=150_000_000_000
+    let out=std.sys.Process.run_status(cmd) ?? fail UpdateError {message:"Couldn’t run $path."}
+    if !(out.status is .Code {code:0}) {fail UpdateError {message:"Update failed at $path."}}
+    out.stdout.trim()
+}
+
+priv fn github(url:str,size:u64,file:str) -> str needs {std.sys.Process} fails {UpdateError} {
+    let args:Vec<str> =["-q","--fail","--silent","--location","--max-redirs","5","--proto","=https","--proto-redir","=https",
+        "--user-agent","FullBleed","--connect-timeout","10","--max-time",if file.is_empty() {"25"} else {"120"},
+        "--max-filesize","$size",url.clone()]
+    if !file.is_empty() {args.push("--output");args.push(file.clone())}
+    update_tool("/usr/bin/curl",args) ?? fail UpdateError {message:"Couldn’t reach GitHub. Check your connection and try again later."}
+}
+
+priv fn update_filename(tag:str,suffix:str) -> str {
+    "FullBleed-${tag[1..tag.len()]}-$suffix"
+}
+
+priv fn update_arch() -> str {if std.os.host_cpu() is .Aarch64 {"arm64"} else {"x86_64"}}
+
+priv fn update_asset(rows:Vec<UpdateRelease>,tag:str,name:str) -> Option<UpdateAsset> {
+    for r in rows {
+        if r.draft || r.tag_name!=tag || r.prerelease!=tag.contains("-beta.") {continue}
+        for a in r.assets {
+            if a.state=="uploaded" && a.name==name && a.size>0 && a.size<=100000000 &&
+                a.digest.starts_with("sha256:") && a.digest.len()==71 {return .Some(a.clone())}
+        }
+    }
+    .None
+}
+
+priv fn fetch_update(op:str,beta:bool,tag:str) -> UpdateReply needs {std.sys.Process,std.sys.Fs,std.sys.Env} fails {UpdateError} {
+    let exe=std.sys.Process.self_path() ?? fail UpdateError {message:"Cannot locate FullBleed."}
+    let suffix=platform_suffix(exe)
+    let raw=github("https://api.github.com/repos/afomera/fullbleed/releases?per_page=30",4194304,"")?
+    let rows=std.json.decode<Vec<UpdateRelease>>(raw) ?? fail UpdateError {message:"Couldn’t read the GitHub release list."}
+    let selected=choose_release(rows,"v${fullbleed_version()}",beta,suffix)
+    if op=="check" {return UpdateReply {tag:move selected}}
+    if op!="prepare" || tag!=selected || !is_upgrade(tag) || (!beta && tag.contains("-beta.")) {
+        fail UpdateError {message:"Releases changed. Check again for the latest update."}
+    }
+    let name=update_filename(tag,suffix)
+    let asset=update_asset(rows,tag,name) ?? fail UpdateError {message:"The release is missing its checksum."}
+    let app=update_target(exe)
+    if app.is_empty() {fail UpdateError {message:"Install this copy first or download the update manually."}}
+    let parent=std.path.parent(app) ?? fail UpdateError {message:"No installation folder."}
+    let folder=update_tool("/usr/bin/mktemp",["-d","$parent/.fullbleed-update.XXXXXXXX"]) ??
+        fail UpdateError {message:"The installation folder isn’t writable. Download the update manually."}
+    let keep=false
+    defer {if !keep {let _=try std.sys.Fs.remove_tree(folder)}}
+    let url="https://github.com/afomera/fullbleed/releases/download/$tag/$name"
+    let file="$folder/$name"
+    let _=github(url,asset.size,file)?
+    let info=std.sys.Fs.stat(file) ?? fail UpdateError {message:"Missing download."}
+    if info.len!=asset.size || "sha256:${platform_digest(file)?}"!=asset.digest {
+        fail UpdateError {message:"The download didn’t match its checksum. Please try again."}
+    }
+    stage_update(app,folder,file,tag,url)?
+    keep=true
+    UpdateReply {tag:tag.clone(),folder:folder.clone()}
+}
+
+priv fn update_worker(args:Vec<str>) -> u8 needs {std.sys.Process,std.sys.Fs,std.sys.Env,std.sys.Stdio} {
+    if args.len()!=4 || (args[1]!="check" && args[1]!="prepare") {return 1}
+    let reply=fetch_update(args[1],args[2]=="beta",args[3]) catch {
+        UpdateError {message}=>UpdateReply {error:move message}
+    }
+    std.sys.Stdio.write_out(std.json.encode(reply)) ?? return 1
+    0
+}
+
+priv fn update_now() -> i64 needs {std.sys.Clock} {std.sys.Clock.wall().ns/1_000_000_000}
+
+priv fn update_state(enabled:bool) -> Updates needs {std.sys.Process,std.sys.Clock,std.sys.Env} {
+    let exe=std.sys.Process.self_path() ?? ""
+    Updates {managed:!update_target(exe).is_empty(),suffix:platform_suffix(exe),
+        poll:if enabled {std.sys.Clock.now()+5_000_000_000} else {std.u64.MAX}}
+}
+
+priv fn finish_check(mut u:Updates,mut p:UpdatePrefs,reply:UpdateReply,now:i64) {
+    let preparing=u.busy=="prepare"
+    u.busy=""
+    if !reply.error.is_empty() {u.message=reply.error.clone();return}
+    if preparing {
+        if reply.tag!=u.tag || reply.folder.is_empty() {u.message="Unable to prepare update.";return}
+        u.folder=reply.folder.clone()
+        u.message="Verified and ready. Quit normally to install, then open FullBleed again."
+        return
+    }
+    p.available=reply.tag.clone()
+    p.last=now
+    p.checked=fullbleed_version()
+    u.save=true
+    show_offer(mut u,p,u.explain,now)
+}
+
+priv fn worker_reply(move child:std.sys.IoChild) -> Option<UpdateReply> needs {std.sys.Process} {
+    let data=std.bytes.Bytes.new()
+    while data.len()<4096 {
+        if (child.read_stdout_some(mut data) ?? 0)==0 {break}
+    }
+    let result=child.close() ?? return .None
+    if !(result.status is .Code {code:0}) {return .None}
+    .Some(std.json.decode<UpdateReply>(data.to_str() ?? return .None) ?? return .None)
+}
+
+priv fn update_tick(move job:Option<std.sys.IoChild>,mut u:Updates,mut p:UpdatePrefs,mut redraw:bool)
+        -> Option<std.sys.IoChild> needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+    if move job is .Some(child) {
+        let status=child.try_wait() ?? {
+            let _=child.abort()
+            u.busy="";u.message="Couldn’t check for updates.";redraw=true;return .None
+        }
+        if !status.is_some() {return .Some(move child)}
+        let reply=worker_reply(move child) ?? UpdateReply {error:"Couldn’t check for updates."}
+        if u.request.is_empty() {finish_check(mut u,mut p,reply,update_now())}
+        else if u.request=="cancel" {u.busy="";u.folder=reply.folder.clone()}
+        redraw=true
+    }
+    if u.request=="cancel" {
+        u.request=""
+        if !u.folder.is_empty() {let _=try std.sys.Fs.remove_tree(u.folder)}
+        u.folder=""
+        u.message="Update canceled."
+        redraw=true
+    }
+    let tick=std.sys.Clock.now()
+    if tick>=u.poll && p.automatic && u.request.is_empty() && u.folder.is_empty() {
+        let now=update_now()
+        let first=u.tag.is_empty() && u.message.is_empty()
+        u.poll=tick+60_000_000_000
+        if p.checked!=fullbleed_version() || p.last>now || p.last<=now-86400 {
+            u.request="check";u.explain=false
+            u.poll=tick+3_600_000_000_000
+        } else if first || (p.later>0 && now>=p.later) {
+            if now>=p.later {p.later=0}
+            show_offer(mut u,p,false,now)
+            redraw=true
+        }
+    }
+    if u.request.is_empty() {return .None}
+    redraw=true
+    u.busy=std.mem.take(mut u.request)
+    u.message=if u.busy=="prepare" {"Downloading and verifying the update…"} else {"Checking GitHub Releases…"}
+    let cmd=std.sys.command(std.sys.Process.self_path() ?? "")
+    cmd.args=["--fullbleed-update",u.busy.clone(),if beta_channel(p) {"beta"} else {"stable"},u.tag.clone()]
+    let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Null,stdout:.Capture,stderr:.Null,own_group:true,reset_sigpipe:true}) ?? {
+        u.busy="";u.message="Unable to start the update check.";return .None
+    }
+    .Some(move child)
+}
+
+// Called only after all normal save prompts have succeeded. The verified copy
+// and installation live on the same volume. An exchange failure leaves it intact.
+priv fn finish_updates(move job:Option<std.sys.IoChild>,u:Updates) needs {std.sys.Process,std.sys.Fs,std.sys.Env} {
+    if move job is .Some(child) {
+        if (child.try_wait() ?? .None).is_some() {
+            if worker_reply(move child) is .Some(reply) {
+                if !reply.folder.is_empty() {let _=try std.sys.Fs.remove_tree(reply.folder)}
+            }
+        } else {let _=child.abort()}
+    }
+    if u.folder.is_empty() {return}
+    if u.request=="cancel" || !is_upgrade(u.tag) {let _=try std.sys.Fs.remove_tree(u.folder);return}
+    let exe=std.sys.Process.self_path() ?? return
+    let app=update_target(exe)
+    if app.is_empty() {return}
+    let folder=u.folder
+    let cleanup=true
+    defer {if cleanup {let _=try std.sys.Fs.remove_tree(folder)}}
+    let next=verified_install(app,folder,u.tag) ?? return
+    std.sys.Fs.exchange(app,next) ?? return
+    // Exercise the installed executable and its loader before releasing the
+    // old copy. Preserve both if even the rollback fails.
+    let result=update_tool(update_cli(app),["--version"]) ?? ""
+    if result!="FullBleed ${u.tag[1..u.tag.len()]}" {
+        std.sys.Fs.exchange(app,next) ?? {cleanup=false;return}
+    }
+}

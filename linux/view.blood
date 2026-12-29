@@ -126,7 +126,7 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
     if s.starting {
         settings_shortcuts(mut v,s)
         v.key(.Enter,ui.Mods {},Action {op:"new"})
-        start_screen(mut v,s.library.recent,launch_keys(s.settings.prefs),s.logo,s.settings.prefs.start_screen,t,w,h)
+        start_screen(mut v,s.library.recent,launch_keys(s.settings.prefs),s.logo,s.settings.prefs.start_screen,update_visible(s.updates),t,w,h)
         return
     }
     let top=content_top(s)
@@ -159,9 +159,14 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
         } else {
             button(mut v,t,"sidebar","sidebar.left","",12.0,12.0,32.0,s.sidebar)
             button(mut v,t,"open","folder","",49.0,12.0,32.0,s.tool=="open")
-            label(mut v,"filename",if status_title {s.d.status} else {name},92.0,0.0,w-253.0,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
+            let available=w-253.0
+            if left==0.0 && update_visible(s.updates) {
+                available-=38.0
+                update_badge(mut v,t,w-166.0,12.0)
+            }
+            label(mut v,"filename",if status_title {s.d.status} else {name},92.0,0.0,available,54.0,13.5,t.ink,ui.FACE_SEMIBOLD)
             if s.d.dirty && !status_title {
-                let len=std.num.min(w-253.0,v.measure_text(name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD)))
+                let len=std.num.min(available,v.measure_text(name,ui.Font.sized(13.5,ui.FACE_SEMIBOLD)))
                 fill(mut v,"dirty",100.0+len,24.0,6.0,6.0,t.accent,3.0)
             }
             button(mut v,t,"format","textformat","",w-128.0,12.0,32.0,s.tool=="format")
@@ -169,7 +174,7 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
             button(mut v,t,"commandMenu","ellipsis","",w-52.0,12.0,32.0,s.menu.open)
         }
         fill(mut v,"rule",0.0,54.0,w,1.0,t.line,0.0)
-        if left>0.0 {sidebar(mut v,s.entries,s.library.recent,s.d.path,t,left,h,true)}
+        if left>0.0 {sidebar(mut v,s.entries,s.library.recent,s.d.path,t,left,h,true,update_visible(s.updates))}
         if right>0.0 {
             let active=0u64
             let ln=s.rows[row_at(s.rows,s.d.sel.caret)].line

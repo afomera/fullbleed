@@ -203,6 +203,9 @@ def run():
                             assert len(done)==(3 if os.getenv("FULLBLEED_FILM_AGENTS") else 6 if os.getenv("FULLBLEED_FILM_ACTIONS") else 30)
                             print('PASS — native launch film frames')
                             return
+                        if os.getenv('FULLBLEED_UPDATE_TEST'):
+                            print('PASS — update menu and channel preferences')
+                            return
                         if os.getenv('FULLBLEED_SETTINGS_TEST'):
                             print('PASS — Settings, split controls, shortcuts, theme editing and appearance')
                             return

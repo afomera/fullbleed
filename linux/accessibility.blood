@@ -53,7 +53,9 @@ priv fn access_settings(s:Linux,mut list:AccessActions) -> str {
             access_control(mut list,"R",theme.name==s.palette.name,"Theme: $name","",Action {op:"appearance:choose",index:i})
         }
     }
-    for row in linux_settings_rows(page,s.settings,false,s.detached,s.starting) {
+    let rows=if page=="Updates" {update_rows(s.updates,s.settings.prefs.updates)} else {linux_settings_rows(page,s.settings,false,s.detached,s.starting)}
+    for row in rows {
+        if row.kind.starts_with("update:") && row.enabled {access_button(mut list,row.label,Action {op:row.kind.clone()})}
         summary.push(row.title)
         if row.kind=="switch" {
             summary.push(if row.value==1 {" on"} else {" off"})
@@ -150,6 +152,7 @@ priv fn accessibility_tick(mut s:Linux,win:ui.Window,pane:ui.Window,preferences:
             }
         }
         access_button(mut list,"Settings",Action {op:"settings"})
+        if update_visible(s.updates) {access_button(mut list,"Update available",Action {op:"showUpdates"})}
     }
     let command=if doc {
         DesktopAccess.update(s.d.doc.text(),title,list.names,s.tabs.id+1,s.d.doc.rev(),s.d.sel.anchor,s.d.sel.caret,if editing {active+1} else {active},mut reply)

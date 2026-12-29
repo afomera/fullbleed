@@ -10,6 +10,13 @@ priv fn queue_preferences(mut s:Linux,move a:Action,move cmds:ui.Cmds<Action>) -
 
 priv fn preference_event(mut s:Linux,a:Action,win:ui.Window) needs {ui.WindowHost,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     let op=a.op
+    if s.settings.open && s.settings.nav.page=="Updates" && (op.starts_with("update:") || op=="setting") {
+        let link=update_link(s.updates,op)
+        if !link.is_empty() {
+            if !desktop_open(link) {s.updates.message="Couldn’t open your web browser."}
+        } else {update_action(mut s.updates,mut s.settings.prefs.updates,a,update_now())}
+        return
+    }
     if op=="quit" || op=="setting" && a.text=="separate" {
         s.pending.push(a.clone())
         return

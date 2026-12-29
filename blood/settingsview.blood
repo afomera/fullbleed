@@ -17,7 +17,7 @@ priv fn render_settings(s:State,mut v:ui.View<Action>) {
     let height=if page=="Appearance" {appearance_height(s,width)} else if page=="Shortcuts" {shortcuts_height(s,width)} else {settings_page_height(s,width)}
     let bg=v.style(ui.Style {bg:.Some(color(t.paper))})
     v.stack("settings",ui.Box {h:.Fill,style:bg}) {mut v =>
-        settings_sidebar(mut v,s.nav,t,side,h)
+        settings_sidebar(mut v,s.nav,t,side,h,update_visible(s.updates))
         for i in 0..2 {
             let enabled=if i==0 {s.nav.back} else {s.nav.forward}
             let op=if i==0 {"back"} else {"forward"}

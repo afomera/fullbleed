@@ -38,7 +38,7 @@ priv fn file_row(mut v:ui.View<Action>,item:FileEntry,path:str,t:Theme,i:u64,w:f
     }
 }
 
-priv fn sidebar(mut v:ui.View<Action>,entries:Vec<FileEntry>,recent:Vec<str>,path:str,t:Theme,side:f32,h:f32,context_menu:bool) {
+priv fn sidebar(mut v:ui.View<Action>,entries:Vec<FileEntry>,recent:Vec<str>,path:str,t:Theme,side:f32,h:f32,context_menu:bool,notice:bool) {
     let w=side-20.0
     fill(mut v,"panel",0.0,55.0,side,h-55.0,t.panel,0.0)
     fill(mut v,"edge",side-1.0,55.0,1.0,h-55.0,t.line,0.0)
@@ -51,6 +51,7 @@ priv fn sidebar(mut v:ui.View<Action>,entries:Vec<FileEntry>,recent:Vec<str>,pat
     let height=h-141.0
     fill(mut v,"settingsRule",0.0,h-42.0,side-1.0,1.0,t.line,0.0)
     button(mut v,t,"settings","gearshape","Settings",8.0,h-36.0,96.0,false)
+    if notice {update_badge(mut v,t,side-42.0,h-36.0)}
     v.stack("navigation",at(10.0,99.0,w,height)) {mut v =>
         v.scroll("files",ui.Box.fill()) {mut v =>
             v.stack("content",ui.Box.fixed(w,std.num.max(height,bottom+54.0+count.to_f32()*30.0))) {mut v =>

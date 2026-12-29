@@ -6,6 +6,7 @@ priv fn application_menu() -> ui.Menu<str> {
     let m=ui.Menu.new<str>()
     m.menu("FullBleed") {mut sub =>
         sub.item("About FullBleed","about")
+        sub.item("Check for Updates…","checkUpdates")
         sub.line()
         sub.item("Settings…","settings");sub.key(ui.cmd(","))
         sub.line()

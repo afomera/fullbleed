@@ -1,0 +1,58 @@
+namespace fullbleed
+
+priv fn update_cli(app:str) -> str {"$app/Contents/Resources/fullbleed"}
+
+priv fn platform_suffix(exe:str) -> str {"${update_arch()}.dmg"}
+
+priv fn update_target(exe:str) -> str {
+    let tail="/Contents/MacOS/FullBleed"
+    if !exe.ends_with(".app$tail") || exe.starts_with("/Volumes/") || exe.contains("/AppTranslocation/") {return ""}
+    exe[0..exe.len()-tail.len()].clone()
+}
+
+priv fn platform_digest(file:str) -> str needs {std.sys.Process} fails {UpdateError} {
+    update_tool("/usr/bin/shasum",["-a","256",file.clone()])?.split(" ")[0].clone()
+}
+
+priv fn developer_id(path:str) needs {std.sys.Process} fails {UpdateError} {
+    let rule="-R=anchor apple generic and certificate leaf[subject.OU] = \"TU4485Z3KR\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    let _=update_tool("/usr/bin/codesign",["--verify","--strict","--deep",move rule,path.clone()])?
+}
+
+priv fn update_plist(app:str,key:str) -> str needs {std.sys.Process} fails {UpdateError} {
+    update_tool("/usr/bin/plutil",["-extract",key.clone(),"raw","-o","-","$app/Contents/Info.plist"])?
+}
+
+priv fn signed_version(app:str,tag:str) -> u64 needs {std.sys.Process,std.sys.Fs} fails {UpdateError} {
+    let stat=std.sys.Fs.lstat(app) ?? fail UpdateError {message:"App bundle missing."}
+    if !(stat.kind is .Dir) {fail UpdateError {message:"Invalid app bundle."}}
+    developer_id(app)?
+    let core=update_plist(app,"CFBundleShortVersionString")?
+    let beta=update_plist(app,"FullBleedPrerelease") ?? ""
+    let actual=if beta.is_empty() {"v$core"} else {"v$core-$beta"}
+    if actual!=tag || update_plist(app,"CFBundleIdentifier")?!="app.fullbleed" ||
+        update_plist(app,"CFBundleExecutable")?!="FullBleed" {
+        fail UpdateError {message:"The signed app doesn’t match this release."}
+    }
+    if !update_tool("/usr/bin/file",["-b","$app/Contents/MacOS/FullBleed"])?.contains(update_arch()) {fail UpdateError {message:"Wrong processor architecture."}}
+    std.num.parse_u64(update_plist(app,"CFBundleVersion")?) ?? fail UpdateError {message:"Invalid build number."}
+}
+
+priv fn verified_install(app:str,folder:str,tag:str) -> str needs {std.sys.Process,std.sys.Fs} fails {UpdateError} {
+    let next="$folder/FullBleed.app"
+    let old=signed_version(app,"v${fullbleed_version()}")?
+    if signed_version(next,tag)?<=old {fail UpdateError {message:"The installed build is newer."}}
+    let _=update_tool("/usr/sbin/spctl",["--assess","--type","execute",next.clone()])?
+    move next
+}
+
+priv fn stage_update(app:str,folder:str,file:str,tag:str,url:str) needs {std.sys.Process,std.sys.Fs} fails {UpdateError} {
+    developer_id(file)?
+    let _=update_tool("/usr/sbin/spctl",["--assess","--type","open","--context","context:primary-signature",file.clone()])?
+    let mount="$folder/mount"
+    let _=update_tool("/usr/bin/hdiutil",["attach","-readonly","-nobrowse","-noautoopen","-mountpoint",mount.clone(),file.clone()])?
+    defer {let _=try update_tool("/usr/bin/hdiutil",["detach",mount.clone()])}
+    let _=signed_version("$mount/FullBleed.app",tag)?
+    let _=update_tool("/usr/bin/ditto",["$mount/FullBleed.app","$folder/FullBleed.app"])?
+    let _=verified_install(app,folder,tag)?
+}

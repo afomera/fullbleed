@@ -1,0 +1,65 @@
+namespace fullbleed
+
+priv fn update_button(key:str,title:str,label:str,enabled:bool) -> SettingRow {
+    SettingRow {kind:"update:$key",key:"update:$key",title:title.clone(),label:label.clone(),width:148,enabled:enabled}
+}
+
+priv fn update_rows(u:Updates,p:UpdatePrefs) -> Vec<SettingRow> {
+    let ready=!u.folder.is_empty()
+    let idle=u.busy.is_empty() && !ready
+    let rows:Vec<SettingRow> =[
+        SettingRow {kind:"section",title:"Software update"},
+        update_button("check","FullBleed ${fullbleed_version()}",if u.busy=="check" {"Checking…"} else {"Check Now"},idle)
+    ]
+    if !u.tag.is_empty() {
+        let join=invite(p,u.tag)
+        rows.push(update_button("notes","FullBleed ${u.tag}","Release Notes ↗",true))
+        if ready {
+            rows.push(update_button("cancel","Installs on quit","Cancel Update",true))
+        } else {
+            if join {rows.push(update_button("join","Try this beta","Switch to Beta",idle))}
+            else if u.managed {
+                rows.push(update_button("get","Install on quit",if idle {"Download"} else {"Preparing…"},idle))
+            }
+            if !join {
+                rows.push(update_button("download",if u.managed {"Install manually"} else {"Download package"},"Download ↗",true))
+            }
+            if idle {
+                rows.push(update_button("later","Remind me tomorrow","Later",true))
+                rows.push(update_button("skip",if join {"Skip this beta series"} else {"Skip this version"},"Skip",true))
+            }
+        }
+    }
+    if !u.message.is_empty() {rows.push(SettingRow {kind:"note",title:u.message.clone()})}
+    rows.push(SettingRow {kind:"section",title:"Preferences"})
+    rows.push(SettingRow {kind:"segments",key:"update:channel",title:"Update channel",options:["Stable","Beta"],
+        width:176,value:if beta_channel(p) {1} else {0},enabled:idle})
+    rows.push(SettingRow {kind:"note",title:if beta_channel(p) {"Beta includes new betas and stable releases."}
+        else {"Stable installs only stable releases. Switching channels never downgrades FullBleed."}})
+    rows.push(SettingRow {kind:"section",title:"Automatic updates"})
+    rows.push(setting_switch("update:auto","Check daily",p.automatic))
+    if p.automatic && u.managed {rows.push(setting_switch("update:install","Download and install on quit",p.install))}
+    rows.push(SettingRow {kind:"note",title:if u.managed {"FullBleed checks GitHub Releases. Updates wait for you to quit and take effect the next time you open the app."}
+        else {"FullBleed checks GitHub Releases. Use your package manager or replace the downloaded copy to install an update."}})
+    move rows
+}
+
+priv fn update_link(u:Updates,op:str) -> str {
+    if !is_upgrade(u.tag) {return ""}
+    let root="https://github.com/afomera/fullbleed/releases"
+    if op=="update:notes" {return "$root/tag/${u.tag}"}
+    if op=="update:download" {return "$root/download/${u.tag}/${update_filename(u.tag,u.suffix)}"}
+    ""
+}
+
+priv fn update_badge(mut v:ui.View<Action>,t:Theme,x:f32,y:f32) {
+    v.stack("updateNotice",at(x,y,32.0,30.0)) {mut v =>
+        let st=v.style(ui.Style {radius:7.0,hover_bg:.Some(color(t.hover)),pressed_bg:.Some(color(t.line))})
+        v.stack("body",ui.Box {h:.Fill,style:st}) {mut v =>
+            v.on_click(Action {op:"showUpdates"})
+            v.describe(ui.SELECTABLE,"Update available")
+            icon(mut v,"refresh","arrow.clockwise",7.0,6.0,17.0,t.muted)
+            fill(mut v,"badge",22.0,3.0,6.0,6.0,t.accent,3.0)
+        }
+    }
+}

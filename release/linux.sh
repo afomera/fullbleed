@@ -50,7 +50,7 @@ Maintainer: Andrea Fomera <afomera@hey.com>
 Section: editors
 Priority: optional
 Installed-Size: $(du -sk "$stage/deb/usr" | cut -f1)
-Depends: libc6 (>= 2.38), libgcc-s1, liblzma5, libcurl4t64, libgdk-pixbuf-2.0-0, libglib2.0-0t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfribidi0, libfontconfig1, libfreetype6, libvulkan1, librsvg2-common, webp-pixbuf-loader
+Depends: curl, ca-certificates, libc6 (>= 2.38), libgcc-s1, liblzma5, libcurl4t64, libgdk-pixbuf-2.0-0, libglib2.0-0t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfribidi0, libfontconfig1, libfreetype6, libvulkan1, librsvg2-common, webp-pixbuf-loader
 Recommends: mesa-vulkan-drivers | vulkan-icd, zenity | kdialog, weasyprint, libgtk-4-1, libglib2.0-bin, fonts-inter
 Homepage: https://fullbleed.app
 Description: FullBleed $version Markdown editor

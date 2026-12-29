@@ -1,0 +1,74 @@
+namespace fullbleed
+
+priv fn update_cli(app:str) -> str {"$app/bin/fullbleed"}
+
+priv fn platform_suffix(exe:str) -> str {
+    let ext=if exe=="/usr/bin/fullbleed" {"deb"} else {"tar.gz"}
+    "linux-${update_arch()}.$ext"
+}
+
+// Only the per-user layout created by install.sh belongs to us. Leave package
+// managers, system installs and extracted archives in control of their files.
+priv fn update_target(exe:str) -> str needs {std.sys.Env} {
+    let home=std.sys.Env.var("HOME") ?? return ""
+    let dest="$home/.local/opt/fullbleed"
+    if home.starts_with("/") && exe=="$dest/bin/fullbleed" {move dest} else {""}
+}
+
+priv fn platform_digest(file:str) -> str needs {std.sys.Process} fails {UpdateError} {
+    update_tool("/usr/bin/sha256sum",[file.clone()])?.split(" ")[0].clone()
+}
+
+// The exchange replaces the dedicated install tree. Refuse extra files so a
+// locally added document or a customized install can never be removed with it.
+priv fn owned_install(app:str,relative:str) -> bool needs {std.sys.Fs} {
+    let folder=std.sys.Fs.lstat(if relative.is_empty() {app.clone()} else {"$app/$relative"}) ?? return false
+    if !(folder.kind is .Dir) {return false}
+    let entries=std.sys.Fs.list("$app/$relative") ?? return false
+    for entry in entries {
+        let path=if relative.is_empty() {entry.name.clone()} else {"$relative/${entry.name}"}
+        if path=="bin" || path=="lib" || path=="lib/fullbleed" || path=="share" || path=="share/doc" || path=="share/doc/fullbleed" {
+            if !owned_install(app,path) {return false}
+        } else {
+            if path!="bin/fullbleed" && path!="lib/fullbleed/libwgpu_native.so" && path!="share/doc/fullbleed/README.md" &&
+                path!="share/doc/fullbleed/copyright" {return false}
+            let info=std.sys.Fs.lstat("$app/$path") ?? return false
+            if !(info.kind is .File) {return false}
+        }
+    }
+    true
+}
+
+priv fn verify_archive(file:str,folder:str) needs {std.sys.Process,std.sys.Fs} fails {UpdateError} {
+    let key="-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnxIkH9m0t5ZzyxStxCXP0rjBgAB2\nswBA4C+TQbUQhcQldWy4WaoDT/nocy/tVHud/YK/o+IteBUTfs/QkV/ZNw==\n-----END PUBLIC KEY-----\n"
+    std.sys.Fs.write_atomic("$folder/key.pem",key) ?? fail UpdateError {message:"Couldn’t stage the release key."}
+    let _=update_tool("/usr/bin/openssl",["dgst","-sha256","-verify","$folder/key.pem","-signature","$folder/archive.sig",file.clone()]) ??
+        fail UpdateError {message:"Couldn’t verify the Linux signature. Check that OpenSSL is installed."}
+}
+
+priv fn stage_update(app:str,folder:str,file:str,tag:str,url:str) needs {std.sys.Process,std.sys.Fs} fails {UpdateError} {
+    if !owned_install(app,"") {fail UpdateError {message:"Extra files in the install folder. Please update manually."}}
+    let _=github("$url.sig",256,"$folder/archive.sig")?
+    verify_archive(file,folder)?
+}
+
+priv fn verified_install(app:str,folder:str,tag:str) -> str needs {std.sys.Process,std.sys.Fs} fails {UpdateError} {
+    if !owned_install(app,"") {fail UpdateError {message:"The install folder changed."}}
+    let suffix=platform_suffix("$app/bin/fullbleed")
+    let name=update_filename(tag,suffix)
+    let file="$folder/$name"
+    verify_archive(file,folder)?
+    // The versioned top-level directory is part of the signed archive.
+    let root=name[0..name.len()-7].clone()
+    let _=update_tool("/usr/bin/tar",["--no-same-owner","-xzf",file.clone(),"-C",folder.clone(),
+        "$root/bin","$root/lib","$root/share/doc/fullbleed"])?
+    let next="$folder/$root"
+    let current=std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/self/exe")) ?? fail UpdateError {message:"Missing executable."}
+    let installed=std.sys.Fs.stat("$app/bin/fullbleed") ?? fail UpdateError {message:"Missing installation."}
+    if current.dev!=installed.dev || current.inode!=installed.inode {fail UpdateError {message:"The installation has changed."}}
+    let expected="FullBleed ${tag[1..tag.len()]}"
+    if update_tool("$next/bin/fullbleed",["--version"])? !=expected {
+        fail UpdateError {message:"The updated app did not pass its startup check."}
+    }
+    move next
+}

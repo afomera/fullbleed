@@ -283,6 +283,13 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_SITE"))step=115;
     else if(!step && getenv("FULLBLEED_START_TEST"))step=149;
     else if(!step && getenv("FULLBLEED_GALLERY_TEST"))step=159;
+    else if(!step && getenv("FULLBLEED_UPDATE_TEST")){
+        NSMenu *appMenu=NSApp.mainMenu.itemArray.firstObject.submenu;
+        NSInteger index=[appMenu indexOfItemWithTitle:@"Check for Updates…"];
+        CHECK(index==1,"update item follows About");
+        [appMenu performActionForItemAtIndex:index];
+        step=193;
+    }
     else if(!step && getenv("FULLBLEED_SETTINGS_TEST")){testSettings(@"open");step=169;}
     else if(!step && getenv("FULLBLEED_READING_TEST")){SHOT("before-search");step=105;}
     else if(!step && getenv("FULLBLEED_SIDEBAR_TEST"))step=94;
@@ -1624,6 +1631,20 @@ static void smoke(int step){
         case 192:
             CHECK([settingsSnapshot[@"width"] doubleValue]>560 && [settingsSnapshot[@"width"] doubleValue]<=740,"form grows with window");
             SHOT("settings-wide");break;
+        case 194:
+            CHECK(onSettingsPage(@"Updates"),"manual check opens Updates");
+            break;
+        case 195:break;
+        case 196:
+            SHOT("settings-updates");break;
+        case 197:
+            settingsInput(@"setting",@"update:auto",0,0);break;
+        case 198:
+            CHECK(![preferences[@"updates"][@"automatic"] boolValue],"disable daily checks");
+            settingsInput(@"setting",@"update:channel",0,0);break;
+        case 199:
+            CHECK([preferences[@"updates"][@"channel"] isEqual:@"stable"],"opt out of betas");
+            fprintf(stderr,"TEST PASS\n");return;
         case 193:
             fprintf(stderr,"TEST PASS\n");return;
         default:fprintf(stderr,"TEST PASS\n");return;

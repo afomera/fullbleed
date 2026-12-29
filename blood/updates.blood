@@ -1,0 +1,213 @@
+namespace fullbleed
+
+@derive(std.Json)
+priv struct UpdateAsset {name:str,state:str,size:u64=0,digest:str=""}
+@derive(std.Json)
+priv struct UpdateRelease {tag_name:str,prerelease:bool,draft:bool,assets:Vec<UpdateAsset> =[]}
+
+priv fn tag_number(value:str) -> Option<u64> {
+    let n=std.num.parse_u64(value) ?? return .None
+    if "$n"!=value {return .None}
+    .Some(n)
+}
+
+priv fn release_version(tag:str) -> Option<[u64;4]> {
+    if !tag.starts_with("v") {return .None}
+    let parts=tag[1..tag.len()].clone().split("-beta.")
+    if parts.len()>2 {return .None}
+    let core=parts[0].split(".")
+    if core.len()!=3 {return .None}
+    let beta=if parts.len()==1 {std.u64.MAX} else {tag_number(parts[1]) ?? return .None}
+    if beta==0 || (parts.len()==2 && beta==std.u64.MAX) {return .None}
+    .Some([tag_number(core[0]) ?? return .None,tag_number(core[1]) ?? return .None,tag_number(core[2]) ?? return .None,beta])
+}
+
+priv fn release_newer(a:[u64;4],b:[u64;4]) -> bool {
+    for i in 0..4 {if a[i]!=b[i] {return a[i]>b[i]}}
+    false
+}
+
+priv fn release_candidate(releases:Vec<UpdateRelease>,installed:str,beta:bool,suffix:str) -> str {
+    let best=release_version(installed) ?? return ""
+    let result=""
+    for r in releases {
+        if r.draft || (r.prerelease && !beta) {continue}
+        let v=release_version(r.tag_name) ?? continue
+        if (v[3]!=std.u64.MAX)!=r.prerelease || !release_newer(v,best) {continue}
+        let label=r.tag_name[1..r.tag_name.len()].clone();let name="FullBleed-$label-$suffix"
+        for a in r.assets {
+            if a.name==name && a.state=="uploaded" {best=v;result=r.tag_name.clone();break}
+        }
+    }
+    move result
+}
+
+test "stable supersedes beta and beta numbers sort numerically" {
+    let rows:Vec<UpdateRelease> =[UpdateRelease {tag_name:"v0.6.0-beta.10",prerelease:true,draft:false,assets:[UpdateAsset {name:"FullBleed-0.6.0-beta.10-arm64.dmg",state:"uploaded"}]}]
+    assert release_candidate(rows,"v0.6.0-beta.2",true,"arm64.dmg")=="v0.6.0-beta.10"
+    rows.push(UpdateRelease {tag_name:"v0.6.0",prerelease:false,draft:false,assets:[UpdateAsset {name:"FullBleed-0.6.0-arm64.dmg",state:"uploaded"}]})
+    for beta in [true,false] {assert release_candidate(rows,"v0.6.0-beta.2",beta,"arm64.dmg")=="v0.6.0"}
+    assert release_candidate(rows,"v0.6.0-beta.2",true,"x86_64.dmg")==""
+}
+
+@derive(std.Json)
+priv struct UpdatePrefs {
+    channel:str=""
+    automatic:bool=true
+    install:bool=false
+    last:i64=0
+    checked:str=""
+    available:str=""
+    ignored:str=""
+    later:i64=0
+}
+
+priv struct Updates {
+    // A new request supersedes an in-flight check when the channel changes.
+    request:str=""
+    busy:str=""
+    message:str=""
+    tag:str=""
+    folder:str=""
+    explain:bool=false
+    poll:u64=0
+    save:bool=false
+    suffix:str=""
+    managed:bool=false
+}
+
+priv fn beta_channel(p:UpdatePrefs) -> bool {
+    p.channel=="beta" || (p.channel.is_empty() && fullbleed_version().contains("-beta."))
+}
+
+priv fn is_upgrade(tag:str) -> bool {
+    let installed=release_version("v${fullbleed_version()}") ?? return false
+    release_newer(release_version(tag) ?? return false,installed)
+}
+
+priv fn invite(p:UpdatePrefs,tag:str) -> bool {!beta_channel(p) && tag.contains("-beta.")}
+
+priv fn update_id(p:UpdatePrefs,tag:str) -> str {
+    if invite(p,tag) {let series=tag.split("-beta.")[0].clone();"beta:$series"} else {tag.clone()}
+}
+
+priv fn update_visible(u:Updates) -> bool {!u.tag.is_empty()}
+
+priv fn show_offer(mut u:Updates,p:UpdatePrefs,manual:bool,now:i64) {
+    let tag=p.available
+    u.tag=""
+    if !is_upgrade(tag) {
+        u.message=if !beta_channel(p) && fullbleed_version().contains("-beta.") {"Waiting for a newer stable release."} else {"You’re up to date."}
+        return
+    }
+    if !manual && (p.ignored==update_id(p,tag) || now<p.later) {
+        u.message="Update notifications paused. Check again to review the release."
+        return
+    }
+    u.tag=tag.clone()
+    u.message=if invite(p,tag) {"A beta is available. Stay on Stable or switch to Beta to try it."}
+        else {"A new version is available."}
+    if p.automatic && p.install && u.managed && !invite(p,tag) && u.folder.is_empty() && !manual {
+        u.request="prepare"
+    }
+}
+
+priv fn request_check(mut u:Updates) {
+    if !u.folder.is_empty() || u.busy=="prepare" {return}
+    if u.busy.is_empty() {u.request="check"}
+    u.explain=true
+}
+
+priv fn update_action(mut u:Updates,mut p:UpdatePrefs,a:Action,now:i64) {
+    let op=if a.op=="setting" {a.text.clone()} else {a.op.clone()}
+    if op=="update:cancel" && !u.folder.is_empty() {u.request="cancel";p.install=false;u.save=true;return}
+    if op=="update:check" {request_check(mut u);return}
+    if op=="update:get" && !u.tag.is_empty() && u.busy.is_empty() && u.folder.is_empty() {
+        if !invite(p,u.tag) {u.request="prepare"}
+        return
+    }
+    if op=="update:channel" || op=="update:join" {
+        if !u.folder.is_empty() || u.busy=="prepare" {return}
+        p.channel=if op=="update:join" || a.index==1 {"beta"} else {"stable"}
+        p.ignored="";p.later=0;p.available="";p.checked=""
+        u.tag="";u.request="check";u.explain=true
+    } else if op=="update:auto" {
+        p.automatic=a.index==1
+        if !p.automatic {p.install=false;if !u.folder.is_empty() || u.busy=="prepare" {u.request="cancel"}}
+        u.poll=0
+    } else if op=="update:install" {
+        p.install=a.index==1 && p.automatic && u.managed
+        if !p.install && (!u.folder.is_empty() || u.busy=="prepare") {u.request="cancel"}
+        if p.install && u.busy.is_empty() && !u.tag.is_empty() && !invite(p,u.tag) {u.request="prepare"}
+    } else if op=="update:later" || op=="update:skip" {
+        if u.tag.is_empty() {return}
+        if op=="update:skip" {p.ignored=update_id(p,u.tag)}
+        else {p.later=now+86400}
+        u.tag="";u.message=if op=="update:skip" {"Skipped. Check again to review the release."} else {"We’ll remind you tomorrow."}
+    } else {return}
+    u.save=true
+}
+
+priv fn choose_release(rows:Vec<UpdateRelease>,installed:str,beta:bool,suffix:str) -> str {
+    let primary=release_candidate(rows,installed,beta,suffix)
+    // Stable users see an invitation only when there is no stable upgrade.
+    if !beta && !installed.contains("-beta.") && primary.is_empty() {return release_candidate(rows,installed,true,suffix)}
+    move primary
+}
+
+test "only canonical uploaded releases can be offered" {
+    for bad in ["v1.2","v1.2.3-beta.0","v01.2.3","v1.2.3/","v1.2.3-beta.01","1.2.3","v1.2.3-rc.2"] {
+        assert !release_version(bad).is_some()
+    }
+    let row=UpdateRelease {tag_name:"v1.1.0-beta.2",draft:false,prerelease:true,
+        assets:[UpdateAsset {name:"FullBleed-1.1.0-beta.2-linux-arm64.deb",state:"uploaded"}]}
+    let stable=UpdateRelease {tag_name:"v1.0.1",draft:false,prerelease:false,
+        assets:[UpdateAsset {name:"FullBleed-1.0.1-linux-arm64.deb",state:"uploaded"}]}
+    assert choose_release([row.clone(),stable.clone()],"v1.0.0",false,"linux-arm64.deb")==stable.tag_name
+    assert choose_release([stable.clone(),row.clone()],"v1.0.0",true,"linux-arm64.deb")==row.tag_name
+    assert choose_release([row.clone()],"v1.0.1",false,"linux-arm64.deb")==row.tag_name
+    row.draft=true
+    assert choose_release([row.clone()],"v1.0.1",true,"linux-arm64.deb")==""
+    row.draft=false;row.prerelease=false
+    assert choose_release([row.clone()],"v1.0.1",true,"linux-arm64.deb")==""
+}
+
+test "skip a beta series without suppressing stable or enrolling" {
+    let p=UpdatePrefs {available:"v9.1.0-beta.1",channel:"stable",install:true}
+    let u=Updates {managed:true}
+    show_offer(mut u,p,false,100)
+    assert u.request=="" && update_visible(u)
+    update_action(mut u,mut p,Action {op:"update:skip"},100)
+    p.available="v9.1.0-beta.2"
+    show_offer(mut u,p,false,101)
+    assert !update_visible(u) && !beta_channel(p)
+    show_offer(mut u,p,true,101)
+    assert u.tag==p.available
+    p.available="v9.1.0"
+    show_offer(mut u,p,false,101)
+    assert update_visible(u) && u.request=="prepare"
+}
+
+test "update preferences survive restart and manual checks override snooze" {
+    let p=UpdatePrefs {channel:"beta",available:"v8.0.0-beta.7"}
+    let u=Updates {suffix:"arm64.dmg",managed:true}
+    show_offer(mut u,p,false,3)
+    assert update_link(u,"update:download")=="https://github.com/afomera/fullbleed/releases/download/v8.0.0-beta.7/FullBleed-8.0.0-beta.7-arm64.dmg"
+    update_action(mut u,mut p,Action {op:"update:later"},3)
+    let saved=std.json.decode<UpdatePrefs>(std.json.encode(p)) ?? UpdatePrefs {}
+    show_offer(mut u,saved,false,86402)
+    assert u.tag.is_empty()
+    show_offer(mut u,saved,true,86402)
+    assert u.tag==p.available
+    show_offer(mut u,saved,false,86403)
+    assert u.tag==p.available
+    update_action(mut u,mut p,Action {op:"setting",text:"update:channel",index:0},86403)
+    assert p.channel=="stable" && p.available=="" && u.tag=="" && u.request=="check"
+}
+
+test "opting out cancels queued automatic installation" {
+    let u=Updates {managed:true,folder:"pending",tag:"v8.0.0"}
+    let p=UpdatePrefs {channel:"stable",install:true}
+    update_action(mut u,mut p,Action {op:"setting",text:"update:auto",index:0},10)
+    assert !p.automatic && !p.install && u.request=="cancel"
+}

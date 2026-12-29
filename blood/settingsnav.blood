@@ -8,7 +8,8 @@ priv fn settings_categories() -> Vec<SettingsCategory> {
         SettingsCategory {title:"Appearance",symbol:"paintpalette.fill",tint:"#9450cc"},
         SettingsCategory {title:"Editor",symbol:"square.and.pencil",tint:"#1873dc"},
         SettingsCategory {title:"Panes",symbol:"rectangle.split.2x1",tint:"#d96426"},
-        SettingsCategory {title:"Shortcuts",symbol:"keyboard",tint:"#187e88"}
+        SettingsCategory {title:"Shortcuts",symbol:"keyboard",tint:"#187e88"},
+        SettingsCategory {title:"Updates",symbol:"arrow.clockwise",tint:"#348955"}
     ]
 }
 

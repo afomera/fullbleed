@@ -1,7 +1,7 @@
 namespace fullbleed
 
 // Shared pkg/ui controls. Each platform supplies its available rows and routes actions.
-priv fn settings_sidebar(mut v:ui.View<Action>,nav:SettingsNavigationState,t:Theme,w:f32,h:f32) {
+priv fn settings_sidebar(mut v:ui.View<Action>,nav:SettingsNavigationState,t:Theme,w:f32,h:f32,notice:bool) {
     fill(mut v,"side",0.0,0.0,w,h,t.panel,0.0)
     fill(mut v,"divider",w-1.0,0.0,1.0,h,t.line,0.0)
     let y:f32=55.0
@@ -16,6 +16,7 @@ priv fn settings_sidebar(mut v:ui.View<Action>,nav:SettingsNavigationState,t:The
             v.describe(if active {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
             fill(mut v,"tile",8.0,7.0,22.0,22.0,c.tint,5.5)
             icon(mut v,"symbol",c.symbol,10.0,9.0,18.0,"#ffffff")
+            if notice && !active && c.title=="Updates" {fill(mut v,"notice",w-39.0,15.0,6.0,6.0,t.accent,3.0)}
         }
         y+=38.0
     }

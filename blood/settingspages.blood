@@ -2,7 +2,7 @@ namespace fullbleed
 
 priv fn settings_page_height(s:State,w:f32) -> f32 {
     let height:f32=16.0
-    for item in settings_rows(s.nav.page,settings_context(s)) {height+=setting_height(item,w)}
+    for item in mac_rows(s) {height+=setting_height(item,w)}
     height
 }
 
@@ -25,5 +25,10 @@ priv fn settings_field(mut v:ui.View<Action>,item:SettingRow,t:Theme,w:f32,h:f32
 }
 
 priv fn settings_page(mut v:ui.View<Action>,s:State,t:Theme,w:f32) {
-    settings_form(mut v,settings_rows(s.nav.page,settings_context(s)),t,w)
+    settings_form(mut v,mac_rows(s),t,w)
+}
+
+priv fn mac_rows(s:State) -> Vec<SettingRow> {
+    if s.nav.page=="Updates" {return update_rows(s.updates,s.prefs.updates)}
+    settings_rows(s.nav.page,settings_context(s))
 }
