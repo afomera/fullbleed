@@ -4,14 +4,14 @@
 
 Run `uname -m`. Choose **x86_64** for Intel or AMD, or **arm64** for aarch64. Both packages target Debian 13 with X11 or Wayland and a Vulkan driver.
 
-- For desktop integration on Debian, download the matching `.deb`. From your download folder, run `sudo apt install ./FullBleed-0.6.0-beta.2-linux-x86_64.deb` for Beta 2 on Intel or AMD. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed from your app menu.
+- For desktop integration on Debian, download the matching `.deb`. From your download folder, run `sudo apt install ./FullBleed-0.6.0-beta.3-linux-x86_64.deb` for Beta 3 on Intel or AMD. Substitute `arm64` for `x86_64` on ARM. Launch FullBleed from your app menu.
 - On Fedora and other distributions, extract the matching `.tar.gz` and run `./install.sh` from the extracted directory without sudo. This installs the app in `~/.local/opt/fullbleed`, links the CLI in `~/.local/bin` if available, and adds the icon and desktop launchers to your user data directory. Run it again to upgrade. Open **Settings → General → Use FullBleed for Markdown** to make it your default editor. This requires `gio` (part of GLib).
 - To try FullBleed without installing it, extract the matching `.tar.gz`, open the extracted directory and run `./bin/fullbleed`. Keep `bin` and `lib` together. This archive includes wgpu-native. It still needs the system libraries below.
 
 On Debian 13, install the archive's dependencies with
 
 ```sh
-sudo apt install liblzma5 libcurl4t64 libgdk-pixbuf-2.0-0 libglib2.0-0t64 \
+sudo apt install curl ca-certificates openssl liblzma5 libcurl4t64 libgdk-pixbuf-2.0-0 libglib2.0-0t64 \
   libatk-bridge2.0-0t64 libatk1.0-0t64 libwayland-client0 libxkbcommon0 libxcb1 \
   libxcb-randr0 libharfbuzz0b libfribidi0 libfontconfig1 libfreetype6 libvulkan1 \
   librsvg2-common webp-pixbuf-loader fonts-inter zenity weasyprint libgtk-4-1
@@ -24,6 +24,12 @@ Both packages include 64 px and 256 px desktop icons. The archive installer refr
 Arabic and Hebrew paragraphs use the first strong character to choose direction. Source, Visual and Preview keep English names and numbers in reading order. Install a font with coverage for the scripts you use, such as `fonts-dejavu-core` on Debian.
 
 Tables follow the direction of the preceding text. A standalone table uses its header. In a right-to-left table the first column stays on the right, even when a row is entirely in English. To set a column's alignment, use `:---` for left, `:---:` for center or `---:` for right.
+
+## Updates
+
+Open **Check for Updates…** in the command menu or go to **Settings → Updates**. Daily checks use GitHub Releases. Choose Stable or Beta at any time. Switching back to Stable waits for a newer stable release.
+
+When you use `./install.sh`, FullBleed can download and install updates on quit. It verifies the archive checksum and signature before extracting it. Keep the installation folder `~/.local/opt/fullbleed` for the app alone. Store your documents elsewhere. The updater replaces that folder as a unit. For a Debian package or an unpacked archive, use the download button and follow the installation steps above.
 
 ## Build and run
 
