@@ -1378,6 +1378,19 @@ static void smoke(int step){
             }];
             fprintf(stderr,"FIGURES %d diagrams, %d equations\n",charts,equations);
             CHECK(charts==23 && equations>=3,"gallery");
+            // The diagram header must keep its two clipboard formats distinct.
+            NSDictionary *card=pageText.cards.firstObject;
+            NSRect badge=fullbleed_badge_bounds(pageText,card);
+            CGFloat right=NSWidth(pageText.bounds)-pageText.textContainerOrigin.x;
+            NSPoint button=NSMakePoint(right-154*geometry.zoom,NSMidY(badge));
+            NSDictionary *png=previewAction(button);
+            CHECK([png[@"kind"] isEqual:@"copyPNG"] && png[@"image"],"diagram image hotspot");
+            NSPasteboard *board=[NSPasteboard pasteboardWithUniqueName];
+            fullbleed_copy_picture(png[@"image"],board);
+            CHECK([[NSImage alloc] initWithData:[board dataForType:NSPasteboardTypePNG]],"diagram PNG");
+            [board releaseGlobally];
+            button.x=right-40*geometry.zoom;
+            CHECK([previewAction(button)[@"kind"] isEqual:@"copy"],"diagram source hotspot");
             SHOT("gallery");break;
         }
         case 150:{

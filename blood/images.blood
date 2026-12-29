@@ -209,15 +209,17 @@ pub fn image_finished(key:Cocoa,image_id:u64) {
 
 priv struct DocumentPicture {image:Cocoa=Cocoa {},label:str="",remote:bool=false}
 
-priv fn photo(target:Cocoa,key:Cocoa,alt:Cocoa,attrs:Cocoa,z:f64) -> Cocoa needs {Typesetter,Canvas,Foundation,Pictures,Gallery,std.sys.Fs} {
+priv fn photo(target:Cocoa,key:Cocoa,alt:Cocoa,attrs:Cocoa,z:f64) -> Cocoa needs {Typesetter,Canvas,Foundation,Pictures,std.sys.Fs} {
     let result=document_picture(key,alt,false)
     if no_object(result.image) {
         let pending=result.label.contains("Loading…")
         let ink=if result.remote && !pending {"blue"} else {"muted"}
-        let glyph=text_symbol(ns(if pending {"arrow.down.circle"} else {"photo"}),alt,ink)
-        if !no_object(glyph) {attach_image(target,glyph,16.0*z,14.0*z,-2.0*z,0)}
+        // The hit tester zooms image attachments. Keep the entire placeholder
+        // selectable and route its symbol to the same retry action as the text.
+        let glyph=if pending {"↓"} else if result.label.contains(" · Retry (") {"↻"} else {"▧"}
+        Typesetter.set(attrs,text_font(13.0*z,0.1,false,false),Typesetter.keys().font)
         Typesetter.set(attrs,tone(ink),Typesetter.keys().foreground)
-        append_text(target,ns("  ${result.label}"),attrs)
+        append_text(target,ns("$glyph  ${result.label}"),attrs)
     }
     result.image
 }
