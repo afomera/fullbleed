@@ -1,6 +1,6 @@
 Package {
     name: "fullbleed"
-    version: "0.6.0-beta.3"
+    version: "0.6.0-beta.4"
     entry: "fullbleed.main"
     ffi: .Some { value: Ffi {
         symbols: [
@@ -93,7 +93,7 @@ Package {
             "level", "lineFragmentRectForGlyphAtIndex:effectiveRange:", "lineRangeForRange:",
             "localizedDescription", "localizedStandardCompare:", "locationForGlyphAtIndex:",
             "locationInWindow", "lowercaseString", "mainBundle", "mainScreen",
-            "makeFirstResponder:", "makeKeyAndOrderFront:", "makeKeyWindow", "modifierFlags",
+            "firstResponder", "makeFirstResponder:", "makeKeyAndOrderFront:", "makeKeyWindow", "modifierFlags",
             "monospacedSystemFontOfSize:weight:", "mouseLocationOutsideOfEventStream",
             "mutableCopy", "new", "numberOfCaptureGroups", "numberOfGlyphs", "numberOfItems",
             "numberWithBool:", "numberWithDouble:", "numberWithLongLong:",

@@ -52,6 +52,10 @@ priv struct Heading { level:u64, line:u64, title:str }
 @derive(Copy)
 priv struct TableLines {first:u64,last:u64,rtl:bool=false,first_run:u64=0,end_run:u64=0}
 
+priv fn selected_words(n:u64) -> str {
+    if n==1 {"1 word selected"} else {"$n words selected"}
+}
+
 priv fn word_count(s:str) -> u64 {
     let total:u64=0
     let word=false

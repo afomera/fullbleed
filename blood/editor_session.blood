@@ -68,6 +68,24 @@ priv fn capture_position(mut d:Document) needs {Mac,Canvas} {
     }
 }
 
+priv fn resume_place(mut s:State) {
+    let p=reading_place(s.prefs.places,s.doc.path)
+    s.doc.position.source_y=p.source.to_f64()
+    s.doc.position.page_y=p.preview.to_f64()
+}
+
+priv fn save_place(mut s:State) needs {Mac,Foundation} {
+    if s.doc.path.is_empty() {return}
+    let p=reading_place(s.prefs.places,s.doc.path)
+    let pos=s.doc.position
+    let source=std.num.max(0.0f64,pos.source_y).to_u64()
+    let page=std.num.max(0.0f64,pos.page_y).to_u64()
+    if p.source==source && p.preview==page {return}
+    p.source=source;p.preview=page
+    keep_place(mut s.prefs.places,move p)
+    store_preferences(s.prefs)
+}
+
 priv fn present_editor(mut s:State) needs {
         Mac, Foundation, EditorKit, Typesetter, Canvas, LineIndex, Editor, LanguageAssets, Gallery,
         EditorHost, Pictures, std.sys.Fs

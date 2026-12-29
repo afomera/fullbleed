@@ -2,6 +2,7 @@ namespace fullbleed
 
 @derive(std.Json)
 priv struct LinuxPreferences {
+    places:Vec<ReadingPlace> =[]
     updates:UpdatePrefs=UpdatePrefs {}
     agent:str="off"
     light_theme:str="Light"

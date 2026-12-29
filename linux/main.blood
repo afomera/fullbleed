@@ -312,6 +312,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
     let s=Linux {d:move d,palette:move palette,cwd,home}
     if !s.d.path.starts_with("/") {s.d.path=std.path.join(s.cwd,s.d.path)}
     init_settings(mut s)
+    resume_linux_place(mut s)
     // pkg/ui probes window positioning after any fallback to X11.
     s.settings.wayland=!win.has_cap(ui.CAP_PANEL_ORIGIN)
     s.settings.windows.saved=load_windows(s.settings.dir)
@@ -456,7 +457,12 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             }
             let previous_rev=s.d.doc.rev()
             let consumed=if s.detached=="read" {language_action(mut s,a,secondary)} else {language_action(mut s,a,scene)}
-            if !consumed && !dispatch(mut s,a,win) {finish_updates(move worker,s.updates);return 0}
+            if !consumed && !dispatch(mut s,a,win) {
+                save_linux_place(mut s)
+                save_settings(mut s)
+                finish_updates(move worker,s.updates)
+                return 0
+            }
             if a.op=="noteTip" {continue}
             if !s.detached.is_empty() {
                 if s.tabs.switched {s.mode=if s.detached=="read" {"write"} else {"read"}}

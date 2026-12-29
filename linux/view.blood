@@ -222,7 +222,15 @@ priv fn draw_document(s:Linux,mut v:ui.View<Action>) {
             col+=column(s.d.doc.text(),s.rows[index],s.rows[index].end)
         }
         let words=if s.words==1 {"1 word"} else {"${s.words} words"}
-        let stats=if s.d.status!="" {s.d.status} else if body<if editing {780.0} else {690.0} {words.clone()} else {
+        let selection=if !s.settings.prefs.stats || compact {""} else if s.selection.focused {
+            let text=selected_reading(s.page,s.selection)
+            if text.is_empty() {""} else {selected_words(word_count(text))}
+        } else if s.mode!="read" && s.d.sel.anchor!=s.d.sel.caret {
+            let start=std.num.min(s.d.sel.anchor,s.d.sel.caret)
+            let end=std.num.max(s.d.sel.anchor,s.d.sel.caret)
+            selected_words(word_count(s.d.doc.text()[start..end]))
+        } else {""}
+        let stats=if s.d.status!="" {s.d.status} else if !selection.is_empty() {move selection} else if body<if editing {780.0} else {690.0} {words.clone()} else {
             "$words   ·   ${(s.words+199)/200} min read      Ln ${cur.line}, Col $col      ${s.settings.prefs.scale}%"
         }
         let span=v.measure_text(stats,ui.Font.sized(11.5,ui.FACE_MEDIUM))

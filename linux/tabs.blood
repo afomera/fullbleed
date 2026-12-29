@@ -8,6 +8,7 @@ priv struct LinuxTab {
     editor:str
     top:u64=0
     scroll:f32=0.0
+    preview:f32=0.0
     id:u64
 }
 
@@ -49,9 +50,29 @@ priv fn other_tab_open(s:Linux,path:str) -> bool {
     (lookup_file(s,path) ?? s.tabs.active)!=s.tabs.active
 }
 
+priv fn save_linux_place(mut s:Linux) {
+    if s.d.untitled || s.rows.is_empty() {return}
+    let p=reading_place(s.settings.prefs.places,s.d.path)
+    p.source=s.top
+    if s.mode=="visual" {p.visual=std.num.max(0.0f32,s.visual.scroll).to_u64()}
+    if s.mode=="read" || s.mode=="split" || s.detached=="read" {
+        p.preview=std.num.max(0.0f32,s.panes.shown).to_u64()
+    }
+    keep_place(mut s.settings.prefs.places,move p)
+}
+
+priv fn resume_linux_place(mut s:Linux) {
+    if s.d.untitled {return}
+    let p=reading_place(s.settings.prefs.places,s.d.path)
+    s.top=p.source
+    s.visual=VisualState {path:s.d.path.clone(),scroll:p.visual.to_f32()}
+    if p.preview>0 {s.scroll.preview=.Some(p.preview.to_f32())}
+}
+
 priv fn take_live(mut s:Linux) -> LinuxTab {
+    save_linux_place(mut s)
     LinuxTab {d:std.mem.replace(mut s.d,draft("","",true)),id:s.tabs.id,mode:s.mode.clone(),
-        editor:s.editor.clone(),top:s.top,scroll:s.visual.scroll}
+        editor:s.editor.clone(),top:s.top,scroll:s.visual.scroll,preview:s.panes.shown}
 }
 
 priv fn set_live(mut s:Linux,move tab:LinuxTab) {
@@ -62,6 +83,8 @@ priv fn set_live(mut s:Linux,move tab:LinuxTab) {
     s.editor=move tab.editor
     s.rows=[]
     s.top=tab.top
+    s.panes.shown=tab.preview
+    s.scroll.preview=if tab.preview>0.0 {.Some(tab.preview)} else {.None}
     s.visual=VisualState {path:s.d.path.clone(),scroll:tab.scroll}
     s.tabs.switched=true
     s.tabs.drop=std.u64.MAX
@@ -106,7 +129,8 @@ priv fn load_tab(mut s:Linux,move d:Draft,another:bool) {
     s.tabs.serial+=1
     let tab=LinuxTab {id:s.tabs.serial,mode:initial_mode(s.settings.prefs,d.doc.len()),
         editor:s.settings.prefs.editor.clone(),d:move d}
-    if another {append_tab(mut s,move tab)} else {set_live(mut s,move tab)}
+    if another {append_tab(mut s,move tab)} else {save_linux_place(mut s);set_live(mut s,move tab)}
+    resume_linux_place(mut s)
 }
 
 priv fn new_note(mut s:Linux,another:bool) {

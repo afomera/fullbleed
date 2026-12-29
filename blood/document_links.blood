@@ -127,3 +127,46 @@ test "document links separate fragments from escaped paths and resolve against s
         assert document_link(bad,"/tmp/home.md","").is_none()
     }
 }
+
+// A bounded local history of viewport offsets. Do not store the text,
+// filenames or selected ranges in preferences.
+@derive(std.Json)
+priv struct ReadingPlace {
+    key:u64=0
+    source:u64=0
+    preview:u64=0
+    visual:u64=0
+}
+
+priv fn place_key(path:str) -> u64 {
+    if path.is_empty() {return 0}
+    let key=1u64
+    for c in std.path.normalize(path).chars() {key=(key*257+c.to_u64())%9007199254740881}
+    key
+}
+
+priv fn reading_place(places:Vec<ReadingPlace>,path:str) -> ReadingPlace {
+    let key=place_key(path)
+    if key!=0 {for p in places {if p.key==key {return p.clone()}}}
+    ReadingPlace {key}
+}
+
+priv fn keep_place(mut places:Vec<ReadingPlace>,move place:ReadingPlace) {
+    if place.key==0 {return}
+    for i in 0..places.len() {
+        if places[i].key==place.key {let _=places.try_remove(i);break}
+    }
+    if place.source==0 && place.preview==0 && place.visual==0 {return}
+    while places.len()>=32 {let _=places.try_remove(0)}
+    places.push(move place)
+}
+
+test "reading positions are bounded and reopening at the top clears a bookmark" {
+    let places:Vec<ReadingPlace> =[]
+    for i in 1..40 {keep_place(mut places,ReadingPlace {key:place_key("/notes/$i"),source:i})}
+    assert places.len()==32 && reading_place(places,"/notes/1").source==0
+    assert reading_place(places,"/notes/./39").source==39
+    keep_place(mut places,ReadingPlace {key:place_key("/notes/39")})
+    assert places.len()==31 && reading_place(places,"/notes/39").source==0
+    assert selected_words(word_count("שלום world"))=="2 words selected"
+}

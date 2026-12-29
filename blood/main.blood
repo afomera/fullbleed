@@ -230,6 +230,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {
     if another {append_tab(mut s,Document {})}
     else {Mac.editor_forget(s.doc.generation)}
     load_document(mut s.doc,target,body)
+    resume_place(mut s)
     s.serial+=1
     s.doc.generation=s.serial
     if fresh && another {s.doc.name="Untitled ${s.serial}.md"}
@@ -362,6 +363,7 @@ priv fn handle(mut s:State,move e:Event) needs {
             if read_markdown(file) is .Some(text) {load_document(mut s.doc,file,text);remember(mut s,file)}
         }
         start_document(mut s)
+        resume_place(mut s)
         configure(mut s)
         s.serial=std.num.max(s.serial,s.doc.generation)
         display(mut s)
@@ -452,6 +454,7 @@ priv fn handle(mut s:State,move e:Event) needs {
         if s.waiting {
             s.waiting=false
             capture_position(mut s.doc)
+            if e.text!="agent" {save_place(mut s)}
             if e.text=="agent" {agent_action(mut s,e.line)}
             else {file_action(mut s,e.text,e.path)}
         }
@@ -511,6 +514,7 @@ priv fn run() -> u8 needs {
         min_w_pt:std.num.min(840.0,width),min_h_pt:std.num.min(540.0,height),start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
     let scene=ui.Scene.new<Action>(width,height)
+    let previous_selection=StatsSelection {}
     let s=State {home:cocoa_text(Lifecycle.home())}
     let finder_launch=Foundation.count(files)>0
     let system_dark=start_application(mut s,win.host_handle(),files)
@@ -617,7 +621,12 @@ priv fn run() -> u8 needs {
         }
         let layout=resized || redraw || !(kind is .Idle)
         if layout || modified!=s.doc.dirty {update_modified(s,scene)}
-        if layout || counters {update_stats(s,scene.vp().w,layout)}
+        let sel=stats_selection(s)
+        if layout || counters || previous_selection.view.raw!=sel.view.raw ||
+                previous_selection.range.start!=sel.range.start || previous_selection.range.length!=sel.range.length {
+            update_stats(s,scene.vp().w,layout,sel)
+            previous_selection=move sel
+        }
         mac_pointer(mut win,scene,pane_cursor(scene,ui.key("main"),s.prefs.vertical))
         find_frame(mut s,mut scene)
         if !shown {

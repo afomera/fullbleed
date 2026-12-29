@@ -43,7 +43,24 @@ priv fn stats_text(d:Document,zoom:u64,space:f32) -> str {
     move text
 }
 
-priv fn update_stats(s:State,width:f32,layout:bool) needs {Controls,Mac,Foundation,Typesetter,Editor,Canvas,Anchors} {
+// Cache the range, not the selected text. Avoid converting the document
+// on idle frames or when a selection is unchanged.
+priv struct StatsSelection {view:Cocoa=Cocoa {},range:CocoaRange=CocoaRange {}}
+
+priv fn stats_selection(s:State) -> StatsSelection needs {Controls,Mac} {
+    if !s.stats || s.starting || !s.ready {return StatsSelection {}}
+    let e=Mac.views()
+    for view in [e.preview,e.source] {
+        let window=Controls.window(view) ?? continue
+        let focused=Controls.focused(window) ?? continue
+        if focused.raw!=view.raw {continue}
+        let range=Mac.selection(view)
+        if range.length!=0 {return StatsSelection {view,range}}
+    }
+    StatsSelection {}
+}
+
+priv fn update_stats(s:State,width:f32,layout:bool,sel:StatsSelection) needs {Controls,Mac,Foundation,Typesetter,Editor,Canvas,Anchors} {
     let session=Mac.session()
     let key=ns("statistics")
     let existing=Foundation.get(session,key)
@@ -60,7 +77,10 @@ priv fn update_stats(s:State,width:f32,layout:bool) needs {Controls,Mac,Foundati
         Controls.add(Controls.content(Mac.desktop().window),view)
         view
     }
-    let text=ns(stats_text(s.doc,s.prefs.zoom,r.w))
+    let text=if sel.range.length>0 {
+        let part=Typesetter.substring(Canvas.string(sel.view),sel.range)
+        ns(selected_words(word_count(cocoa_text(part))))
+    } else {ns(stats_text(s.doc,s.prefs.zoom,r.w))}
     if !Foundation.equal(Controls.value(field),text) {Controls.set_value(field,text)}
     if !layout && existing.is_some() {return}
     Editor.text_color(field,tone("muted"))
