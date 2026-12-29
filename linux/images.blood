@@ -6,7 +6,7 @@ priv extern service PictureHost {
     fn poll(job:u64,cancel:u64,mut size:[u64]) -> u64 = "fb_picture_poll"
     fn source(job:u64,mut dst:[u8]) = "fb_picture_source"
     fn validate(src:[u8]) -> u64 = "fb_picture_validate"
-    fn png(src:[u8],mut dst:[u8]) -> u64 = "fb_picture_png"
+    fn png(src:[u8],mut dst:[u8],generated:u64) -> u64 = "fb_picture_png"
     fn frame(job:u64,mut rgba:[u8]) = "fb_picture_frame"
     fn advance(job:u64) = "fb_picture_advance"
     fn take(job:u64,mut rgba:[u8]) = "fb_picture_take"
@@ -299,7 +299,21 @@ priv fn copy_picture(p:LinuxPictures,win:ui.Window) -> bool needs {PictureHost,D
     let item=p.items[i]
     if item.compressed.is_empty() {return false}
     let data:Vec<u8> =Vec.filled(std.num.min(image_bytes,item.w*item.h*5+8192),0)
-    let n=PictureHost.png(item.compressed,mut data)
+    let n=PictureHost.png(item.compressed,mut data,0)
+    n>0 && n<=data.len() && DesktopInput.copy_png(win.core.host_handle(),data[0..n])!=0
+}
+
+// Only a diagram produced by our Markdown renderer may enter the SVG loader.
+// Rasterize on demand instead of caching a second copy of every figure.
+priv fn copy_diagram(s:Linux,index:u64,win:ui.Window) -> bool needs {PictureHost,DesktopInput} {
+    if index>=s.page.runs.len() {return false}
+    let r=s.page.runs[index]
+    if r.kind!="diagram" || !generated_figure(r) {return false}
+    let i=picture_index(s.pictures,r.rendered) ?? return false
+    let item=s.pictures.items[i]
+    if !item.figure || item.image.is_none() {return false}
+    let data:Vec<u8> =Vec.filled(std.num.min(image_bytes,item.w*item.h*5+8192),0)
+    let n=PictureHost.png(tint_figure(r.rendered,s.palette),mut data,1)
     n>0 && n<=data.len() && DesktopInput.copy_png(win.core.host_handle(),data[0..n])!=0
 }
 
@@ -310,6 +324,10 @@ priv fn picture_action(mut s:Linux,a:Action,win:ui.Window) -> bool needs {Pictur
         }
         if a.op=="hide" || a.op=="quit" {s.pictures.zoom=""}
         return a.op!="quit"
+    }
+    if a.op=="copyPNG" {
+        s.d.status=if copy_diagram(s,a.index,win) {"Copied image"} else {"Unable to copy image"}
+        return true
     }
     if a.op=="editFigure" {edit_figure(mut s,a.index);return true}
     if a.op!="picture" {return false}
@@ -328,7 +346,7 @@ priv fn picture_size(p:LinuxPictures,src:str,w:f32,h:f32) -> ui.Size {
             return ui.Size {w:factor*item.w.to_f32(),h:factor*item.h.to_f32()}
         }
     }
-    ui.Size {w:std.num.min(w,360.0f32),h:34.0}
+    ui.Size {w:std.num.min(w,360.0f32),h:54.0}
 }
 
 priv fn picture_view(mut v:ui.View<Action>,p:LinuxPictures,r:Run,t:Theme,size:ui.Size,interactive:bool) {
@@ -342,8 +360,14 @@ priv fn picture_view(mut v:ui.View<Action>,p:LinuxPictures,r:Run,t:Theme,size:ui
         status=if item.failed {"Retry"} else if item.remote && !p.auto_load && item.job==0 {"Load image"} else {"Loading…"}
     }
     fill(mut v,"back",0.0,0.0,size.w,size.h,t.panel,7.0)
-    label(mut v,"caption",if r.text=="" {status.clone()} else {"$status  ·  ${r.text}"},10.0,0.0,
-        std.num.max(1.0f32,size.w-20.0),size.h,13.0,t.accent,ui.FACE_MEDIUM)
+    let detail=size.h>=46.0 && r.kind=="image" && !r.text.is_empty()
+    let x=if size.w>=130.0 && size.h>=24.0 {41.0f32} else {8.0f32}
+    let width=std.num.max(1.0f32,size.w-x-8.0)
+    let y=size.h*0.5
+    if x>8.0 {icon(mut v,"symbol","photo",12.0,y-10.0,20.0,t.muted)}
+    if detail {label(mut v,"caption",r.text,x,y-20.0,width,20.0,13.0,t.ink,ui.FACE_MEDIUM)}
+    label(mut v,"status",status,x,if detail {y} else {y-10.0},width,20.0,12.0,
+        if status=="Retry" || status=="Load image" {t.accent} else {t.muted},ui.FACE_REGULAR)
 }
 
 priv fn picture_overlay(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {

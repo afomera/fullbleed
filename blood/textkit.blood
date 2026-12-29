@@ -217,7 +217,7 @@ priv fn typeset_run(s:Sheet,r:Run,raw:CocoaRange,start:u64,opening:bool,t:Theme,
     } else if r.kind=="image" || r.kind=="diagram" || r.kind=="math" || r.kind=="equation" {
         let diagram=r.kind=="diagram"
         let math=r.kind=="math" || r.kind=="equation"
-        let image=if r.kind=="image" {photo(s.shown,ns(r.arg),ns(r.text),attrs)}
+        let image=if r.kind=="image" {photo(s.shown,ns(r.arg),ns(r.text),attrs,z)}
             else if !r.rendered.is_empty() {svg_image(ns(tint_figure(r.rendered,t)))} else {Cocoa {}}
         let size=if no_object(image) {CocoaSize {}} else {Typesetter.size(image)}
         if size.w>0.0 && size.h>0.0 {

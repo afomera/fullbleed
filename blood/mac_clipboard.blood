@@ -35,11 +35,13 @@ priv fn png_data(cg:u64) -> Option<Cocoa> needs {Pasteboard,Bitmap,Foundation,Ed
 
 @export("fullbleed_copy_picture")
 pub fn copy_picture(image:Cocoa,board:Cocoa) {
-    provide {Pasteboard,Bitmap,Foundation,EditorKit} {
-        let png=png_data(Pasteboard.cg(image,0,0,0)) ?? return
-        Foundation.clear(board)
-        let _=Pasteboard.put(board,png,ns("public.png"))
-    }
+    provide {Pasteboard,Bitmap,Foundation,EditorKit} {let _=write_picture(image,board)}
+}
+
+priv fn write_picture(image:Cocoa,board:Cocoa) -> bool needs {Pasteboard,Bitmap,Foundation,EditorKit} {
+    let png=png_data(Pasteboard.cg(image,0,0,0)) ?? return false
+    Foundation.clear(board)
+    Pasteboard.put(board,png,ns("public.png"))
 }
 
 priv fn pasted_picture(data:Cocoa,document:str) -> Option<str> needs {

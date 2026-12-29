@@ -209,11 +209,15 @@ pub fn image_finished(key:Cocoa,image_id:u64) {
 
 priv struct DocumentPicture {image:Cocoa=Cocoa {},label:str="",remote:bool=false}
 
-priv fn photo(target:Cocoa,key:Cocoa,alt:Cocoa,attrs:Cocoa) -> Cocoa needs {Typesetter,Canvas,Foundation,Pictures,std.sys.Fs} {
+priv fn photo(target:Cocoa,key:Cocoa,alt:Cocoa,attrs:Cocoa,z:f64) -> Cocoa needs {Typesetter,Canvas,Foundation,Pictures,Gallery,std.sys.Fs} {
     let result=document_picture(key,alt,false)
     if no_object(result.image) {
-        if result.remote {Typesetter.set(attrs,tone("blue"),Typesetter.keys().foreground)}
-        append_text(target,ns(result.label),attrs)
+        let pending=result.label.contains("Loading…")
+        let ink=if result.remote && !pending {"blue"} else {"muted"}
+        let glyph=text_symbol(ns(if pending {"arrow.down.circle"} else {"photo"}),alt,ink)
+        if !no_object(glyph) {attach_image(target,glyph,16.0*z,14.0*z,-2.0*z,0)}
+        Typesetter.set(attrs,tone(ink),Typesetter.keys().foreground)
+        append_text(target,ns("  ${result.label}"),attrs)
     }
     result.image
 }

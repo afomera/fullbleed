@@ -200,10 +200,10 @@ void fb_picture_source(Picture *p, guint8 *dst, uint64_t capacity) {
 
 // Re-encode the exact raster we decoded earlier. Never copy arbitrary
 // original bytes, metadata or animated frames into a shared document.
-uint64_t fb_picture_png(const guint8 *src, uint64_t len, guint8 *dst, uint64_t cap) {
+uint64_t fb_picture_png(const guint8 *src, uint64_t len, guint8 *dst, uint64_t cap, uint64_t generated) {
     if (!len || len>G_MAXUINT) return 0;
     GByteArray input = {(guint8 *)src,(guint)len};
-    Picture p = {.input=&input};
+    Picture p = {.input=&input, .figure=generated==1};
     decode(&p);
     if (!p.result) return 0;
     gchar *data = NULL;

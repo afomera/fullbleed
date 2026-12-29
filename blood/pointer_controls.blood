@@ -45,7 +45,7 @@ priv fn mac_pointer(mut win:ui.Window,scene:ui.Scene<Action>,kind:ui.PointerCurs
 
 @export("fullbleed_pointer")
 pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
-    provide {PointerControls,Foundation,Editor,EditorHost,Canvas,Mac,Typesetter} {
+    provide {PointerControls,Pasteboard,Bitmap,EditorKit,Foundation,Editor,EditorHost,Canvas,Mac,Typesetter} {
         let point=PointerControls.local(view,PointerControls.location(event),0)
         let raw=preview_hit(view,point)
         let hit:Option<Cocoa> =if raw==0 {.None} else {.Some(Cocoa {raw})}
@@ -79,11 +79,15 @@ pub fn pointer_control(view:Cocoa,event:Cocoa,cursor:bool,edit:bool) -> bool {
             let image=PointerControls.item(action,ns("image")) ?? return false
             let title=PointerControls.item(action,ns("title")) ?? return false
             show_image(image,title)
-        } else if kind=="picker" || kind=="copy" || kind=="editBlock" {
+        } else if kind=="picker" || kind=="copy" || kind=="copyPNG" || kind=="editBlock" {
             let card=PointerControls.item(action,ns("card")) ?? return false
             if kind=="picker" {
                 let fence=PointerControls.item(card,ns("fence")) ?? return false
                 Mac.picker_choose(PointerControls.number(fence))
+            } else if kind=="copyPNG" {
+                let image=PointerControls.item(action,ns("image")) ?? return false
+                let text=PointerControls.item(card,ns("copy")) ?? return false
+                if write_picture(image,Foundation.clipboard(Foundation.clipboard_class())) {PointerControls.copied(view,text)}
             } else if kind=="copy" {
                 let text=PointerControls.item(card,ns("copy")) ?? return false
                 if copy_plain_text(text) {PointerControls.copied(view,text)}

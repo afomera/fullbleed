@@ -142,6 +142,9 @@ priv fn paint_header(card:Cocoa,box:CocoaRect,buttons:[f64],copied:Cocoa,z:f64) 
             let title=if !no_object(copied) && Canvas.same(copied,value(card,"copy")) {"Copied"} else {"Copy"}
             Canvas.text(ns(title),CocoaPoint {x:buttons[4]+20.0*z,y:buttons[5]+3.0*z},attrs)
         }
+        if buttons.len()==16 {
+            Canvas.text(ns("Copy PNG"),CocoaPoint {x:buttons[12]+6.0*z,y:buttons[13]+3.0*z},attrs)
+        }
         if buttons[10]>0.0 {
             let title=if flag_value(card,"diagram") {"Edit"} else {"↩"}
             Canvas.text(ns(title),CocoaPoint {x:buttons[8]+9.0*z,y:buttons[9]+3.0*z},attrs)
@@ -183,6 +186,12 @@ priv fn controls(view:Cocoa,card:Cocoa,box:CocoaRect,z:f64,visual:bool) -> Vec<f
     let glyphs=Canvas.glyphs(layout,line,0)
     let rect=Canvas.box(layout,glyphs,Canvas.container(view))
     header_controls(mut buttons,box.x,box.y,box.w,rect.w,z,visual || flag_value(card,"diagram"))
+    if flag_value(card,"diagram") && Canvas.range(value(card,"body")).length==1 &&
+            buttons[10]>0.0 && buttons[8]>buttons[0]+buttons[2]+82.0*z {
+        let left=buttons[8]-76.0*z
+        let top=buttons[9]
+        for n in [left,top,76.0*z,24.0*z] {buttons.push(n)}
+    }
     move buttons
 }
 
@@ -262,13 +271,19 @@ priv fn walk_cards(view:Cocoa,rect:CocoaRect,z:f64,visual:bool,numbers:bool,copi
         if hit is .Some(pt) {
             if !contains_point(box,pt.x,pt.y) || no_object(value(card,"copy")) {continue}
             let buttons=controls(view,card,box,z,visual)
-            let kinds=["picker","copy","editBlock"]
-            for j in 0..3 {
+            let kinds=["picker","copy","editBlock","copyPNG"]
+            for j in 0..buttons.len()/4 {
                 let n=j*4
                 let button=paint_rect(buttons[n],buttons[n+1],buttons[n+2],buttons[n+3])
                 if contains_point(button,pt.x,pt.y) {
                     let action=Foundation.dict(Foundation.dict_class())
                     Foundation.put(action,ns(kinds[j]),ns("kind"))
+                    if j==3 {
+                        let index=Canvas.range(value(card,"body")).start
+                        let attachment=Canvas.attribute(Typesetter.storage(view),Typesetter.keys().attachment,index,0) ?? return 0
+                        let image=Canvas.attachment_image(attachment) ?? return 0
+                        Foundation.put(action,image,ns("image"))
+                    }
                     Foundation.put(action,card,ns("card"))
                     return action.raw
                 }

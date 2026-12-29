@@ -13,7 +13,7 @@ priv fn export_image(r:Run,pics:LinuxPictures,room:u64) -> Option<str> needs {Pi
     // A scrolled-away GIF can still have a validated snapshot in the cache.
     if image.compressed.is_empty() || image.figure || room==0 {return .None}
     let buf:Vec<u8> =Vec.filled(std.num.min(room,image.w*image.h*5+8192),0)
-    let len=PictureHost.png(image.compressed,mut buf)
+    let len=PictureHost.png(image.compressed,mut buf,0)
     if len==0 || len>buf.len() {return .None}
     let encoded:Vec<u8> =Vec.filled(std.enc.base64_encoded_len(len,.Standard),0)
     let _=std.enc.base64_encode_into(buf[0..len],.Standard,mut encoded)

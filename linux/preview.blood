@@ -279,10 +279,20 @@ priv fn code_card(mut v:ui.View<Action>,p:Page,t:Theme,card:BlockCard,w:f32,synt
         v.stack("header",ui.Box {h:fixed(39.0),style:cap}) {mut v =>
             let span=std.num.max(0.0f32,std.num.min(w-101.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+48.0))
             language_badge(mut v,"badge",t,10.0,7.0,span,lang,r.arg,card.first,pictures.badges)
+            if card.diagram && generated_figure(r) && w>span+220.0 {
+                v.stack("copyPNG",at(w-208.0,5.0,78.0,29.0)) {mut v =>
+                    v.stack("target",ui.Box.fill()) {mut v =>
+                        v.on_click(Action {op:"copyPNG",index:card.end-1})
+                        label(mut v,"title","Copy PNG",6.0,0.0,70.0,29.0,12.0,t.muted,ui.FACE_MEDIUM)
+                    }
+                }
+            }
             if card.diagram && w>span+142.0 {
                 v.stack("edit",at(w-130.0,5.0,48.0,29.0)) {mut v =>
-                    v.on_click(Action {op:"editFigure",index:card.end-1})
-                    label(mut v,"title","Edit",8.0,0.0,40.0,29.0,12.0,t.muted,ui.FACE_MEDIUM)
+                    v.stack("target",ui.Box.fill()) {mut v =>
+                        v.on_click(Action {op:"editFigure",index:card.end-1})
+                        label(mut v,"title","Edit",8.0,0.0,40.0,29.0,12.0,t.muted,ui.FACE_MEDIUM)
+                    }
                 }
             }
             v.stack("copy",at(w-78.0,4.0,73.0,31.0)) {mut v =>

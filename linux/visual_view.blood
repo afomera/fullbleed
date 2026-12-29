@@ -6,6 +6,7 @@ priv enum VisualControl {
     Picture {run:u64}
     Edit {run:u64}
     Copy {run:u64}
+    CopyPNG {run:u64}
     Link {run:u64}
     Task {run:u64}
 }
@@ -17,6 +18,10 @@ priv fn visual_control(s:Linux,i:u64,x:f32,y:f32,w:f32,active:u64,links:bool) ->
         return .Some(.Picture {run:line.picture})
     }
     if line.language!=std.u64.MAX && i!=active {
+        if w>=390.0 && x>w-232.0 && x<=w-154.0 && line.language+2<s.page.runs.len() &&
+                s.page.runs[line.language+2].kind=="diagram" && generated_figure(s.page.runs[line.language+2]) {
+            return .Some(.CopyPNG {run:line.language+2})
+        }
         if x>w-154.0 && x<=w-104.0 && s.page.runs[line.language].arg=="mermaid" {
             return .Some(.Edit {run:line.language+2})
         }
@@ -146,6 +151,10 @@ priv fn visual_row(mut v:ui.View<Action>,s:Linux,t:Theme,i:u64,y:f32,w:f32,activ
                     let lang=syntax_title(s.syntax,tag)
                     let span=std.num.max(0.0f32,std.num.min(w-150.0,v.measure_text(lang,ui.Font.sized(13.0,ui.FACE_BOLD))+48.0))
                     language_badge(mut v,"badge$i",t,34.0,y+7.0,span,lang,tag,line.language,s.pictures.badges)
+                    if w>=390.0 && line.language+2<s.page.runs.len() && s.page.runs[line.language+2].kind=="diagram" &&
+                            generated_figure(s.page.runs[line.language+2]) {
+                        label(mut v,"png$i","Copy PNG",w-226.0,y,70.0,h,12.0,t.muted,ui.FACE_MEDIUM)
+                    }
                     if tag=="mermaid" && w>span+192.0 {
                         label(mut v,"edit$i","Edit",w-145.0,y,36.0,h,12.0,t.muted,ui.FACE_MEDIUM)
                     }
@@ -263,6 +272,7 @@ priv fn visual_editor(mut v:ui.View<Action>,s:Linux,t:Theme,w:f32,h:f32) {
                         return .Send(Action {op:"picture",text:if r.kind=="image" {r.arg.clone()} else {r.rendered.clone()}})
                     }
                     .Edit {run} => {return .Send(Action {op:"editFigure",index:run})}
+                    .CopyPNG {run} => {return .Send(Action {op:"copyPNG",index:run})}
                     .Copy {run} => {return .Send(Action {op:"copyCode",text:s.page.runs[run].text.clone()})}
                     .Link {run} => {return .Send(Action {op:"followLink",index:run})}
                     .Task {run} => {return .Send(Action {op:"task",index:run})}
