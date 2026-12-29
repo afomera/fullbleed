@@ -229,6 +229,10 @@ priv fn editor_hit(v:EditorViews,action:Cocoa,mut draft:[u64],spans:[u64],fences
         "language" => EditorKit.choose(start)
         "anchor" => post_editor(v,"anchor",arg,0,0)
         "link" => {
+            if !external_link(cocoa_text(arg)) {
+                if v.fresh {post_editor(v,"documentLink",arg,0,0)}
+                return
+            }
             let url=Pictures.parse(Foundation.url_class(),arg) ?? return
             let scheme=Pictures.scheme(url) ?? return
             match cocoa_text(scheme).lower() {

@@ -94,6 +94,11 @@ priv fn refresh(mut s:Linux,w:f32,h:f32,reveal:bool) needs {SyntaxHost} {
         s.syntax.bidi=directions(s)
         s.words=word_count(s.d.doc.text())
     }
+    // A newly activated tab has no run offsets until its first layout.
+    if !s.tabs.fragment.is_empty() {
+        let fragment=std.mem.take(mut s.tabs.fragment)
+        if heading_run(s,fragment) is .Some(index) {reveal_run(mut s,index)}
+    }
     let body=w-panel_width(s,w)
     let paper=if s.detached=="read" {s.pane_w} else if s.mode=="split" && !s.settings.prefs.vertical {body-width-1.0} else {body}
     if dirty || s.preview.width!=paper {s.preview=preview_window(s.page,paper)}
@@ -456,7 +461,7 @@ priv fn run_linux(move d:Draft,paths:Vec<str>) -> u8 needs {std.sys.Fs,ui.Window
             }
             if !a.op.starts_with("scroll") && a.op!="agent" {focus=true}
             // A CLI/MCP read must not snap a scrolled document back to the caret.
-            let reveal=!s.tabs.switched && (a.op!="agent" || previous_rev!=s.d.doc.rev()) && !a.op.starts_with("scroll") && a.op!="release" && !a.op.starts_with("pane") && !a.op.starts_with("drop") && a.op!="swap"
+            let reveal=(!s.tabs.switched || !s.tabs.fragment.is_empty()) && (a.op!="agent" || previous_rev!=s.d.doc.rev()) && !a.op.starts_with("scroll") && a.op!="release" && !a.op.starts_with("pane") && !a.op.starts_with("drop") && a.op!="swap"
             refresh(mut s,vp.w,vp.h,reveal)
             if format_on_exit(mut s,a.op,previous_rev) {refresh(mut s,vp.w,vp.h,reveal)}
             // Two tabs can use identical relative URLs in different folders.

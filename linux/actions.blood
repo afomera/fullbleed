@@ -13,18 +13,23 @@ priv fn outline_size(s:Linux,w:f32) -> f32 {
 priv fn panel_width(s:Linux,w:f32) -> f32 {sidebar_size(s,w)+outline_size(s,w)}
 
 priv fn open_note(mut s:Linux,path:str,win:ui.Window) needs {std.sys.Fs,ui.WindowHost} {
-    let key=std.path.normalize(path)
+    open_note_target(mut s,DocumentLink {path:path.clone()},win,false)
+}
+
+priv fn open_note_target(mut s:Linux,move link:DocumentLink,win:ui.Window,force_tab:bool) needs {std.sys.Fs,ui.WindowHost} {
+    let key=std.path.normalize(link.path)
     if lookup_file(s,key) is .Some(i) {
         switch_tab(mut s,i)
         s.tool=""
         s.query=""
     } else {
-        let another=s.settings.prefs.tabs && !pristine_tab(s)
+        let another=force_tab || (s.settings.prefs.tabs && !pristine_tab(s))
         if !another && s.d.dirty {s.d.status="Save this file or open a new tab";return}
         let next=load_draft(key) ?? {s.d.status="Could not open file";return}
         if next.fresh {s.d.status="File not found";return}
         load_tab(mut s,move next,another)
     }
+    s.tabs.fragment=move link.fragment
     record_note(mut s)
     tab_title(s,win)
 }

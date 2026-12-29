@@ -35,6 +35,14 @@ static void hit(NSDictionary *action){editorEvent(@"hit",caret,action,caret);}
 extern NSRect fullbleed_badge_bounds(id,id);
 extern NSDictionary *fullbleed_hit(id,double,double,double,bool);
 static NSDictionary *previewAction(NSPoint pt){return fullbleed_hit(pageText,pt.x,pt.y,geometry.zoom,visual());}
+static NSDictionary *linkAtLabel(NSString *label){
+    NSUInteger pos=[pageText.string rangeOfString:label].location;
+    if(pos==NSNotFound)return nil;
+    NSUInteger glyph=[pageText.layoutManager glyphIndexForCharacterAtIndex:pos];
+    NSRect box=[pageText.layoutManager boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:pageText.textContainer];
+    NSPoint origin=pageText.textContainerOrigin;
+    return previewAction(NSMakePoint(origin.x+NSMidX(box),origin.y+NSMidY(box)));
+}
 static NSDictionary *galleryTheme(NSString *url){return [fullbleed_gallery_offer(url,fullbleed_gallery(),nil)[@"palettes"] firstObject];}
 static void applyGalleryTheme(NSDictionary *entry){enqueue(@{@"op":@"installThemes",@"themes":@[entry]});}
 static void testTheme(NSString *name){enqueue(@{@"op":@"theme",@"text":name,@"themes":fullbleed_local_themes(),@"dark":@(fullbleed_dark())});}
@@ -266,6 +274,7 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_QUICK_TEST")){ACT(@"newTab");step=38;}
     else if(!step && getenv("FULLBLEED_CALLOUT_TEST")){ACT(@"newTab");step=61;}
     else if(!step && getenv("FULLBLEED_TABLE_TEST"))step=359;
+    else if(!step && getenv("FULLBLEED_LINK_TEST")){ACT(@"read");step=719;}
     else if(!step && getenv("FULLBLEED_RTL_TEST")){ACT(@"split");step=699;}
     else if(!step && getenv("FULLBLEED_PROPERTIES_TEST")){ACT(@"visual");ACT(@"properties");step=378;}
     else if(!step && getenv("FULLBLEED_RENDER_TEST"))step=136;
@@ -279,6 +288,30 @@ static void smoke(int step){
     else if(!step && getenv("FULLBLEED_SIDEBAR_TEST"))step=94;
     else if(!step && getenv("FULLBLEED_RESIZE_TEST"))step=83;
     else switch(step){
+        case 720:
+            CHECK([linkAtLabel(@"Read plan")[@"kind"] isEqual:@"link"],"Preview link");
+            hit(linkAtLabel(@"Missing"));break;
+        case 721:hit(linkAtLabel(@"Folder"));break;
+        case 722:hit(linkAtLabel(@"Other"));break;
+        case 723:
+            CHECK([s hasPrefix:@"[Read plan]"],"invalid destinations ignored");
+            hit(linkAtLabel(@"Read plan"));break;
+        case 724:
+            CHECK([s hasPrefix:@"# Week"],"relative link opens file");
+            CHECK(sourceText.selectedRange.location==[s rangeOfString:@"## Next steps"].location,"fragment reveals heading");
+            CHECK(NSLocationInRange([pageText.string rangeOfString:@"Next steps"].location,visibleCharacters(pageText)),"Preview scrolled to heading");
+            insertAt(NSMakeRange(s.length,0),@"\n## Draft\n");break;
+        case 725:ACT(@"prevTab");break;
+        case 726:
+            CHECK([s hasPrefix:@"[Read plan]"],"source tab retained");
+            ACT(@"visual");break;
+        case 727:
+            CHECK([linkAtLabel(@"Return to plan")[@"kind"] isEqual:@"link"],"Visual link");
+            hit(linkAtLabel(@"Return to plan"));break;
+        case 728:
+            CHECK([s hasSuffix:@"## Draft\n"],"reuse dirty tab");
+            CHECK(sourceText.selectedRange.location==[s rangeOfString:@"## Draft"].location,"jump to unsaved heading");
+            fprintf(stderr,"TEST PASS\n");return;
         case 700:
             original=@"## مَرحبا\n\nهذا **FullBleed** 123 هنا.\n\nEnglish שלום\n\n- שלום עולם\n- [x] اكتمل\n- [ ] مشروع\n\n| الميزة | الحالة | Version | عدد |\n| --- | :--- | :---: | ---: |\n| تلقائي **HTML** | يسار | وسط | ימין |\n| עורך Markdown | בבדיקה | 0.5.0 | 42 |\n| Editing | Done | 0.5.0 | 23 |";
             insertAt(NSMakeRange(0,s.length),original);break;

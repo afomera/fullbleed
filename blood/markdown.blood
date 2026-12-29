@@ -137,8 +137,8 @@ priv fn inline_text(mut p:Page,s:str,depth:u64) {
                 let end=destination_end(s,b+2)
                 if end<n {
                     plain(mut p,s[start..i].clone())
-                    let url=s[b+2..end].trim()
-                    if c==33 {piece(mut p,s[i..end+1].clone(),s[a..b].clone(),"image",image_source(url))}
+                    let url=markdown_destination(s[b+2..end].clone())
+                    if c==33 {piece(mut p,s[i..end+1].clone(),s[a..b].clone(),"image",url)}
                     else {
                         piece(mut p,"[","","hide","")
                         piece(mut p,s[a..b].clone(),s[a..b].clone(),"link",url)

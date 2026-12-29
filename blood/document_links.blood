@@ -1,0 +1,129 @@
+namespace fullbleed
+
+priv fn external_link(url:str) -> bool {
+    let href=std.text.ascii_lower_str(url)
+    href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:")
+}
+
+priv fn unescape_path(src:str) -> str {
+    if !src.contains("%") {return src.clone()}
+    let bytes:Vec<u8> =[]
+    let i=0u64
+    while i<src.len() {
+        if src.byte(i)==37 && i+2<src.len() {
+            let a=url_digit(src.byte(i+1))
+            let b=url_digit(src.byte(i+2))
+            if a<16 && b<16 {bytes.push(a*16+b);i+=3;continue}
+        }
+        bytes.push(src.byte(i))
+        i+=1
+    }
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+
+// File drops and Markdown links accept the same local authorities and extensions.
+priv fn markdown_uri(uri:str) -> Option<str> {
+    if uri.len()>12305 || uri.contains("?") || uri.contains("#") {return .None}
+    let from=if uri.starts_with("file:///") {7u64}
+        else if uri.starts_with("file://localhost/") {16u64}
+        else if uri.starts_with("file:/") && !uri.starts_with("file://") {5u64}
+        else {return .None}
+    let i=from
+    while i<uri.len() {
+        if uri.byte(i)==37 {
+            if i+2>=uri.len() || url_digit(uri.byte(i+1))==255 || url_digit(uri.byte(i+2))==255 {return .None}
+            i+=2
+        }
+        i+=1
+    }
+    let path=unescape_path(uri[from..uri.len()].clone())
+    if !path.starts_with("/") || path.starts_with("//") || path.len()>4095 {return .None}
+    for c in path.chars() {if c<32 || c==127 {return .None}}
+    let parts=file_name(path).split(".")
+    if parts.len()<2 || !markdown_extension(std.text.ascii_lower_str(parts[parts.len()-1])) {return .None}
+    .Some(std.path.normalize(path))
+}
+
+// Resolve Markdown targets relative to the document, not the process or
+// the image loader. Escape only the base directory, which is a disk path.
+priv fn document_path(url:str,document:str,home:str) -> Option<str> {
+    if url.is_empty() || url.starts_with("//") {return .None}
+    for ch in url.chars() {if ch<32 || ch==127 {return .None}}
+    let uri=if url.starts_with("file:/") {url.clone()}
+        else if url.contains(":") {return .None}
+        else if url.starts_with("/") {"file://$url"}
+        else {
+            let base=if url.starts_with("~/") {home.clone()} else if document.is_empty() {return .None} else {std.path.parent(document) ?? return .None}
+            if !base.starts_with("/") {return .None}
+            let relative=if url.starts_with("~/") {url[2..url.len()].clone()} else {url.clone()}
+            std.path.join(location_uri(base),relative)
+        }
+    markdown_uri(uri)
+}
+
+priv struct DocumentLink {path:str,fragment:str=""}
+
+// Split before decoding so a literal %23 belongs to the file name. Keep
+// the fragment encoded until it can be matched against the live document.
+priv fn document_link(url:str,document:str,home:str) -> Option<DocumentLink> {
+    if url.len()>4096 {return .None}
+    let end=url.find_from("#",0) ?? url.len()
+    let path=document_path(url[0..end].clone(),document,home) ?? return .None
+    let fragment=if end<url.len() {url[end+1..url.len()].clone()} else {""}
+    .Some(DocumentLink {path:move path,fragment:move fragment})
+}
+
+priv fn existing_document_link(url:str,document:str,home:str) -> Option<DocumentLink> needs {std.sys.Fs} {
+    let link=document_link(url,document,home) ?? return .None
+    let info=std.sys.Fs.lstat(link.path) ?? return .None
+    if !(info.kind is .File) {return .None}
+    .Some(move link)
+}
+
+// A document-supplied path can only be read as bounded, regular UTF-8 text.
+priv fn read_local_markdown(path:str) -> Option<str> needs {std.sys.Fs} {
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,4194304) ?? return .None
+    let text=bytes.to_str() ?? return .None
+    if text.contains("\u{0}") {return .None}
+    .Some(move text)
+}
+
+priv fn heading_line(headings:Vec<Heading>,fragment:str) -> Option<u64> {
+    let anchor=unescape_path(fragment)
+    if anchor.is_empty() {return .None}
+    for h in headings {
+        if std.text.eq_fold(h.title.replace(" ","-"),anchor) || std.text.eq_fold(h.title,anchor) {
+            return .Some(h.line)
+        }
+    }
+    .None
+}
+
+test "Markdown links resolve escaped file names without allowing other schemes" {
+    assert external_link("HTTPS://example.com/notes.md")
+    assert external_link("mailto:test@example.org")
+    assert !external_link("file:///tmp/notes.md")
+    let doc="/tmp/#1 %20/note.md"
+    assert (document_path("A%20B.md",doc,"") ?? "")=="/tmp/#1 %20/A B.md"
+    assert (document_path("../Other.md",doc,"") ?? "")=="/tmp/Other.md"
+    assert (document_path("file:///tmp/One.md",doc,"") ?? "")=="/tmp/One.md"
+    for bad in ["javascript:bad.md","file://elsewhere/One.md","//host/a.md","photo.png","%00.md"] {
+        assert document_path(bad,doc,"").is_none()
+    }
+}
+
+test "document links separate fragments from escaped paths and resolve against saved files only" {
+    let link=document_link("../plans/A%23B.MD#next-steps","/work/notes/index.md","") ?? {assert false;return}
+    assert link.path=="/work/plans/A#B.MD"
+    let headings:Vec<Heading> =[Heading {level:2,line:4,title:"Next Steps"},Heading {level:2,line:8,title:"שלום"}]
+    assert (heading_line(headings,link.fragment) ?? 0)==4
+    assert (heading_line(headings,"Next%20Steps") ?? 0)==4
+    assert (heading_line(headings,"%D7%A9%D7%9C%D7%95%D7%9D") ?? 0)==8
+    assert heading_line(headings,"missing").is_none()
+    assert document_link("a.md#next","","").is_none()
+    assert (document_path("/plans/notes.md","","") ?? "")=="/plans/notes.md"
+    assert (document_path("~/notes.md","","/home/me") ?? "")=="/home/me/notes.md"
+    for bad in ["#here","a.md?x=1","%xx.md","a%0Ab.md","file:////server/a.md","a.command#note.md"] {
+        assert document_link(bad,"/tmp/home.md","").is_none()
+    }
+}

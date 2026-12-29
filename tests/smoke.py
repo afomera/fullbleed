@@ -61,6 +61,17 @@ def run():
         fixture=root/'Editor.md'
         shutil.copy('site/assets/app.png',root/'local.png')
         src=Path('tests/Editor.md').read_text()+'\n![local](local.png)\n\n<script>alert(1)</script>\n'
+        if os.getenv("FULLBLEED_LINK_TEST"):
+            (root/'Notes').mkdir()
+            (root/'Plans').mkdir()
+            fixture=root/'Notes/Index.md'
+            target=root/'Plans/Week #1.md'
+            target.write_text('# Week\n\n'+'Paragraph\n\n'*80+'## Next steps\n\nBody\n')
+            (root/'Folder.md').mkdir()
+            (root/'Other.txt').write_text('Not Markdown')
+            src=('[Read plan](<../Plans/Week %231.md#next-steps> "Weekly plan")\n\n'
+                 f'[Return to plan]({target.as_uri()}#draft)\n\n'
+                 '[Missing](../Missing.md) [Folder](../Folder.md) [Other](../Other.txt)\n')
         if os.getenv("FULLBLEED_SITE"):
             fixture=root/'Field Notes.md'
             src=Path('tests/Field Notes.md').read_text()
@@ -203,6 +214,11 @@ def run():
                             return
                         if os.getenv('FULLBLEED_PROPERTIES_TEST'):
                             print('PASS — nested properties, disclosure, slash aliases, Visual editing and undo')
+                            return
+                        if os.getenv('FULLBLEED_LINK_TEST'):
+                            assert fixture.read_text()==src and not (root/'Missing.md').exists()
+                            assert 'Draft' not in target.read_text()
+                            print('PASS — local Markdown links, heading jumps and unsaved tabs')
                             return
                         if os.getenv('FULLBLEED_RTL_TEST'):
                             print('PASS — mixed-direction paragraphs, Visual edit and undo')

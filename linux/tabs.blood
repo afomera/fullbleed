@@ -18,6 +18,7 @@ priv struct LinuxTabs {
     id:u64=0
     serial:u64=0
     switched:bool=false
+    fragment:str=""
     drop:u64=std.u64.MAX
     quitting:bool=false
     cursor:u64=0

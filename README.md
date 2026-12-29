@@ -8,6 +8,8 @@ The [Linux version](linux/README.md) shares the Mac app’s Markdown, Mermaid, m
 
 Drag Markdown files from Finder onto the start screen, editor or preview. A single file follows your tab preference. Drop several Markdown files together to open them in separate tabs.
 
+Click a link such as `[Next steps](../plans/notes.md#next-steps)` in Preview or Visual to open the linked Markdown file in a tab. Relative paths start in the saved document’s folder. FullBleed reuses an open tab, keeps its unsaved edits and jumps to the matching heading. Local links open regular UTF-8 Markdown files up to 4 MiB. Other file types and symbolic links are ignored.
+
 In Finder, choose **Open With → FullBleed** for `.md`, `.markdown`, `.mdown` and `.mkd` files. To request FullBleed as your default for the Markdown type used by `.md` and `.markdown`, choose **Settings → General → Make Default**. macOS may ask for confirmation.
 
 | Default keys | Action |

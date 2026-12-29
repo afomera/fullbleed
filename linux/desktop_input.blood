@@ -28,25 +28,7 @@ priv fn drop_paths(text:str) -> Vec<str> {
     for row in text.split("\n") {
         let uri=row.trim()
         if uri.is_empty() || uri.starts_with("#") {continue}
-        if uri.len()>12305 || uri.contains("?") || uri.contains("#") {return []}
-        let from=if uri.starts_with("file:///") {7u64}
-            else if uri.starts_with("file://localhost/") {16u64}
-            else if uri.starts_with("file:/") && !uri.starts_with("file://") {5u64}
-            else {return []}
-        let i=from
-        while i<uri.len() {
-            if uri.byte(i)==37 {
-                if i+2>=uri.len() || url_digit(uri.byte(i+1))==255 || url_digit(uri.byte(i+2))==255 {return []}
-                i+=2
-            }
-            i+=1
-        }
-        let path=unescape_path(uri[from..uri.len()].clone())
-        if !path.starts_with("/") || path.starts_with("//") || path.len()>4095 {return []}
-        for c in path.chars() {if c<32 || c==127 {return []}}
-        let parts=file_name(path).split(".")
-        if parts.len()<2 || !markdown_extension(std.text.ascii_lower_str(parts[parts.len()-1])) {return []}
-        let key=std.path.normalize(path)
+        let key=markdown_uri(uri) ?? return []
         if !paths.contains(key) {paths.push(move key)}
         if paths.len()>32 {return []}
     }

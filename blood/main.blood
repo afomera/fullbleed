@@ -200,18 +200,30 @@ priv fn file_action(mut s:State,op:str,path:str) needs {
         return
     }
     let target=path.clone()
+    let fragment=""
+    if op=="documentLink" {
+        let link=existing_document_link(path,s.doc.path,s.home) ?? return
+        target=move link.path
+        fragment=move link.fragment
+    }
     if op=="open" && target.is_empty() {
         target=file_panel(false,"")
         if target.is_empty() {return}
     }
     let fresh=op=="new" || op=="newTab"
     if fresh && s.starting {enter_editor(mut s);return}
-    let another=!s.starting && (s.prefs.tabs || op=="newTab" || op=="openTab")
+    let another=!s.starting && (s.prefs.tabs || op=="newTab" || op=="openTab" || op=="documentLink")
     if another {
-        if lookup_file(s,target) is .Some(i) {activate(mut s,i);display(mut s);return}
+        if lookup_file(s,target) is .Some(i) {
+            if i!=s.active {activate(mut s,i);display(mut s)}
+            if heading_line(s.doc.headings,fragment) is .Some(line) {Mac.editor_jump(line)}
+            return
+        }
     } else if !approved(mut s,false) {return}
     let body=""
-    if !fresh {
+    if op=="documentLink" {
+        body=read_local_markdown(target) ?? return
+    } else if !fresh {
         let .Some(text)=read_markdown(target) else {return}
         body=move text
     }
@@ -224,6 +236,7 @@ priv fn file_action(mut s:State,op:str,path:str) needs {
     remember(mut s,target)
     enter_editor(mut s)
     display(mut s)
+    if heading_line(s.doc.headings,fragment) is .Some(line) {Mac.editor_jump(line)}
 }
 
 priv fn action(mut s:State,op:str,index:u64,path:str) needs {Mac,Foundation,SearchControls,PickerHost,TextControls,
@@ -410,9 +423,11 @@ priv fn handle(mut s:State,move e:Event) needs {
         toggle_details(mut s.doc,e.line)
         paint_document(mut s,true)
     } else if e.op=="anchor" && e.generation==s.doc.generation {
-        for h in s.doc.headings {
-            if std.text.eq_fold(h.title.replace(" ","-"),e.text) {Mac.editor_jump(h.line);break}
-        }
+        if heading_line(s.doc.headings,e.text) is .Some(line) {Mac.editor_jump(line)}
+    } else if e.op=="documentLink" {
+        if e.generation!=s.doc.generation || !s.ready || s.waiting || s.starting {return}
+        s.waiting=true
+        flush_editor("documentLink",e.text,0)
     } else if e.op=="change" || e.op=="cursor" {
         if e.generation!=s.doc.generation {return}
         let changed=e.op=="change"
@@ -490,7 +505,7 @@ priv fn run() -> u8 needs {
         min_w_pt:std.num.min(840.0,width),min_h_pt:std.num.min(540.0,height),start_hidden:true,unified_toolbar:true})
     if !win.is_open() {return 1}
     let scene=ui.Scene.new<Action>(width,height)
-    let s=State {}
+    let s=State {home:cocoa_text(Lifecycle.home())}
     let finder_launch=Foundation.count(files)>0
     let system_dark=start_application(mut s,win.host_handle(),files)
     defer {let _=set_agent_access(mut s,0)}

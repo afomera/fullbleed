@@ -53,9 +53,10 @@ priv fn take_tab(mut s:State,i:u64) {
 
 priv fn lookup_file(s:State,path:str) -> Option<u64> {
     if path.is_empty() {return .None}
-    if s.doc.path==path {return .Some(s.active)}
+    let key=std.path.normalize(path)
+    if std.path.normalize(s.doc.path)==key {return .Some(s.active)}
     for i in 0..s.others.len() {
-        if s.others[i].path==path {return .Some(if i<s.active {i} else {i+1})}
+        if std.path.normalize(s.others[i].path)==key {return .Some(if i<s.active {i} else {i+1})}
     }
     .None
 }

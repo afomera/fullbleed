@@ -117,7 +117,7 @@ priv fn destination_end(s:str,start:u64) -> u64 {
     s.len()
 }
 
-priv fn image_source(value:str) -> str {
+priv fn markdown_destination(value:str) -> str {
     let url=value.trim()
     if url.starts_with("<") {
         let close=url.find_from(">",1) ?? url.len()

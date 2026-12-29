@@ -95,6 +95,7 @@ smoke smoke-intel:
 	FULLBLEED_DROP_TEST=1 python3 tests/smoke.py
 	FULLBLEED_PASTE_TEST=1 python3 tests/smoke.py
 	FULLBLEED_TABLE_TEST=1 python3 tests/smoke.py
+	FULLBLEED_LINK_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RTL_TEST=1 python3 tests/smoke.py
 	FULLBLEED_PROPERTIES_TEST=1 python3 tests/smoke.py
 	FULLBLEED_RENDER_TEST=1 python3 tests/smoke.py
@@ -136,7 +137,7 @@ site-deploy:
 	WRANGLER_SEND_METRICS=false npx --yes wrangler@4.133.0 deploy --config site/wrangler.toml
 
 # Linux uses the shared Markdown engine and pkg/ui with its own window host.
-LINUX_SHARED := agent_cli agent_common agent_transport mcp widgets start sidebar location_model tab_strip image_policy clipboard paste_html settingsnav settings_widgets grammar highlight language_catalog \
+LINUX_SHARED := agent_cli agent_common agent_transport mcp widgets start sidebar location_model tab_strip image_policy document_links clipboard paste_html settingsnav settings_widgets grammar highlight language_catalog \
 	commands quickview find_widgets colorpicker contrast theme_builder appearance_shared pane_layout table_format \
 	markdown_model markdown html export_markup blocks properties emoji diagrams \
 	architecture architecture_blocks architecture_layout charts math math_grid \
@@ -181,6 +182,7 @@ linux-desktop-smoke: linux
 	sh linux/scroll-smoke.sh
 	sh linux/gif-smoke.sh
 	sh linux/selection-smoke.sh
+	sh linux/links-smoke.sh
 	sh linux/rtl-smoke.sh
 	sh linux/paste-smoke.sh
 	sh linux/navigation-smoke.sh
