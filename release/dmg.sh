@@ -12,12 +12,8 @@ if [[ $(lipo -archs "$app/Contents/MacOS/FullBleed") == x86_64 ]]; then
 fi
 [[ ! -e "$out" ]] || { echo "Already exists: $out" >&2; exit 1; }
 [[ ! -e "/Volumes/$volume" ]] || { echo "Eject $volume in Finder first." >&2; exit 1; }
-command -v create-dmg >/dev/null || { echo 'Install create-dmg with Homebrew.' >&2; exit 1; }
-stage=$(mktemp -d "$root/.build/dmg.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT
-ditto "$app" "$stage/FullBleed.app"
-codesign --verify --strict --deep "$stage/FullBleed.app"
-create-dmg --volname "$volume" --volicon "$root/.build/icon-output/FullBleed.icns" \
-  --background "$root/release/FullBleed.tiff" --window-pos 220 140 --window-size 660 420 \
-  --icon-size 108 --text-size 13 --icon FullBleed.app 160 225 \
-  --app-drop-link 500 225 --no-internet-enable "$out" "$stage"
+# Write the layout directly. Driving Finder opens windows over the user's work.
+builder="$root/.build/dmg-tools/bin/dmgbuild"
+[[ -x "$builder" ]] || { echo 'Set up .build/dmg-tools as described in release/README.md.' >&2; exit 1; }
+codesign --verify --strict --deep "$app"
+"$builder" -s "$root/release/dmg-settings.py" -D "app=$app" -D "root=$root" "$volume" "$out"

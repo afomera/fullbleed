@@ -1,6 +1,13 @@
 # Signing and notarizing FullBleed
 
-Use the build prerequisites in the [main README](../README.md) on a Mac with a logged-in Finder session. Install `create-dmg` with Homebrew. The Makefile prefers the installed Blood 0.0.27 toolchain. Set `BLOOD` to an absolute path to override it.
+Use the build prerequisites in the [main README](../README.md) on a Mac. The Makefile prefers the installed Blood 0.0.27 toolchain. Set `BLOOD` to an absolute path to override it.
+
+Set up the packaging tools once per build directory. These tools write the disk image layout directly, without opening Finder windows or requesting automation access.
+
+```sh
+python3 -m venv .build/dmg-tools
+.build/dmg-tools/bin/python -m pip install --only-binary=:all: dmgbuild==2.0.0 ds-store==1.3.4 mac-alias==2.2.4
+```
 
 ## One-time setup
 
@@ -41,7 +48,7 @@ Leave the stable website and latest release unchanged.
 Run `make build-dist` to test the distribution binary with ad hoc signing at `.build/distribution/FullBleed.app`. It leaves the development app alone and skips Developer ID signing, notarization and publishing.
 
 1. Set `CFBundleShortVersionString` in `Info.plist` and increment `CFBundleVersion` once for the new build. Use the same source revision and build number for both Apple silicon and Intel. Keep the version in `blood/package.blood` and the server version in `blood/mcp.blood` in sync.
-2. To review the layout, run `make dmg`. Open the resulting ad hoc preview under `.build/preview.*`, then eject it. Finder may prompt for automation access. Layout coordinates are in `release/dmg.sh`. The checked-in TIFF contains 1× and 2× representations. To refresh the artwork after editing the cover or `release/installer.html`, install Chrome, run `npm ci --prefix launch`, then `make dmg-art`.
+2. Run `make dmg` to generate an ad hoc preview under `.build/preview.*`. Layout coordinates are in `release/dmg-settings.py`. The checked-in TIFF contains 1× and 2× representations. To refresh the artwork after editing the cover or `release/installer.html`, install Chrome, run `npm ci --prefix launch`, then `make dmg-art`.
 3. Run `make release` for Apple silicon. For Intel, run `make smoke-intel` under Rosetta, then `make sign-intel` and `make notarize-intel`. Both releases use Hardened Runtime and a secure timestamp. Each app and its disk image are signed, submitted to Apple, stapled, and checked with Gatekeeper. Run `make notarize` or `make notarize-intel` to resume a pending submission. After resuming Apple silicon, run `make download` to stage it.
 4. Verify both mounted installers and review the website. Staging copies each versioned DMG and checksum into `site/downloads/` and updates the corresponding installed size on the homepage. Check the [launch film](../launch/README.md) size card when the installed size changes.
 5. Run `make linux-package` on both Linux architectures as described above. Copy the packages and checksums to the signing host, then run `make sign-linux`. Copy the four versioned Linux `.sha256` files into `site/downloads/`. Staging the Mac release also updates the homepage’s versioned Linux links and setup guide URL.

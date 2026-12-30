@@ -86,10 +86,13 @@ verify_disk() (
   spctl --assess --type open --context context:primary-signature -vv "$dmg"
   hdiutil verify -quiet "$dmg"
   mount=$(mktemp -d "$root/.build/verify.XXXXXXXX")
-  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$dmg"
+  hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
   trap 'hdiutil detach -quiet "$mount" && rmdir "$mount"' EXIT
   [[ $(readlink "$mount/Applications") == /Applications && -s "$mount/.DS_Store" ]] || fail 'Incomplete drag-install layout'
-  cmp "$mount/.background/FullBleed.tiff" "$root/release/FullBleed.tiff"
+  # Previously signed create-dmg images store the same art in a subdirectory.
+  local art="$mount/.background.tiff"
+  [[ -f "$art" ]] || art="$mount/.background/FullBleed.tiff"
+  cmp "$art" "$root/release/FullBleed.tiff"
   check_signature "$mount/$app"
   xcrun stapler validate "$mount/$app"
   spctl --assess --type execute -vv "$mount/$app"

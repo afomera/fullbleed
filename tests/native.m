@@ -14,8 +14,40 @@ void fullbleed_begin_menu(NSMenu *menu){
     testContextChoice=nil;
     if(index>=0)[menu performActionForItemAtIndex:index];
 }
+// Installed only in the disposable UI test process. Exercise AppKit layout
+// without bringing Settings, pickers or detached panes onto a real display.
+static void orderTestWindow(NSWindow *panel){
+    panel.ignoresMouseEvents=YES;
+    panel.excludedFromWindowsMenu=YES;
+    panel.collectionBehavior=NSWindowCollectionBehaviorTransient|NSWindowCollectionBehaviorIgnoresCycle;
+    NSRect desktop=NSZeroRect;
+    for(NSScreen *screen in NSScreen.screens)desktop=NSUnionRect(desktop,screen.frame);
+    if(NSIntersectsRect(desktop,panel.frame))
+        [panel setFrameOrigin:NSMakePoint(NSMinX(desktop)-NSWidth(panel.frame)-4096,NSMinY(desktop)-4096)];
+    if(NSIntersectsRect(desktop,panel.frame)){
+        fprintf(stderr,"TEST FAIL could not isolate %s %s\n",panel.className.UTF8String,NSStringFromRect(panel.frame).UTF8String);
+        _exit(1);
+    }
+    [panel orderWindow:NSWindowBelow relativeTo:0];
+}
+static void isolateTestWindows(void){
+    // AppKit can pull a titled window back onto the desktop even after
+    // setFrameOrigin:. Allow fully offscreen requests in the test process.
+    Method constrain=class_getInstanceMethod(NSWindow.class,@selector(constrainFrameRect:toScreen:));
+    NSRect (*original)(id,SEL,NSRect,NSScreen *)=(void *)method_getImplementation(constrain);
+    method_setImplementation(constrain,imp_implementationWithBlock(^NSRect(NSWindow *panel,NSRect rect,NSScreen *screen){
+        for(NSScreen *display in NSScreen.screens)
+            if(NSIntersectsRect(display.frame,rect))return original(panel,@selector(constrainFrameRect:toScreen:),rect,screen);
+        return rect;
+    }));
+    method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(makeKeyAndOrderFront:)),
+        imp_implementationWithBlock(^(NSWindow *panel,id sender){orderTestWindow(panel);}));
+    method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),
+        imp_implementationWithBlock(^(NSWindow *panel){orderTestWindow(panel);}));
+}
 static void testInactive(Key host){
     testHost=host;
+    if(!getenv("FULLBLEED_VISUAL_QA"))isolateTestWindows();
     if(getenv("FULLBLEED_RESIZE_TEST"))
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:window queue:nil
             usingBlock:^(NSNotification *note){if(!sessionState[@"shown"])resizedBeforeShow=YES;}];

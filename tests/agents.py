@@ -15,7 +15,9 @@ from contextlib import contextmanager
 def editor(access, blank=False):
     with tempfile.TemporaryDirectory(dir='.build') as tmp:
         root=Path(tmp).resolve()
-        app=test_app(root, callbacks=False)
+        # Use the same isolated window policy as the UI suite. Without
+        # FULLBLEED_SMOKE the host runs no scripted editor actions.
+        app=test_app(root)
         fixture=root/'Notes.md'
         fixture.write_text('# Hello\n\nWord Word 🩸\n')
         env=dict(os.environ,FULLBLEED_TEST='1',FULLBLEED_TEST_ACCESS=str(access),FULLBLEED_SOCKET=str(root/'test.sock'))

@@ -8,11 +8,11 @@ import subprocess
 import tempfile
 import time
 
-def test_app(root, callbacks=True):
+def test_app(root):
     intel = os.getenv('FULLBLEED_INTEL_TEST') == '1'
     binary = '.build/fullbleed-test-intel' if intel else '.build/fullbleed-test'
     # smoke-intel builds its callback binary up front, in a separate tree.
-    if callbacks and not intel:
+    if not intel:
         subprocess.run(['make', '-s', binary], check=True)
     app=root/'FullBleed.app'
     # Never let Launch Services send real theme links or files to a disposable app.
@@ -26,8 +26,7 @@ def test_app(root, callbacks=True):
     for key in ('CFBundleURLTypes','CFBundleDocumentTypes','UTExportedTypeDeclarations','UTImportedTypeDeclarations'):
         info.pop(key,None)
     (app/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
-    if callbacks:
-        shutil.copy(binary,app/'Contents/MacOS/FullBleed')
+    shutil.copy(binary,app/'Contents/MacOS/FullBleed')
     if intel:
         assert subprocess.check_output(['lipo','-archs',app/'Contents/MacOS/FullBleed'],text=True).strip() == 'x86_64'
     subprocess.run(['codesign','--force','--sign','-',app], check=True)
@@ -123,6 +122,13 @@ def run():
         log=root/'result'
         args=[app/'Contents/MacOS/FullBleed']
         env={**os.environ,'FULLBLEED_ACK':str(root),'FULLBLEED_TEST':'1','FULLBLEED_SMOKE':'1'}
+        # WindowServer cannot reliably capture a window outside all displays.
+        # Only explicit visual QA, website and film jobs need those pixels.
+        if os.getenv('FULLBLEED_SITE') or os.getenv('FULLBLEED_FILM'):
+            env['FULLBLEED_VISUAL_QA']='1'
+        capture_windows=env.get('FULLBLEED_VISUAL_QA')=='1'
+        if not capture_windows:
+            env.pop('FULLBLEED_VISUAL_QA',None)
         if os.getenv("FULLBLEED_FILM_AGENTS"):
             env.update(FULLBLEED_TEST_ACCESS='2',FULLBLEED_SOCKET=str(root/'test.sock'))
         if os.getenv('FULLBLEED_DROP_TEST'):
@@ -152,7 +158,7 @@ def run():
                         if line.startswith('SETTINGS '): settings=line.split()[1]
                         if line.startswith('PICKER '): picker=line.split()[1]
                         if line.startswith('PANE '): pane=line.split()[1]
-                        if line.startswith('TEST CAPTURE ') and line not in done:
+                        if capture_windows and line.startswith('TEST CAPTURE ') and line not in done:
                             name=line.split()[2]
                             if name.startswith('site-') and os.getenv('FULLBLEED_MODES'):
                                 if name[5:] not in os.environ['FULLBLEED_MODES'].split(','):
