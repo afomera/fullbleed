@@ -1,6 +1,6 @@
 # FullBleed lexical highlighter
 
-The app builds this Blood 0.0.26 scanner alongside the grammar interpreter. This directory also provides a standalone CLI for testing lexical profiles.
+The app builds this Blood 0.0.27 scanner alongside the grammar interpreter. This directory also provides a standalone CLI for testing lexical profiles.
 
 ## Try it
 

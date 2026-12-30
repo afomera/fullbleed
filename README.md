@@ -125,7 +125,7 @@ The stdio server exposes `fullbleed_list`, `fullbleed_read`, `fullbleed_themes` 
 
 ## Build and test
 
-Use Apple silicon macOS with Blood 0.0.26, Xcode 26 or newer with `actool`, Rust and Cargo for build tools, Python 3.9+, and ImageMagick 7 (`brew install imagemagick`). Run `make` to build the size-optimized release (`blood build --release --opt z --lto full`), compress the supplied artwork into a native macOS icon catalog, package and ad hoc sign the app. On a fresh build or after grammar inputs change, Cargo runs [the grammar exporter](extras/examples/grammars.rs) with locked dependencies. The app interprets the compressed grammar tables in Blood. The icon map is prebuilt from Material Icon Theme 5.41.0. To regenerate it, pass an extracted package directory to `python3 icons/languages.py`. Its license is in [icons](icons/LICENSE-Material.txt).
+Use Apple silicon macOS with Blood 0.0.27, Xcode 26 or newer with `actool`, Rust and Cargo for build tools, Python 3.9+, and ImageMagick 7 (`brew install imagemagick`). Run `make` to build the size-optimized release (`blood build --release --opt z --lto full`), compress the supplied artwork into a native macOS icon catalog, package and ad hoc sign the app. On a fresh build or after grammar inputs change, Cargo runs [the grammar exporter](extras/examples/grammars.rs) with locked dependencies. The app interprets the compressed grammar tables in Blood. The icon map is prebuilt from Material Icon Theme 5.41.0. To regenerate it, pass an extracted package directory to `python3 icons/languages.py`. Its license is in [icons](icons/LICENSE-Material.txt).
 
 The Mac targets stage the locked Blood packages in a separate workspace per build under `.build`. [The frame hook](mac/frame.patch) applies only to that copy of `pkg/ui`. It lets [FullBleed](blood/chrome.blood) draw the start screen and simple window controls with Core Graphics. In the editor, the toolbar, footer and divider use small layers around TextKit. The first unsupported frame switches the main window to Metal for the rest of the session. Detached panes skip drawing behind TextKit. Popovers in those panes and separate Settings windows still use the standard renderer. Building directly inside `blood/` skips the hook.
 
@@ -140,7 +140,7 @@ The Mac targets stage the locked Blood packages in a separate workspace per buil
 
 ### Intel Mac build
 
-Cross-compile on the same Apple silicon build host with Blood 0.0.26. The Intel app targets macOS 15 or later and uses the same resources as the Apple silicon app.
+Cross-compile on the same Apple silicon build host with Blood 0.0.27. The Intel app targets macOS 15 or later and uses the same resources as the Apple silicon app.
 
 - `make build-intel` creates `.build/intel/FullBleed.app` with diagnostics.
 - `make build-dist-intel` creates `.build/distribution-intel/FullBleed.app` with the distribution size optimizations. Both local apps are ad hoc signed.

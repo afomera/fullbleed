@@ -43,7 +43,7 @@ Package {
 END
 cat > workspace.blood <<'END'
 Workspace {
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     members: ["pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/yaml","pkg/regex","pkg/ui/authority","pkg/ui/doc",
         "pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/ui","app"]
 }
@@ -51,6 +51,7 @@ END
 
 # Keep desktop input support local to the generated host.
 if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock staged.lock ||
+   ! cmp -s ../../../linux/stage.sh staged.sh ||
    ! cmp -s ../../../linux/desktop_input.patch staged.patch ||
    ! cmp -s ../../../linux/activation.patch staged.activation ||
    ! cmp -s ../../../linux/window_frame.patch staged.frame ||
@@ -75,9 +76,9 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     done
     # Only FullBleed's tests are in scope. Some upstream tests depend
     # on an extra 'verify' package outside the application's lockfile.
-    sed -i '/test_deps: .*"verify"/d' pkg/ui/package.blood pkg/regex/package.blood
-    rm -f pkg/ui/slab_motion_tests.blood pkg/ui/phase0_contract_tests.blood
-    rm -f pkg/regex/fast_lit_tests.blood pkg/regex/regex_teddy_tests.blood
+    sed -i '/test_deps: .*"verify"/d' pkg/ui/package.blood
+    # Both motion suites share helpers from slab_motion_tests.
+    rm -f pkg/ui/slab_motion_tests.blood pkg/ui/slab/motion_tests.blood pkg/ui/phase0_contract_tests.blood
     (cd ../../.. && git apply --directory=.build/linux/native linux/desktop_input.patch)
     (cd ../../.. && git apply --directory=.build/linux/native linux/activation.patch)
     cp ../../../linux/activation.patch staged.activation
@@ -103,6 +104,7 @@ if ! cmp -s workspace.blood staged.workspace || ! cmp -s ../fetch/package.lock s
     cp ../../../linux/desktop_input.patch staged.patch
     cp ../fetch/package.lock staged.lock
     cp workspace.blood staged.workspace
+    cp ../../../linux/stage.sh staged.sh
 fi
 cp ../../../linux/bidi.h ../../../linux/font_fallback.h ../../../linux/paste.h ../../../linux/surrounding.h pkg/ui/linux/
 sh ../../../linux/ime.sh

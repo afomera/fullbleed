@@ -1,5 +1,15 @@
 --- a/pkg/ui/mac/shell_mac.m
 +++ b/pkg/ui/mac/shell_mac.m
+@@ -3066,7 +3066,8 @@
+             shell_clear_pointer_latch(s);
+             set_display_link_active(s, false);
+             [s->window orderOut:nil];
+-        } else if (s->no_key) {
++        } else if (s->no_key || NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
++            // Offscreen captures need a drawable window without requesting key status.
+             [s->window orderFrontRegardless];
+         } else if (s->is_panel && !s->activating) {
+             [s->window orderFrontRegardless];
 @@ -3606,7 +3606,17 @@
      tl_test_last_present_sync_tx = sync_tx;
      tl_test_present_seq++;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Blood 0.0.26's Linux host detects these optional bindings by filename.
+# Blood 0.0.27's Linux host detects these optional bindings by filename.
 # Generate into the staged package only, using the distribution's XML.
 set -eu
 base="$(pkg-config --variable=pkgdatadir wayland-protocols)"

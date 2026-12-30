@@ -95,8 +95,7 @@ extern NSColor *fullbleed_rgb(NSString *);
 // Offscreen tests must never steal focus from the user's current application.
 @interface OffscreenApplication : NSApplication @end
 @implementation OffscreenApplication
-// pkg/ui requests Regular at startup, which can activate even before
-// activateIgnoringOtherApps: is called. Keep capture processes in the background.
+// Keep the capture host inactive even if pkg/ui changes its activation policy.
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
     return [super setActivationPolicy:NSApplicationActivationPolicyProhibited];
 }
@@ -106,6 +105,7 @@ extern NSColor *fullbleed_rgb(NSString *);
 
 void fullbleed_prepare(Bridge *handler,BOOL test){
     testing=test;
+    if(test)[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     bridge=handler;
 }
 extern bool fullbleed_mouse(id);

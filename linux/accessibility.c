@@ -240,7 +240,7 @@ static void sync_controls(const char *labels,size_t size) {
 
 static AtkObject *root(void) { return application; }
 static const gchar *toolkit(void) { return "Blood"; }
-static const gchar *version(void) { return "0.0.26"; }
+static const gchar *version(void) { return "0.0.27"; }
 static AtkObject *make_node(AtkObject *parent, AtkRole role) {
     AtkObject *node=g_object_new(role==ATK_ROLE_TEXT ? fb_document_get_type() : fb_node_get_type(),NULL);
     atk_object_initialize(node,NULL);

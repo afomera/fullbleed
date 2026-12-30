@@ -25,8 +25,8 @@ if ! cmp -s blood/package.lock "$root/staged.lock" || ! cmp -s mac/frame.patch "
         cp -R "$cache/$hash/." "$root/$dir/"
     done
     # Upstream's own tests require a verify package outside our lockfile.
-    sed -i '' '/test_deps: .*"verify"/d' "$root/pkg/ui/package.blood" "$root/pkg/regex/package.blood"
-    rm -f "$root/pkg/ui/slab_motion_tests.blood" "$root/pkg/ui/phase0_contract_tests.blood" "$root/pkg/regex/fast_lit_tests.blood" "$root/pkg/regex/regex_teddy_tests.blood"
+    sed -i '' '/test_deps: .*"verify"/d' "$root/pkg/ui/package.blood"
+    rm -f "$root/pkg/ui/slab_motion_tests.blood" "$root/pkg/ui/slab/motion_tests.blood" "$root/pkg/ui/phase0_contract_tests.blood"
     git apply --directory="$root" mac/frame.patch
     cp mac/frame.patch "$root/staged.patch"
     cp mac/stage.sh "$root/staged.sh"
@@ -34,7 +34,7 @@ if ! cmp -s blood/package.lock "$root/staged.lock" || ! cmp -s mac/frame.patch "
 fi
 cat > "$root/workspace.blood" <<'END'
 Workspace {
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     members: ["pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/yaml","pkg/regex","pkg/ui/authority","pkg/ui/doc",
         "pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/ui","app"]
 }

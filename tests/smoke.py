@@ -20,7 +20,9 @@ def test_app(root, callbacks=True):
     shutil.copytree(source,app,symlinks=True,ignore=shutil.ignore_patterns('Info.plist'))
     info=plistlib.loads((source/'Contents/Info.plist').read_bytes())
     info['CFBundleIdentifier']='app.fullbleed.tests'
-    info['LSBackgroundOnly']=True
+    # The smoke host needs windows. pkg/ui rejects LSBackgroundOnly bundles.
+    # Keep it out of the Dock and let OffscreenApplication prevent activation.
+    info['LSUIElement']=True
     for key in ('CFBundleURLTypes','CFBundleDocumentTypes','UTExportedTypeDeclarations','UTImportedTypeDeclarations'):
         info.pop(key,None)
     (app/'Contents/Info.plist').write_bytes(plistlib.dumps(info))

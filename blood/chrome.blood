@@ -71,7 +71,7 @@ priv fn chrome_weight(face:u8) -> f64 {
     if face==1 {0.23} else if face==2 {0.3} else if face==3 {0.4} else {0.0}
 }
 
-// pkg/ui 0.0.26 encodes TextRun and IconRun sizes in 1/64 points.
+// pkg/ui encodes TextRun and IconRun sizes in 1/64 points.
 priv fn chrome_points(size:u16) -> f64 {size.to_f64()/64.0}
 
 test "Mac chrome decodes native text and symbol sizes in points" {
